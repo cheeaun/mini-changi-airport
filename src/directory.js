@@ -1,0 +1,67 @@
+import { address } from './access.js'
+import floors from '../data/floors.json' with { type: 'json' }
+export const sites = ['t1', 't2', 't3', 't4', 'jewel']
+export const levels = sites.map((site) =>
+  Object.keys(floors).filter((f) => f.startsWith(site + '.')),
+)
+export const directory = Object.entries(floors).flatMap(([level, f]) =>
+  f.places.map(([kind, title, x, z]) => ({
+    level,
+    area: kind === 'retail' || kind === 'food' ? address(level, x, z) : '',
+    kind,
+    title,
+    x,
+    z,
+    index: sites.indexOf(level.split('.')[0]),
+  })),
+)
+export const levelName = (f) => f.split('.')[1].toUpperCase()
+
+const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+// The public map labels these points infra.escalator, but gives no direction.
+// Make short pairs reciprocal. For isolated symbols use a nearby landing
+// across a partial level, or the nearest adjacent level when no pair is marked.
+function pairedStairs() {
+  const stops = directory.filter((p) => p.kind === 'stairs')
+  const links = new Map(stops.map((p) => [p, []]))
+  function connect(p, q) {
+    for (const [a, b] of [
+      [p, q],
+      [q, p],
+    ]) {
+      const list = links.get(a)
+      if (!list.some((r) => r.q === b))
+        list.push({
+          p: a,
+          q: b,
+          up:
+            levels[a.index].indexOf(b.level) > levels[a.index].indexOf(a.level),
+        })
+    }
+  }
+  for (const p of stops) {
+    const deck = levels[p.index],
+      i = deck.indexOf(p.level)
+    const adjacent = [deck[i - 1], deck[i + 1]].filter(Boolean)
+    if (p.level === 't4.l1') adjacent.push('t4.l2')
+    for (const dest of adjacent) {
+      const q = stops
+        .filter((q) => q.level === dest)
+        .sort((a, b) => distance(a, p) - distance(b, p))[0]
+      if (q && distance(p, q) < (p.index === 0 ? 2.82 : 2.05)) connect(p, q)
+    }
+  }
+  for (const p of stops) {
+    if (links.get(p).length) continue
+    const deck = levels[p.index],
+      i = deck.indexOf(p.level)
+    const score = (q) =>
+      distance(p, q) + 1.15 * Math.abs(deck.indexOf(q.level) - i)
+    const near = stops
+      .filter((q) => q.index === p.index && q.level !== p.level)
+      .sort((a, b) => score(a) - score(b))
+    if (near.length) connect(p, near[0])
+  }
+  return links
+}
+export const stairPairs = pairedStairs()

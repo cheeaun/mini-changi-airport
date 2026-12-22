@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1"
+    />
+    <title>Mini Changi Airport</title>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="labels"></div>
+    <a
+      id="credit"
+      href="https://www.openstreetmap.org/copyright"
+      target="_blank"
+      >© OpenStreetMap contributors</a
+    >
+    <header>
+      <span id="logo">✈</span>
+      <div>Mini Changi Airport<small>Singapore &nbsp;·&nbsp; SIN</small></div>
+    </header>
+    <nav>
+      <button id="person">Drop a traveller</button>
+    </nav>
+    <section id="directory">
+      <div id="find">
+        <input
+          type="search"
+          placeholder="Find a gate, shop or attraction"
+          aria-label="Search airport"
+          id="query"
+          autocomplete="off"
+        />
+        <div id="results" hidden></div>
+      </div>
+      <div id="levels" role="group" aria-label="Cutaway level"></div>
+      <div id="pins"></div>
+      <button id="mini" title="Pan across floor">
+        <canvas width="360" height="218"></canvas>
+      </button>
+      <a
+        id="source"
+        href="https://www.changiairport.com/en/at-changi/map.html"
+        target="_blank"
+        >Changi Airport map ↗</a
+      >
+    </section>
+    <aside>
+      <button id="north" title="Face north"><span></span></button>
+      <div>
+        <button id="plus" title="Zoom in">+</button
+        ><button id="minus" title="Zoom out">−</button>
+      </div>
+      <button id="home" title="Reset view"><i data-icon="home"></i></button>
+      <button id="overview" title="Terminal map" aria-label="Terminal map">
+        <i data-icon="map"></i>
+      </button>
+      <button
+        id="xray"
+        hidden
+        title="X-ray lower floors"
+        aria-label="X-ray lower floors"
+        aria-pressed="true"
+      >
+        <i data-icon="layers"></i>
+      </button>
+      <button id="tags" title="Show or hide labels">
+        <i data-icon="tag"></i>
+      </button>
+    </aside>
+    <button id="help" title="About and controls">?</button>
+    <footer>
+      <button id="play" title="Pause or resume">
+        <i data-icon="pause"></i>
+      </button>
+      <button
+        id="time"
+        title="Choose Singapore time"
+        popovertarget="hours"
+      ></button>
+      <button id="speed" title="Change simulation speed">1×</button
+      ><button
+        id="flight"
+        title="Live aircraft and simulated runway cameras"
+      ></button>
+    </footer>
+    <section id="hours" popover aria-label="Choose Singapore time">
+      <div>
+        <strong>Singapore time</strong
+        ><button id="now" title="Resume live time at 1×">Now</button>
+      </div>
+      <div id="hourGrid"></div>
+    </section>
+    <div id="airlabels" hidden></div>
+    <canvas
+      id="radar"
+      width="320"
+      height="320"
+      aria-label="Position relative to Changi, north up"
+      hidden
+    ></canvas>
+    <section id="airpanel" hidden aria-label="Aircraft">
+      <div id="airlocation" hidden></div>
+      <div id="airinfo"></div>
+      <div class="aircontrols">
+        <button id="live" title="Follow nearest reported aircraft">
+          Nearest
+        </button>
+        <button
+          id="gateFlight"
+          title="Cycle through aircraft at departure gates"
+        >
+          Gate
+        </button>
+        <button id="departure" title="Simulated departure from 02C">
+          Takeoff
+        </button>
+        <button id="arrival" title="Simulated approach to 02L">Landing</button>
+        <button id="taxi" title="Taxiway bridges over Airport Boulevard">
+          Taxi
+        </button>
+        <button id="exitFlight" aria-label="Close flights">×</button>
+      </div>
+      <a href="https://www.adsb.lol/" target="_blank">© adsb.lol · ODbL</a>
+      <a
+        href="https://www.changiairport.com/en/fly/flight-information/departures.html"
+        target="_blank"
+        >Changi departures</a
+      >
+    </section>
+    <div id="walk" hidden>
+      <button id="board" hidden>Board</button>
+      <div id="rides"></div>
+      <span id="hint"></span>
+    </div>
+    <dialog id="guide" aria-labelledby="guideTitle">
+      <div class="guideHeading">
+        <h2 id="guideTitle">Explore Changi</h2>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <details open>
+        <summary>Move around the map</summary>
+        <dl>
+          <dt>Pan &amp; zoom</dt>
+          <dd>Drag to pan. Scroll or pinch to zoom.</dd>
+          <dt>Rotate</dt>
+          <dd>
+            Right-drag, or hold <kbd>Ctrl</kbd> or <kbd>Shift</kbd> while
+            dragging.
+          </dd>
+          <dt>Reset view</dt>
+          <dd>
+            Tap the compass to face north or the folded map to see all
+            terminals.
+          </dd>
+          <dt>Look inside</dt>
+          <dd>
+            Tap a building, then pick a floor. Use Layers to see below it.
+            <strong>Roof</strong> restores the exterior.
+          </dd>
+        </dl>
+        <p>If a floor is missing, the map shows the next floor below it.</p>
+      </details>
+      <details>
+        <summary>Walk, ride &amp; board</summary>
+        <dl>
+          <dt>Start</dt>
+          <dd>
+            Search for a place like Gate G8 and choose
+            <strong>Start here</strong>, or drop a traveller on open floor.
+          </dd>
+          <dt>Walk</dt>
+          <dd>
+            Hold a spot on the floor, use <kbd>WASD</kbd> or the arrow keys.
+            Hold <kbd>Shift</kbd> to run. Right-drag to turn.
+          </dd>
+          <dt>Enter a shop</dt>
+          <dd>Cross its coloured threshold.</dd>
+          <dt>Go up or down</dt>
+          <dd>
+            Step onto a green arrow or enter a lit lift and choose a floor.
+          </dd>
+          <dt>Transfer</dt>
+          <dd>
+            Choose a destination at a Skytrain station, bus stop or Jewel link.
+          </dd>
+          <dt>Board</dt>
+          <dd>
+            Approach a departure gate and choose <strong>Board</strong> to
+            explore the cabin.
+          </dd>
+          <dt>Leave</dt>
+          <dd>Press <kbd>Esc</kbd> to exit.</dd>
+        </dl>
+      </details>
+      <details>
+        <summary>Change the time</summary>
+        <p>
+          Tap the clock to pick an hour in Singapore. Choose
+          <strong>Now</strong> to return to local time at normal speed.
+        </p>
+        <p>
+          Live flights and gate updates follow real time, even when you pause
+          the map.
+        </p>
+      </details>
+      <details>
+        <summary>Follow flights &amp; gates</summary>
+        <dl>
+          <dt>Nearby</dt>
+          <dd>
+            Tap a callsign or <strong>Nearest</strong> to follow an aircraft
+            within 1 km of a runway or taxiway.
+          </dd>
+          <dt>Gate</dt>
+          <dd>
+            Cycle through boarding and closing flights, or tap a flight number
+            in Roof view to see its gate.
+          </dd>
+          <dt>Simulation</dt>
+          <dd>
+            Takeoff, Landing and Taxi cameras follow simulated aircraft. The
+            trains are simulated too.
+          </dd>
+        </dl>
+        <label
+          ><input type="checkbox" id="gateDemo" /> Simulate gate
+          turnarounds</label
+        >
+        <p>
+          Gate positions are estimates from the public board. Empty stands may
+          lack data.
+          <a href="https://www.adsb.lol/docs/open-data/api" target="_blank"
+            >adsb.lol</a
+          >
+          reports refresh about every 21 seconds. Positions between reports are
+          estimated and ground coverage varies.
+        </p>
+      </details>
+      <div class="guideNote">
+        This is an independent model. Heights and routes are estimates.
+        For directions, use the
+        <a
+          href="https://www.changiairport.com/en/at-changi/map.html"
+          target="_blank"
+          >official airport map</a
+        >.
+      </div>
+      <small
+        >Lighting data from
+        <a
+          href="https://data.gov.sg/datasets/d_ca109de3e83efdd9a10bc5f3dda70a98/view"
+          target="_blank"
+          >LTA Lamp Post</a
+        >
+        under the
+        <a href="https://data.gov.sg/open-data-licence" target="_blank"
+          >Singapore Open Data Licence</a
+        >.</small
+      >
+    </dialog>
+    <dialog id="liftPanel" aria-labelledby="liftTitle">
+      <small id="liftName"></small>
+      <h2 id="liftTitle">Choose a floor</h2>
+      <div id="liftStops"></div>
+      <button id="leaveLift">Exit lift</button>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

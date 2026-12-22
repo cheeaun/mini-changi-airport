@@ -1,0 +1,605 @@
+import { Illuminated, hallLight, gardenLight } from './lighting.js'
+import { painted } from './livery.js'
+import { schemes } from './paint.js'
+import * as T from 'three'
+export { T }
+export const pi = Math.PI,
+  sin = Math.sin,
+  cos = Math.cos,
+  V = (...a) => new T.Vector3(...a)
+export const white = 0xfffdf3,
+  glass = 0x4986a2,
+  dark = 0x264966,
+  blue = 0x207ad5,
+  gold = 0xffac35,
+  green = 0x47b16c
+let seed = 1
+export function random() {
+  seed = (seed * 16807) % 2147483647
+  return seed / 2147483647
+}
+export function pick(arr) {
+  return arr[Math.floor(random() * arr.length)]
+}
+const cube = new T.BoxGeometry(),
+  sphere = new T.SphereGeometry(0.5, 16, 10),
+  leaf = new T.DodecahedronGeometry(0.5, 0),
+  ring = new T.CylinderGeometry(0.5, 0.5, 1, 32),
+  pole = new T.CylinderGeometry(0.5, 0.5, 1, 8)
+const tiny = new T.SphereGeometry(0.5, 7, 4)
+const mat = new T.MeshStandardMaterial({ roughness: 0.78 })
+const indoorMat = mat.clone()
+indoorMat.onBeforeCompile = hallLight
+const gardenMat = mat.clone()
+gardenMat.onBeforeCompile = gardenLight
+export function illuminateHall(group, garden = false) {
+  group.traverse((o) => {
+    if (o.material === mat)
+      o.material = garden || o.geometry === leaf ? gardenMat : indoorMat
+  })
+}
+// Batch emissive pieces separately so ordinary white paint stays dark.
+// Reuse primitive geometry and lighting across the whole fleet.
+const emitters = new WeakMap(),
+  finishes = new WeakMap()
+export function lit(color, emission = color) {
+  const c = new T.Color(color)
+  c.emission = emission
+  return c
+}
+function glowing(g, emission) {
+  if (!emitters.has(g)) emitters.set(g, new Map())
+  const variants = emitters.get(g)
+  if (!variants.has(emission)) {
+    const geometry = g.clone()
+    geometry.name = g.name
+    variants.set(emission, geometry)
+    finishes.set(
+      geometry,
+      new Illuminated({ roughness: 0.78, emissive: emission }),
+    )
+  }
+  return variants.get(emission)
+}
+const dummy = new T.Object3D()
+export class Kit {
+  constructor() {
+    this.parts = new Map()
+    this.group = new T.Group()
+  }
+  put(g, c, x, y, z, w, h, d, ry = 0, rz = 0, rx = 0) {
+    if (c?.emission !== undefined) g = glowing(g, c.emission)
+    dummy.position.set(x, y, z)
+    dummy.rotation.set(rx, ry, rz, 'YXZ')
+    dummy.scale.set(w, h, d)
+    dummy.updateMatrix()
+    if (!this.parts.has(g)) this.parts.set(g, [])
+    this.parts
+      .get(g)
+      .push([dummy.matrix.clone(), c?.isColor ? c : new T.Color(c)])
+  }
+  box(...a) {
+    this.put(cube, ...a)
+  }
+  ball(c, x, y, z, w, h = w, d = w, ...a) {
+    this.put(w < 0.4 ? tiny : sphere, c, x, y, z, w, h, d, ...a)
+  }
+  cyl(c, x, y, z, w, h, d = w, ...a) {
+    this.put(w < 0.6 ? pole : ring, c, x, y, z, w, h, d, ...a)
+  }
+  line(c, a, b, width, height = width) {
+    let [x, y, z] = a,
+      [u, v, w] = b
+    this.box(
+      c,
+      (x + u) / 2,
+      (y + v) / 2,
+      (z + w) / 2,
+      width,
+      height,
+      Math.hypot(u - x, v - y, w - z) + 0.015,
+      Math.atan2(u - x, w - z),
+      0,
+      -Math.atan2(v - y, Math.hypot(u - x, w - z)),
+    )
+  }
+  tree(x, y, z, s = 1, sample = random) {
+    this.cyl(0x99644c, x, y + s * 0.7, z, s * 0.24, s * 1.4)
+    this.put(
+      leaf,
+      [0x4ebd70, 0x76ca5b, 0x2baf79, 0x8bd150, 0x3f9959][
+        Math.floor(sample() * 5)
+      ],
+      x,
+      y + s * 1.6,
+      z,
+      1.65 * s,
+      (1.6 + sample()) * s,
+      1.65 * s,
+      sample() * 6,
+    )
+  }
+  merge(other, x, y, z, yaw) {
+    const frame = new T.Matrix4().makeRotationY(yaw).setPosition(x, y, z)
+    for (let [geo, items] of other.parts) {
+      if (!this.parts.has(geo)) this.parts.set(geo, [])
+      for (let [m, color] of items)
+        this.parts.get(geo).push([m.premultiply(frame), color])
+    }
+  }
+  finish(shadow = true) {
+    for (let [geo, parts] of this.parts) {
+      // A single airport-wide instance buffer stays in the frustum even at
+      // traveller scale. Bin dense meshes so Three can cull distant halls.
+      const cells = new Map()
+      for (const part of parts) {
+        const m = part[0].elements
+        const size = parts.length > 12000 ? 26 : 14
+        const key =
+          parts.length < 480
+            ? 0
+            : Math.floor(m[12] / size) * 1024 + Math.floor(m[14] / size)
+        if (!cells.has(key)) cells.set(key, [])
+        cells.get(key).push(part)
+      }
+      for (const parts of cells.values()) {
+        let mesh = new T.InstancedMesh(
+          geo,
+          finishes.get(geo) ?? mat,
+          parts.length,
+        )
+        parts.forEach(([m, c], i) => {
+          mesh.setMatrixAt(i, m)
+          mesh.setColorAt(i, c)
+        })
+        mesh.castShadow = shadow
+        mesh.receiveShadow = true
+        this.group.add(mesh)
+      }
+    }
+    this.parts.clear()
+    return this.group
+  }
+}
+export function slab(k, c, x, y, z, w, h, d, r) {
+  let path = new T.Shape(),
+    a = w / 2,
+    b = d / 2
+  path.moveTo(-a + r, -b)
+  path.lineTo(a - r, -b)
+  path.quadraticCurveTo(a, -b, a, -b + r)
+  path.lineTo(a, b - r)
+  path.quadraticCurveTo(a, b, a - r, b)
+  path.lineTo(-a + r, b)
+  path.quadraticCurveTo(-a, b, -a, b - r)
+  path.lineTo(-a, -b + r)
+  path.quadraticCurveTo(-a, -b, -a + r, -b)
+  let geo = new T.ExtrudeGeometry(path, { depth: h, bevelEnabled: false })
+  geo.rotateX(-pi / 2)
+  geo.translate(x, y - h, z)
+  k.put(geo, c, 0, 0, 0, 1, 1, 1)
+}
+export function route(points, loop = false) {
+  return new T.CatmullRomCurve3(
+    points.map((p) => V(...p)),
+    loop,
+  )
+}
+export function follow(obj, path, t) {
+  t = T.MathUtils.clamp(t, 0, 1)
+  obj.position.copy(path.getPointAt(t))
+  let v = path.getTangentAt(t)
+  obj.rotation.set(-Math.asin(v.y), Math.atan2(v.x, v.z), 0, 'YXZ')
+}
+export function train(k, count, scale) {
+  let cars = []
+  for (let j = 0; j < count; j++) {
+    let m = new Kit()
+    m.box(white, 0, 1, 0, 1.35, 1.28, 3.35)
+    m.box(lit(dark, 0xffcf88), 0, 1.1, 0, 1.39, 0.63, 3.39)
+    m.box(0xe65d48, 0, 0.68, 0, 1.41, 0.18, 3.41)
+    m.box(0xd4e0e6, 0, 1.69, 0, 1, 0.12, 1.9)
+    for (let side of [-1, 1]) {
+      for (let z of [-1.34, -0.61, 0, 0.61, 1.34])
+        m.box(white, side * 0.705, 1.08, z, 0.037, 0.75, 0.066)
+      m.box(0xb5c9cd, side * 0.712, 0.95, 0, 0.043, 0.91, 1.01)
+      for (let s of [-1, 1]) {
+        m.box(
+          lit(glass, 0xffdd9e),
+          side * 0.744,
+          1.11,
+          s * 0.24,
+          0.032,
+          0.52,
+          0.39,
+        )
+        m.box(0x363e51, side * 0.745, 0.72, s * 0.042, 0.03, 0.18, 0.046)
+      }
+      m.box(
+        lit(0xffedb5),
+        side * 0.49,
+        0.79,
+        j === 0 ? -1.721 : 1.721,
+        0.22,
+        0.104,
+        0.047,
+      )
+    }
+    for (let v = -3; v <= 3; v++)
+      m.box(0x879da7, 0, 1.76, v * 0.198, 0.83, 0.043, 0.056)
+    let car = m.finish(false)
+    car.scale.setScalar(scale)
+    k.group.add(car)
+    cars.push(car)
+  }
+  return cars
+}
+// Cross sections are shared between the gate fleet and moving aircraft.
+// Station zero is near the wing box, positive Z points towards the cockpit.
+function body(profile) {
+  return new T.LatheGeometry(
+    profile.map(([z, r]) => new T.Vector2(r, z)),
+    24,
+  ).rotateX(pi / 2)
+}
+function foil(points, thickness) {
+  const shape = new T.Shape(points.map(([x, z]) => new T.Vector2(x, -z)))
+  return new T.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false })
+    .translate(0, 0, -thickness / 2)
+    .rotateX(-pi / 2)
+}
+const profile = [
+  [-6.5, 0.005],
+  [-6.26, 0.135],
+  [-5.6, 0.34],
+  [-4.45, 0.65],
+  [-3.65, 0.78],
+  [-3, 0.81],
+  [4.35, 0.81],
+  [5.01, 0.77],
+  [5.42, 0.695],
+  [5.96, 0.506],
+  [6.25, 0.37],
+  [6.45, 0.19],
+  [6.5, 0],
+]
+const fuselage = body(profile)
+
+// Lay the windshield directly on the same 24-sided tapered skin as
+// the nose. Each station describes the top and bottom of one mullion
+// in angular and axial coordinates, mirrored about the centre post.
+function glazing(inset, relief, end = 1) {
+  const stations = [
+    [0, 5.83, 0, 6.26],
+    [0.55, 5.7, 0.69, 6.115],
+    [0.86, 5.48, 1.01, 5.83],
+    [1.01, 5.19, 1.224, 5.37],
+  ]
+  const vertices = []
+  const lerp = T.MathUtils.lerp
+  for (const side of [-1, 1])
+    for (let i = 0; i < 3; i++) {
+      function sample(u, v) {
+        const [a, b, c, d] = stations[i].map((val, j) =>
+          lerp(val, stations[i + 1][j], lerp(inset, 1 - inset, u)),
+        )
+        const t = lerp(inset, end - inset, v)
+        const angle = lerp(a, c, t),
+          z = lerp(b, d, t)
+        const j = profile.findIndex((p) => p[0] >= z)
+        const [z0, r0] = profile[j - 1],
+          [z1, r1] = profile[j]
+        const step = pi / 12
+        const radius =
+          (lerp(r0, r1, (z - z0) / (z1 - z0)) * cos(step / 2)) /
+            cos((angle % step) - step / 2) +
+          relief
+        return [side * radius * sin(angle), radius * cos(angle), z]
+      }
+      for (let u = 0; u < 6; u++)
+        for (let v = 0; v < 5; v++) {
+          const p = sample(u / 6, v / 5),
+            q = sample((u + 1) / 6, v / 5),
+            r = sample((u + 1) / 6, (v + 1) / 5),
+            s = sample(u / 6, (v + 1) / 5)
+          for (const vertex of side > 0
+            ? [p, s, r, p, r, q]
+            : [p, q, r, p, r, s])
+            vertices.push(...vertex)
+        }
+    }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  geo.computeVertexNormals()
+  geo.name = 'Cockpit glazing'
+  return geo
+}
+const windshield = [
+  [glazing(0, 0.006), 0x718896],
+  [glazing(0.041, 0.011), 0x112e46],
+  [glazing(0.062, 0.016, 0.38), 0x3e647c],
+]
+// An oval rim and glass follow the two adjoining facets at
+// cabin height. Reuse one stamp along the constant-radius barrel.
+function cabinPane(y, rx, ry) {
+  const verts = []
+  const height = 0.81 * sin(pi / 12)
+  function point(y, z) {
+    const low = Number(y >= height)
+    const a = (low * pi) / 12,
+      b = a + pi / 12
+    const x = 0.81 * cos(a) - (y - 0.81 * sin(a)) * Math.tan((a + b) / 2)
+    return [x + 0.004, y, z]
+  }
+  const side = (i) =>
+    point(y + ry * cos((i * pi) / 10), rx * sin((i * pi) / 10))
+  for (let i = 0; i < 20; i++)
+    verts.push(...point(y, 0), ...side(i), ...side(i + 1))
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(verts, 3))
+  g.computeVertexNormals()
+  g.name = 'Cabin glazing'
+  return g
+}
+const passengerPanes = [0.232, 0.171 / 0.87].map((y) => [
+  cabinPane(y, 0.059, 0.079),
+  cabinPane(y, 0.049, 0.067),
+])
+function cabinWindow(k, s, z, upper = false) {
+  const pair = passengerPanes[+upper]
+  for (let i = 0; i < 2; i++)
+    k.put(
+      pair[i],
+      i ? lit(0x1f425b, 0xffdd9e) : 0x95a8b5,
+      s * i * 0.004,
+      upper ? 1.646 : 1.16,
+      z,
+      upper ? 0.94 : 1,
+      upper ? 0.87 : 1,
+      1,
+      s < 0 ? pi : 0,
+    )
+}
+const pod = body([
+  [-0.95, 0.21],
+  [-0.69, 0.33],
+  [-0.34, 0.43],
+  [0.4, 0.45],
+  [0.7, 0.42],
+  [0.75, 0.37],
+  [0.72, 0.34],
+])
+const surfaces = [-1, 1].map((s) => [
+  foil(
+    [
+      [0.46, 1.84],
+      [5.88, -0.98],
+      [6.17, -1.32],
+      [6.13, -1.55],
+      [2.7, -0.95],
+      [0.46, -1.02],
+    ].map(([x, z]) => [x * s, z]),
+    0.116,
+  ),
+  foil(
+    [
+      [0.14, -4.18],
+      [2.34, -5.62],
+      [2.43, -6.01],
+      [0.14, -5.57],
+    ].map(([x, z]) => [x * s, z]),
+    0.084,
+  ),
+])
+const rudder = foil(
+  [
+    [0.05, -3.65],
+    [0.61, -4.39],
+    [2.53, -5.92],
+    [2.52, -6.46],
+    [0.04, -5.82],
+  ],
+  0.115,
+).rotateZ(pi / 2)
+// The airport board and ADS-B report ICAO type designators. Keep the
+// existing gate reference point and stand clearance when swapping silhouettes.
+export function airframe(type = '') {
+  if (/^(A38|38[08])/.test(type)) return 'double'
+  if (/^(B74|74[478])/.test(type)) return 'hump'
+  if (/^(A34|34[2356])/.test(type)) return 'quad'
+  return 'twin'
+}
+const passengerDoor = cube.clone()
+passengerDoor.name = 'Passenger doors'
+pod.name = 'Engine nacelles'
+const cargo = new Set(['5X', 'FX', 'CV', '5Y', 'KZ', 'PO', '7L', 'K4'])
+export function jet(tail = dark, raw = false, gear = false, kind = 'twin') {
+  const full = kind === 'double',
+    upper = full || kind === 'hump'
+
+  const k = new Kit()
+  const paint = new T.Color(tail)
+  k.put(fuselage, white, 0, 1.16, 0, 1, 1, 1)
+  // A continuous upper cabin for the A380 and a short forward hump for 747s.
+  if (upper)
+    k.put(
+      fuselage,
+      white,
+      0,
+      1.646,
+      full ? 0 : 2.94,
+      0.94,
+      0.87,
+      full ? 0.974 : 0.492,
+    )
+  for (const [glass, color] of windshield) {
+    if (upper)
+      k.put(
+        glass,
+        color,
+        0,
+        1.646,
+        full ? 0 : 2.94,
+        0.94,
+        0.87,
+        full ? 0.974 : 0.492,
+      )
+    else k.put(glass, color, 0, 1.16, 0, 1, 1, 1)
+  }
+  k.put(rudder, paint, 0, 1.26, 0, 1, 1, 1)
+  for (const [i, s] of [-1, 1].entries()) {
+    k.put(surfaces[i][0], 0xf1f5f5, 0, 0.889, 0, 1, 1, 1, 0, s * 0.073)
+    k.put(surfaces[i][1], white, 0, 1.33, 0, 1, 1, 1, 0, s * 0.09)
+    k.line(paint, [s * 6.08, 1.32, -1.32], [s * 6.27, 1.8, -1.6], 0.079, 0.28)
+    k.ball(lit(s === 1 ? 0x14ce93 : 0xee4242), s * 6.19, 1.63, -1.49, 0.09)
+    k.line(
+      0xb8cad2,
+      [s * 1.24, 0.95 + 0.09, 1.32],
+      [s * 5.73, 1.375, -0.98],
+      0.033,
+    )
+    for (const u of [2.68, 3.56, 4.44])
+      k.ball(
+        0xadbcc8,
+        s * u,
+        0.82 + 0.071 * u,
+        -0.94 - (u - 2.7) * 0.18,
+        0.104,
+        0.14,
+        0.65,
+      )
+    const engines =
+      kind === 'twin'
+        ? [[2.13, 0.633, 1.45, 1]]
+        : [
+            [2.04, 0.625, 1.46, 0.91],
+            [4.18, 0.78, 0.29, 0.85],
+          ]
+    for (const [x, y, z, size] of engines) {
+      k.box(0xb4c8d1, s * x, y + 0.235, z - 0.42, 0.142, 0.53, 0.99)
+      k.put(pod, paint, s * x, y, z, size, size, size)
+      for (const [dz, d, c, h] of [
+        [0.707, 0.825, 0xc0d2db, 0.104],
+        [0.768, 0.696, 0x243448, 0.021],
+        [0.783, 0.177, 0xa2b5c2, 0.047],
+        [-0.87, 0.48, 0x576778, 0.15],
+      ])
+        k.cyl(c, s * x, y, z + dz * size, d * size, h, d * size, 0, 0, pi / 2)
+    }
+    if (upper) {
+      for (let j = full ? -11 : 6; j <= 16; j++) {
+        const z = j * 0.252
+        if (Math.abs(z - 2.72) < 0.18 || Math.abs(z + 2.52) < 0.18) continue
+        cabinWindow(k, s, z, true)
+      }
+      for (const z of full ? [-2.52, 2.72] : [2.72]) {
+        k.put(passengerDoor, 0xb5bfc3, s * 0.757, 1.73, z, 0.034, 0.38, 0.202)
+        k.put(passengerDoor, white, s * 0.764, 1.735, z, 0.028, 0.316, 0.15)
+        k.put(passengerDoor, dark, s * 0.781, 1.817, z, 0.016, 0.092, 0.068)
+      }
+    }
+    for (let j = -11; j <= 16; j++) {
+      const z = j * 0.252
+      if (Math.abs(z - 2.72) < 0.2 || Math.abs(z + 2.52) < 0.2) continue
+      cabinWindow(k, s, z)
+    }
+    for (const z of [-2.52, 2.72]) {
+      k.put(passengerDoor, 0x9caeb9, s * 0.795, 1.269, z, 0.051, 0.589, 0.28)
+      k.put(passengerDoor, white, s * 0.802, 1.269, z, 0.052, 0.52, 0.222)
+      k.put(passengerDoor, dark, s * 0.832, 1.4, z, 0.017, 0.126, 0.093)
+    }
+  }
+  if (gear)
+    for (const [x, z] of [
+      [-1, -0.64],
+      [1, -0.64],
+      [0, 4.16],
+    ]) {
+      k.cyl(0x778b9e, x, 0.36, z, 0.097, 0.55)
+      k.cyl(0x263144, x, 0.129, z, 0.263, 0.293, 0.263, 0, pi / 2)
+    }
+  if (raw) return k
+  // A stand mesh can serve different flights after a board refresh. Remember
+  // the coloured panels independently of the cabin windows and markings.
+  const panels = new Map()
+  for (const [geo, parts] of k.parts) {
+    const ids = parts.flatMap(([, c], i) => (c === paint ? [i] : []))
+    if (ids.length) panels.set(geo, ids)
+  }
+  const plane = k.finish(false)
+  plane.userData.frame = kind
+  plane.userData.baseColour = tail
+  plane.repaint = function (
+    color = tail,
+    operator = this.userData.demoAirline ?? '',
+  ) {
+    this.userData.airline = operator
+    const scheme = schemes[operator]
+    for (const mesh of this.children) {
+      if (
+        mesh.geometry === passengerDoor ||
+        mesh.geometry?.name === 'Cabin glazing'
+      )
+        mesh.visible = !cargo.has(operator)
+      if (mesh.geometry === rudder || mesh.geometry === fuselage)
+        mesh.material = painted(mat, operator, mesh.geometry === rudder, upper)
+      const ids = panels.get(mesh.geometry)
+      if (!ids) continue
+      const finish =
+        mesh.geometry === pod
+          ? 'engine'
+          : mesh.geometry === rudder
+            ? 'fin'
+            : 'tip'
+      const tint = new T.Color(scheme?.[finish] ?? color)
+      for (const i of ids) mesh.setColorAt(i, tint)
+      mesh.instanceColor.needsUpdate = true
+    }
+  }
+  return plane
+}
+// Retain the selectable group, its pose and the existing animation hooks.
+// Only the instanced buffers belong to this plane. Geometry and paint are shared.
+export function fitAirframe(plane, kind, gear) {
+  if (plane.userData.frame === kind) return
+  const replacement = jet(plane.userData.baseColour, false, gear, kind)
+  for (const mesh of plane.children) mesh.dispose()
+  plane.clear().add(...replacement.children)
+  plane.userData.frame = kind
+  plane.repaint = replacement.repaint
+}
+// Dimensions in tens of metres, nose along +Z and tyres on the local floor.
+export function vehicle(color, estate = false, parked = false) {
+  const k = new Kit()
+  k.box(0x253644, 0, 0.042, 0, 0.167, 0.036, 0.378)
+  k.box(color, 0, 0.081, 0, 0.184, 0.073, 0.418)
+  k.box(0x23445b, 0, 0.138, -0.018, 0.163, 0.063, estate ? 0.286 : 0.232)
+  k.box(color, 0, 0.171, -0.018, 0.16, 0.019, estate ? 0.24 : 0.18)
+  for (const side of [-1, 1]) {
+    k.box(color, side * 0.082, 0.14, -0.015, 0.008, 0.066, 0.016)
+    k.box(
+      parked ? 0xfff6c6 : lit(0xfff6c6),
+      side * 0.059,
+      0.09,
+      0.21,
+      0.048,
+      0.026,
+      0.007,
+    )
+    k.box(
+      parked ? 0xd63235 : lit(0xd63235, 0xff2626),
+      side * 0.062,
+      0.09,
+      -0.21,
+      0.043,
+      0.027,
+      0.007,
+    )
+    k.box(0xbad4e0, 0, 0.061, side * 0.211, 0.075, 0.02, 0.007)
+    for (const axle of [-0.132, 0.132]) {
+      k.cyl(0x233044, side * 0.085, 0.037, axle, 0.074, 0.032, 0.074, 0, pi / 2)
+      k.cyl(0xb3bfcc, side * 0.102, 0.037, axle, 0.035, 0.004, 0.035, 0, pi / 2)
+    }
+  }
+  return k
+}

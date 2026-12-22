@@ -1,0 +1,416 @@
+import assert from 'node:assert/strict'
+import { T } from '../src/kit.js'
+import { night, Illuminated, setSun, sunlight } from '../src/lighting.js'
+import { runwayDistance } from '../src/roads.js'
+import { nearTaxiway } from '../src/landscape.js'
+import map from '../data/geography.json' with { type: 'json' }
+import { airport } from '../src/airport.js'
+
+globalThis.document = {
+  createElement: () => ({
+    getContext: () => ({ fillRect() {}, fillText() {} }),
+  }),
+}
+const field = airport()
+const root = field.group
+const named = (name) => root.getObjectByName(name)
+const colour = (attribute, i) =>
+  new T.Color().fromBufferAttribute(attribute, i).getHex()
+const lights = named('Runway lighting')
+const { position, color, reverseTint } = lights.geometry.attributes
+assert.equal(lights.material.uniforms.night, night)
+assert(lights.material.defines.TWO_FACES)
+assert.match(
+  lights.material.vertexShader,
+  /viewMatrix\[2\]\[2\]\s*<\s*0\..*reverseTint/,
+)
+const white = 0xfff8ec,
+  red = 0xff2421,
+  amber = 0xffb52f,
+  green = 0x39ff87
+// Project actual rendered lamps back into the two surveyed runway axes.
+// Inspect each face independently, including the displaced 20R threshold.
+for (const [[x, z], [u, v]] of map.runways) {
+  const length = Math.hypot(u - x, v - z)
+  const rows = []
+  for (let i = 0; i < position.count; i++) {
+    const a = position.getX(i) - x,
+      b = position.getZ(i) - z
+    if (Math.abs(a) > 10) continue
+    const d = (a * (u - x) + b * (v - z)) / length,
+      w = (a * (v - z) - b * (u - x)) / length
+    assert(
+      Math.abs(w) <= 3.13 &&
+        position.getY(i) > 0.217 &&
+        position.getY(i) < 0.24,
+    )
+    rows.push({ d, w, to02: colour(color, i), to20: colour(reverseTint, i) })
+  }
+  const inset = x < 0 ? 74 : 0
+  for (const [d, a, b] of [
+    [0, red, inset ? 0 : green],
+    [length, green, red],
+    ...(inset ? [[74, 0, green]] : []),
+  ]) {
+    const bar = rows.filter((r) => Math.abs(r.d - d) < 0.001)
+    assert.equal(bar.length, 9)
+    assert(bar.every((r) => r.to02 === a && r.to20 === b))
+  }
+  const body = rows.filter(
+    (r) => r.d > 1 && length - r.d > 1 && Math.abs(r.d - inset) > 0.001,
+  )
+  for (const side of [-1, 0, 1]) {
+    const lane = body
+      .filter((r) => Math.abs(r.w - side * 3.12) < 0.001)
+      .sort((a, b) => a.d - b.d)
+    const pitch = side ? 6 : 3
+    assert.equal(lane.length, Math.floor((length - 1) / pitch))
+    for (const [i, r] of lane.entries()) {
+      assert(Math.abs(r.d - (i + 1) * pitch) < 0.001)
+      for (const [remaining, c, previous, reverse] of [
+        [r.d, r.to02, lane[i - 1]?.to02, false],
+        [length - r.d, r.to20, lane[i - 1]?.to20, true],
+      ]) {
+        if (reverse && r.d < inset) {
+          assert.equal(c, side ? red : 0)
+          continue
+        }
+        if (side) assert.equal(c, remaining < 60.001 ? amber : white)
+        else if (remaining < 30.001) assert.equal(c, red)
+        else if (remaining > 90.001) assert.equal(c, white)
+        else {
+          assert([red, white].includes(c))
+          if (remaining > 33.01 && remaining < 87.01)
+            assert.notEqual(c, previous)
+        }
+      }
+    }
+  }
+}
+// The paint must move with the lights at the displaced threshold.
+const keys = []
+for (const mesh of field.ground.children) {
+  if (!mesh.isInstancedMesh || mesh.geometry.type !== 'BoxGeometry') continue
+  const m = new T.Matrix4()
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, m)
+    const e = m.elements
+    if (
+      Math.abs(e[13] - 0.213) < 0.0001 &&
+      Math.abs(e[0] - 0.25) < 0.0001 &&
+      Math.abs(e[10] - 6) < 0.0001
+    )
+      keys.push([e[12], e[14]])
+  }
+}
+for (const [[x, z], [u, v]] of map.runways) {
+  const cluster = keys.filter(([a]) => Math.abs(a - x) < 3)
+  assert.equal(cluster.length, 24)
+  for (const threshold of [z + 4 + (x < 0 ? 74 : 0), v - 4])
+    assert.equal(
+      cluster.filter(([, b]) => Math.abs(b - threshold) < 0.01).length,
+      12,
+    )
+}
+const taxi = named('Airfield lighting').geometry.attributes
+let blue = 0
+for (let i = 0; i < taxi.position.count; i++) {
+  const x = taxi.position.getX(i),
+    z = taxi.position.getZ(i)
+  if (colour(taxi.color, i) === 0x397fff) {
+    blue++
+    assert(!nearTaxiway(x, z, 1.349) && runwayDistance(x, z) > 3.599)
+  }
+}
+assert(blue > 100 && taxi.position.count - blue > 100)
+const fixtures = []
+root.traverse((o) => {
+  if (o.material instanceof Illuminated) fixtures.push(o)
+})
+for (const [h, strength] of [
+  [12, 0],
+  [21, 1],
+  [12, 0],
+]) {
+  setSun(sunlight(Date.UTC(2026, 2, 20, h - 8), map.bearing))
+  for (const f of fixtures) {
+    f.material.onBeforeRender()
+    assert.equal(f.material.emissiveIntensity, strength)
+  }
+}
+for (const shell of field.shells.slice(0, 4)) {
+  assert(
+    shell.children.some((g) =>
+      g.children.some(
+        (o) =>
+          o.material instanceof Illuminated &&
+          o.material.transparent &&
+          o.material.emissive.r > 0.4,
+      ),
+    ),
+  )
+}
+const tower = named('Control tower')
+const bands = tower.children.filter(
+  (o) => o.material.stencilFunc === T.NotEqualStencilFunc,
+)
+const count = (tint) =>
+  bands
+    .filter((o) => o.material.emissive.getHex() === tint)
+    .reduce((n, o) => n + o.count, 0)
+assert.equal(count(0xff1310), 24)
+assert.equal(count(0x64e1ff), 44)
+assert.equal(count(0x587989), 24)
+for (const name of ['T2 Link', 'T3 Link', 'Jewel gridshell']) {
+  const { position, backlight } = named(name).geometry.attributes
+  assert.equal(position.count, backlight.count)
+  let bright = 0,
+    dark = 0
+  for (let i = 0; i < position.count; i++) {
+    const value = backlight.getZ(i)
+    assert(Number.isFinite(value))
+    if (value > 0.12) bright++
+    if (value < 0.01) dark++
+    if (name !== 'Jewel gridshell' && value > 0)
+      assert(position.getY(i) > 2.27 && position.getY(i) < 2.69)
+  }
+  assert(bright > 20 && dark > 20, name)
+}
+const surfaces = [
+  named('Surface pavement'),
+  named('Departure viaducts').children.find(
+    (o) => o.geometry?.attributes.lampPool,
+  ),
+]
+for (const pavement of surfaces) {
+  const { lampPool, position: vertices } = pavement.geometry.attributes
+  const lamps = root.getObjectsByProperty('name', 'Street lighting')
+  assert(lamps.length > 0)
+  const surface = lamps.find((o) => o.parent === pavement.parent)
+  const p = surface.geometry.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const rgb = new T.Color().fromBufferAttribute(
+      surface.geometry.attributes.color,
+      i,
+    )
+    assert(rgb.b > 0.55 && rgb.g > 0.78)
+  }
+  let hits = 0
+  for (let i = 0; i < vertices.count; i += 97) {
+    if (!lampPool.getX(i)) continue
+    hits++
+    let d = Infinity
+    for (let j = 0; j < p.count; j++) {
+      if (Math.abs(p.getY(j) - vertices.getY(i) - 1.19) > 0.321) continue
+      d = Math.min(
+        d,
+        Math.hypot(vertices.getX(i) - p.getX(j), vertices.getZ(i) - p.getZ(j)),
+      )
+    }
+    assert(d < 3.001, 'unattached pool of light')
+  }
+  assert(hits > 10)
+}
+console.log(
+  position.count,
+  'directional runway lights,',
+  blue,
+  'taxiway edge lights, tower, terminals, road lighting and Jewel checked',
+)
+
+// Exercise the hooks after stencil and floor-cut materials have been cloned.
+function compile(mesh) {
+  const shader = {
+    uniforms: {},
+    vertexShader: T.ShaderLib.standard.vertexShader,
+    fragmentShader: T.ShaderLib.standard.fragmentShader,
+  }
+  mesh.material.onBeforeCompile(shader)
+  return shader
+}
+const { escalator } = await import('../src/escalator.js')
+const bank = escalator({ origin: new T.Vector3(), run: 1.6, rise: 0.6, yaw: 0 })
+bank.group.traverse((o) => {
+  if (!o.isMesh) return
+  const { uniforms, fragmentShader } = compile(o)
+  assert.equal(uniforms.night, night)
+  assert.equal(uniforms.landingHeight, bank.cutHeight)
+  assert.match(fragmentShader, /totalEmissiveRadiance\+=night/)
+})
+const { basementRoads, drives } = await import('../src/basement.js')
+for (const level of ['B1', 'B2']) {
+  const garage = basementRoads(level, [])
+  for (const d of drives.filter((d) => d.level === level)) {
+    const mesh = garage.getObjectByName(d.name)
+    assert.equal(compile(mesh).uniforms.night, night, d.name)
+  }
+}
+const indoor = named('Indoor Skytrain')
+const beamCount = (g) =>
+  g.children
+    .filter(
+      (o) =>
+        o.isInstancedMesh &&
+        o.geometry.type === 'BoxGeometry' &&
+        !(o.material instanceof Illuminated),
+    )
+    .reduce((n, m) => {
+      if (g === indoor) assert.equal(compile(m).uniforms.night, night)
+      else assert(!compile(m).uniforms.night)
+      return n + m.count
+    }, 0)
+assert(beamCount(indoor) > 500 && beamCount(named('Skytrain')) > 100)
+for (const pavement of surfaces) {
+  const a = pavement.geometry.attributes.canopy
+  assert(a.array.includes(1) && a.array.includes(0))
+}
+const { lampShadow } = await import('../src/vehicle-light.js')
+const post = [1, 1.42, 0],
+  upper = [0.1, 2.02, 0]
+const [dx, dz, opacity] = lampShadow(0, 0.23, 0, 0.18, [post, upper])
+assert(Math.abs(dx + 0.18 / 1.01) < 1e-6 && dz === 0 && opacity > 0.5)
+assert.deepEqual(lampShadow(0, 0.23, 0, 0.18, [upper]), [0, 0, 0])
+assert.deepEqual(lampShadow(4, 0.23, 0, 0.18, [post]), [0, 0, 0])
+const grid = (mesh) => {
+  const { uniforms, fragmentShader } = compile(mesh)
+  assert.equal(uniforms.beamNight, night)
+  assert.match(fragmentShader, /outgoingLight=projectVehicles/)
+  return uniforms.movingLights.value
+}
+const carGrid = grid(surfaces[0]),
+  airGrid = grid(named('Runway pavement'))
+assert.equal(grid(surfaces[1]), carGrid)
+assert.equal(grid(named('Taxiway pavement')), airGrid)
+assert.notEqual(airGrid, carGrid)
+const pickups = root.getObjectsByProperty('name', 'Covered pickup pavement')
+assert(pickups.length >= 4)
+for (const m of pickups) {
+  assert.equal(grid(m), carGrid)
+  assert.equal(compile(m).uniforms.night, night)
+}
+setSun(sunlight(Date.UTC(2026, 2, 20, 13), map.bearing))
+field.update(5, 1260)
+for (const texture of [carGrid, airGrid]) {
+  assert(texture.version > 0)
+  assert(texture.image.data.every(Number.isFinite))
+}
+for (const plane of [...field.traffic.planes, ...field.traffic.taxiing]) {
+  assert.equal(plane.getObjectByName('Forward lights').children[0].count, 2)
+}
+field.traffic.enabled = false
+field.update(6, 1260)
+const width = airGrid.image.width
+assert(!airGrid.image.data.subarray(0, width * width * 4).some(Boolean))
+console.log(
+  'Indoor lighting, deck isolation, lamp projection and moving light receivers checked',
+)
+
+// Check the rendered cylinders and lamp heads against the source, including
+// the original LTA coordinates before snapping to the modelled shoulder.
+const { default: survey } = await import('../data/lamps.json', {
+  with: { type: 'json' },
+})
+const { onRoad } = await import('../src/roads.js')
+const { streetTrees } = await import('../src/landscape.js')
+const trees = streetTrees()
+const poles = field.ground.userData.streetPosts
+const mapped = new Map(survey.map(([x, z, id]) => [id, [x, z]]))
+const used = new Set()
+const bulbs = root
+  .getObjectsByProperty('name', 'Street lighting')
+  .flatMap((o) => {
+    const a = o.geometry.attributes.position
+    return Array.from({ length: a.count }, (_, i) =>
+      new T.Vector3().fromBufferAttribute(a, i),
+    )
+  })
+const shafts = []
+field.ground.traverse((m) => {
+  if (!m.isInstancedMesh || m.geometry.type !== 'CylinderGeometry') return
+  const c = new T.Color(),
+    matrix = new T.Matrix4()
+  for (let i = 0; i < m.count; i++) {
+    m.getColorAt(i, c)
+    if (c.getHex() !== 0x76919d) continue
+    m.getMatrixAt(i, matrix)
+    const e = matrix.elements
+    shafts.push([e[12], e[13] + e[5] / 2, e[14]])
+  }
+})
+assert.equal(shafts.length, poles.length)
+assert.equal(bulbs.length, poles.length)
+for (const [i, { x, y, z, id }] of poles.entries()) {
+  if (id !== undefined) {
+    const [u, v] = mapped.get(id)
+    assert(Math.hypot(x - u, z - v) <= 0.45 && !used.has(id))
+    used.add(id)
+  }
+  assert(
+    shafts.some(([u, h, v]) => Math.hypot(x - u, y + 1.14 - h, z - v) < 0.0001),
+  )
+  assert(
+    bulbs.some(
+      (p) =>
+        Math.abs(p.y - y - 1.19) < 0.0001 &&
+        Math.abs(Math.hypot(x - p.x, z - p.z) - 0.36) < 0.0001,
+    ),
+  )
+  assert(!onRoad(x, z, undefined, undefined, 0.02) && !nearTaxiway(x, z, 2))
+  assert(Math.hypot(x + 4.5, z + 48.5) >= 3.41, 'tower plaza')
+  assert(Math.abs(x + 4.8) >= 6.55 || Math.abs(z + 70.99) >= 2.46, 'T1 canopy')
+  assert(!trees.some((t) => Math.hypot(x - t.x, z - t.z) < t.radius + 0.05))
+  assert(!poles.slice(0, i).some((t) => Math.hypot(x - t.x, z - t.z) < 1.2))
+}
+assert(used.size >= 120 && poles.filter((p) => p.z < 20).length >= 85)
+for (let z = 25; z < 225; z += 25)
+  assert(
+    poles.filter((p) => p.z >= z && p.z < z + 25).length >= 15,
+    'dark approach ' + z,
+  )
+const emission = (group, tint) =>
+  group.children
+    .filter((o) => o.material?.emissive?.getHex() === tint)
+    .reduce((n, o) => n + o.count, 0)
+let bridges = 0
+for (const terminal of field.connectors) {
+  const fixed = emission(terminal, 0x9ac4c5)
+  assert(fixed > 15)
+  assert.equal(emission(terminal, 0x91b8bf), fixed)
+  assert.equal(emission(terminal, 0xcce3cf), fixed)
+  bridges += fixed
+}
+assert.equal(bridges, field.traffic.stands.size)
+for (const { arm } of field.traffic.stands.values()) {
+  assert.equal(emission(arm, 0xabc9c2), 1)
+  assert.equal(emission(arm, 0xb4ad92), 1)
+}
+// The bright cyan band must project beyond the cap, or it disappears from above.
+const cylinder = (tint) => {
+  const m = bands.find((o) => o.material.emissive.getHex() === tint)
+  const matrix = new T.Matrix4()
+  m.getMatrixAt(0, matrix)
+  return matrix.elements
+}
+const rim = cylinder(0x27d4ef),
+  cap = cylinder(0x437078)
+assert(rim[0] > cap[0] && rim[13] < cap[13] && rim[5] < cap[5])
+assert.equal(count(0xffca72), 1)
+const halos = root.getObjectsByProperty('name', 'Window glow')
+assert.equal(halos.length, 6)
+for (const o of halos) {
+  assert(o.geometry.attributes.position.count > 30)
+  assert(
+    o.material.defines.DIFFUSE_GLOW &&
+      o.material.depthTest &&
+      !o.material.depthWrite,
+  )
+  assert.equal(o.material.uniforms.night, night)
+}
+console.log(
+  poles.length,
+  'lamp posts,',
+  used.size,
+  'LTA matches,',
+  bridges,
+  'aerobridges, tower rim and facade glow checked',
+)

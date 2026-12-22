@@ -1,0 +1,68 @@
+# <img src="public/icon.svg" width="36" align="left" alt=""> Mini Changi Airport
+
+> Explore Singapore Changi Airport in 3D.
+
+<p align="center">
+  <img src="docs/screenshot-outside.jpg" width="48%" alt="Terminal 1, the control tower and Jewel from above">
+  <img src="docs/screenshot-jewel.jpg" width="48%" alt="Inside Jewel on level 1, with the Rain Vortex in the centre">
+</p>
+
+Walk through all four terminals and Jewel. Ride the Skytrain. Watch aircraft arrive as the sun sets.
+
+This model includes estimates and simulated traffic. Do not use it for navigation.
+
+## 📦 Install
+
+Use Node.js 24 or 26, npm and a browser with WebGL 2.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local URL that Vite shows. Live aircraft positions need internet access. The gate feed also needs Google Chrome.
+
+## 🧭 Explore
+
+- Drag to move the map. Scroll or pinch to zoom.
+- Select a floor to see inside a building.
+- Search for **Gate G8**. Select **Start here**. Use the arrow keys to walk.
+- Select the clock to change the time of day.
+
+## 🛠️ Development
+
+| Command | Purpose |
+| --- | --- |
+| `npm run screenshot-readme` | Build the app and update both README screenshots in Chrome. |
+| `npm test` | Check the model and test the flight feed offline. |
+| `npm run test:live` | Request one live aircraft report from adsb.lol. |
+| `npm run test:night:render` | Check WebGL output and controls in Chrome. |
+| `npm run test:map` | Test the map tools with Python and uv. |
+| `npm run map -- verify` | Compare the saved map with the model. |
+
+Run `npm run build` to create `dist/`. Run `npx vite preview` to check the build.
+
+See the [model notes](docs/model.md) for sources, map updates and [live feed requirements](docs/model.md#flight-data).
+
+## Copyright, licenses and trademarks
+
+Mini Changi Airport is independent of Changi Airport Group, Jewel Changi Airport or the companies shown. All names, logos, liveries and trademarks belong to their respective owners.
+
+### Airport and data
+
+- Passenger maps, directories and gate reports from [Changi Airport Group](https://www.changiairport.com/en/by-laws-and-conditions-of-use.html).
+- [Jewel Changi Airport](https://www.jewelchangiairport.com/en/conditionaccess.html) website © 2024 Jewel Changi Airport Devt Pte. Ltd.
+- [Map data](data/geography.json) © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and aircraft positions from [adsb.lol](https://www.adsb.lol/docs/open-data/api). Both use the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+- Lighting data from the Land Transport Authority’s [Lamp Post dataset, October 2026](https://data.gov.sg/datasets/d_ca109de3e83efdd9a10bc5f3dda70a98/view) under the [Singapore Open Data Licence](https://data.gov.sg/open-data-licence).
+
+### Airline artwork
+
+- Tail designs from [airline-tails](https://github.com/abbyfour/airline-tails#license). The [Apache 2.0 license](public/airlines/LICENSE-airline-tails.txt) covers the author’s original work.
+- Logos and emblems from [airlines-logo](https://github.com/spydogenesis/airlines-logo#license) and Wikimedia Commons ([Sun PhuQuoc Airways](https://commons.wikimedia.org/wiki/File:Sun_PhuQuoc_Airways_(SPA)_logo.svg) and [UPS](https://commons.wikimedia.org/wiki/File:United_Parcel_Service_logo_2014.svg)).
+- [Pelita Air logo on Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Pelita_Air_(2022_Logo).png) by PT Pelita Air Service and PT Pertamina ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
+
+### Software
+
+- Three.js © 2010–2026 three.js authors (MIT).
+- SunCalc © 2014 Vladimir Agafonkin (BSD 2-Clause).
+- Vite and Prettier (MIT). Playwright (Apache 2.0).

@@ -1,0 +1,17 @@
+{
+  "source": "https://www.changiairport.com/en/at-changi/map.html",
+  "version": "0.0.868",
+  "bounds": [
+    103.980114,
+    1.326327,
+    103.994837,
+    1.366853
+  ],
+  "zoom": 14,
+  "features": 28888,
+  "tiles": {
+    "14-12924-8129.pbf": "a36fce1253ebc1d41f695942f1a4f9aff115876c3a89eaf195c3c47b08032091",
+    "14-12924-8130.pbf": "8193d1d295fc004b3d71ee2d09f30629345b8a42a8ade71473b576fd2893e059",
+    "14-12924-8131.pbf": "b15cddfb61c998464d192a0b829ebc7f571ebde08f5f3c8f1eac047bcc6042e8"
+  }
+}

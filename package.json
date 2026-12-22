@@ -1,0 +1,34 @@
+{
+  "name": "mini-changi-airport",
+  "version": "1.0.0",
+  "description": "Explore a 3D model of Singapore Changi Airport.",
+  "scripts": {
+    "dev": "vite",
+    "map:fetch": "node scripts/fetch-map.js",
+    "map": "uv run --with-requirements scripts/map-requirements.txt python scripts/passenger_map.py",
+    "test:map": "uv run --with-requirements scripts/map-requirements.txt python scripts/test_passenger_map.py",
+    "build": "vite build",
+    "screenshot-readme": "npm run build && node scripts/screenshot-readme.js",
+    "test": "npm run test:feed && node tests/test.js && npm run test:night && npm run test:geometry && npm run test:routes && npm run test:aircraft",
+    "test:night:render": "node tests/night-render.test.js",
+    "test:night": "node tests/night.test.js",
+    "test:stack": "node tests/stack.test.js",
+    "test:geometry": "node tests/geometry.test.js && npm run test:stack && npm run test:skytrain && npm run test:access",
+    "test:access": "node tests/access.test.js && node tests/people.test.js",
+    "test:skytrain": "node tests/skytrain.test.js",
+    "test:aircraft": "node tests/aircraft.test.js",
+    "test:routes": "node tests/routes.test.js",
+    "test:feed": "node --test tests/feed.test.js",
+    "test:live": "node tests/live.js"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "playwright": "^1.66.0",
+    "prettier": "^3.10.2",
+    "suncalc": "^1.9.0",
+    "three": "^0.187.0",
+    "vite": "^8.4.2"
+  },
+  "private": true
+}

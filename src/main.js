@@ -1,0 +1,1246 @@
+import { feedback } from './feedback.js'
+import { sunlight, setSun, skyPalette } from './lighting.js'
+import { mapLabels, rotateGesture } from './map-input.js'
+import { levelFade, drawOutgoingLevel } from './transition.js'
+import { vortexView } from './vortex.js'
+import { mapClock, singaporeMinutes } from './clock.js'
+import { gateBoard } from './gates.js'
+import { atStation } from './skytrain.js'
+import { airspace } from './flights.js'
+import { cutaway } from './xray.js'
+import { T, V, pi, cos, sin } from './kit.js'
+import { places, floorContext, landmark, bearing } from './airport.js'
+import { guide } from './guide.js'
+import { campus, cuts } from './campus.js'
+import { levels, levelName, markerPosition } from './inside.js'
+const $ = (id) => document.getElementById(id)
+const icons = {
+  layers: 'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  map: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z M9 3v16M15 5v16',
+  home: 'M3 9V4h5 M16 4h5v5 M3 15v5h5 M16 20h5v-5 M9 12h6 M12 9v6',
+  tag: 'M3 4h9l9 9-8 8L3 11z M8 8h.2',
+  pause: 'M8 6v12M16 6v12',
+  play: 'M7 5l11 7-11 7z',
+  plane:
+    'M10 9V4Q12 -1 14 4V9L22 14V16L14 14V19L17 21V22L12 21L7 22V21L10 19V14L2 16V14Z',
+}
+function icon(key) {
+  return (
+    '<svg viewBox="0 0 24 24" fill="' +
+    (['plane', 'play'].includes(key) ? 'currentColor' : 'none') +
+    '" stroke="currentColor" stroke-width="' +
+    (key === 'pause' ? 4 : 1.9) +
+    '" stroke-linejoin="round" stroke-linecap="round"><path d="' +
+    icons[key] +
+    '"/></svg>'
+  )
+}
+document
+  .querySelectorAll('i')
+  .forEach((e) => (e.innerHTML = icon(e.dataset.icon)))
+$('logo').innerHTML = icon('plane')
+const renderer = new T.WebGLRenderer({
+  antialias: true,
+  alpha: true,
+  stencil: true,
+})
+let canvas = renderer.domElement
+document.body.prepend(canvas)
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = T.PCFShadowMap
+renderer.shadowMap.autoUpdate = false
+let scene = new T.Scene(),
+  camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 900)
+const sky = new T.HemisphereLight()
+scene.add(sky)
+let sun = new T.DirectionalLight(0xfff4dd, 2.15)
+const sunOffset = V()
+sun.shadow.camera.far = 800
+scene.add(sun)
+scene.children.forEach((o) => {
+  if (o.isLight) {
+    o.layers.enable(1)
+    o.layers.enable(2)
+  }
+})
+sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+sun.shadow.bias = -0.00018
+sun.shadow.normalBias = 0.075
+sun.shadow.radius = 3.5
+sun.shadow.intensity = 0.88
+let xray = true
+const drawLower = cutaway(renderer)
+const world = campus()
+scene.add(world.group, sun.target)
+const target = V(),
+  focus = V(),
+  shadowAt = V()
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+const simulation = mapClock(reduced)
+let yaw,
+  pitch,
+  viewYaw,
+  viewPitch,
+  zoom = 1,
+  span,
+  walking = false,
+  drop = false,
+  aim = null,
+  labels = true,
+  lastView = '',
+  shadowRadius = 0,
+  revision = -1
+const aspect = () => innerWidth / innerHeight
+const fit = (size) => Math.max(size, (size * 0.92) / aspect())
+const outdoorSpan = () =>
+  Math.max(374, (aspect() < 0.88 ? 513 : 590) / aspect())
+const labelList = [...places, ['Airfreight Centre', -12, 3, -226]].map(
+  ([name, x, y, z], i) => {
+    const b = document.createElement('button')
+    b.className = 'label'
+    b.innerText = name
+    b.style.color = [
+      '#0769b5',
+      '#c71b40',
+      '#007867',
+      '#892a95',
+      '#00739f',
+      '#7b5937',
+      '#475d76',
+    ][i]
+    b.onclick = () => {
+      if (i < places.length) return visit(i)
+      slice('Roof')
+      target.set(-10, 2, -226)
+      zoom = outdoorSpan() / fit(102)
+      yaw = 0.5
+      pitch = 0.87
+    }
+    $('labels').append(b)
+    return { b, p: V(x, y + 1, z) }
+  },
+)
+const indoor = guide(
+  (p) => {
+    slice(levelName(p.level))
+    const { x, z } = markerPosition(p)
+    target.set(x, world.y + 0.15, z)
+    zoom = outdoorSpan() / fit(p.kind === 'fun' ? 9 : 5.6)
+    pitch = 0.81
+    if (p.kind === 'road') {
+      yaw = 0.13
+      pitch = 1.12
+      zoom = outdoorSpan() / fit(18)
+    }
+    if (p.kind === 'fun') {
+      // Frame the face of each exhibit, clear of nearby walls and the tower.
+      const views = [
+        [/Kinetic Rain/i, 0.24, 0.68, 5.8],
+        [/Heritage Zone/, -1.31, 0.52, 5.4],
+        [/Petalclouds/, 1.34, 0.57, 14],
+        [/Wonderfall/, -1.29, 0.47, 4.5],
+        [/Butterfly|Cactus Garden/i, 0.18, 0.92, 4.6],
+        [/Dreamscape|Enchanted Garden|Crystal Garden/, 0.38, 0.74, 5.2],
+      ]
+      const view = views.find(([re]) => re.test(p.title))
+      if (view) {
+        yaw = view[1]
+        pitch = view[2]
+        zoom = outdoorSpan() / fit(view[3])
+        target.y += 0.46
+        if (p.title === 'Petalclouds') target.z += 8.91
+      }
+    }
+    if (/Vortex/.test(p.title)) {
+      yaw = 0.92
+      pitch = 0.52
+      target.y = vortexView(p.level).target
+      zoom = outdoorSpan() / fit(8.3)
+    }
+    showLabels(true)
+  },
+  (x, z) => {
+    target.set(x, world.y, z)
+  },
+)
+const fade = levelFade(canvas)
+function refresh() {
+  revision = world.revision
+  $('xray').hidden = !world.lower.length
+  indoor.set(world.decks)
+  renderer.shadowMap.needsUpdate = true
+  lastView = ''
+  for (const b of $('levels').children) {
+    const current = b.textContent === world.cut
+    b.classList.toggle('active', current)
+    b.setAttribute('aria-pressed', String(current))
+  }
+}
+function slice(label) {
+  if (!$('airpanel').hidden) closeTracking()
+  if (!reduced && !walking && span && world.cut !== label)
+    fade.capture(
+      () => drawOutgoingLevel(scene, world, renderer, camera),
+      focus,
+      span,
+      viewYaw ?? yaw,
+      viewPitch ?? pitch,
+    )
+  const lastHeight = world.y
+  world.slice(label)
+  target.y += world.y - lastHeight
+  refresh()
+}
+function visit(i) {
+  if (drop) return
+  if (!world.decks[i]) slice(i === 4 ? 'L1' : i === 5 ? 'L3' : 'L2')
+  else indoor.clear()
+  const [, x, , z] = places[i]
+  const m = world.decks[i]
+  const center = m.contains(x, z) || i === 5 ? { x, z } : m.extent
+  target.set(center.x, m.group.position.y, center.z)
+  zoom = outdoorSpan() / fit(i === 5 ? 10 : i === 4 ? 19 : 34)
+  pitch = 0.93
+  if (i === 4 || i === 5) yaw = 0.22
+}
+function showLabels(visible) {
+  labels = visible
+  $('tags').setAttribute('aria-pressed', String(visible))
+  $('tags').style.color = labels ? '' : '#aabac6'
+}
+function reset() {
+  if (walking || drop) stop()
+  slice('Roof')
+  yaw = pi / 4
+  pitch = Math.asin(1 / Math.sqrt(3))
+  zoom = 1
+  target.set(0, 2, -6)
+  showLabels(true)
+}
+for (const l of cuts) {
+  const b = document.createElement('button')
+  b.textContent = l
+  const sites = levels
+    .flat()
+    .filter((f) => levelName(f) === l)
+    .map((f) => f.split('.')[0].toUpperCase())
+  b.title = l === 'Roof' ? 'Show roofs' : l + ' · ' + sites.join(', ')
+  b.onclick = () => {
+    if (walking) {
+      if (l === world.cut) return
+      const r = world.rides().find((r) => levelName(r.q.level) === l)
+      if (r) {
+        world.travel(r)
+        return
+      }
+      if (l !== 'Roof') return
+      stop()
+    }
+    if (l === 'Roof' && drop) stop()
+    slice(l)
+    toast(l === 'Roof' ? 'Roofs shown' : 'Viewing ' + l)
+    if (l !== 'Roof' && span > 200) {
+      // Keep the current heading. Frame the relevant hall for one-site levels.
+      const m = world.decks.find((m) => m && levelName(m.level) === l)
+      if (sites.length === 1) {
+        target.set(m.extent.x, world.y, m.extent.z)
+        zoom = outdoorSpan() / fit(Math.max(m.extent.w, m.extent.d) * 1.12)
+      } else {
+        target.set(-4, world.y, -42)
+        zoom = outdoorSpan() / fit(116)
+      }
+    }
+  }
+  $('levels').append(b)
+}
+const toast = feedback()
+reset()
+focus.copy(target)
+span = outdoorSpan()
+$('north').onclick = () => {
+  yaw = bearing
+  pitch = 1.53
+}
+$('overview').onclick = () => {
+  closeTracking()
+  if (walking || drop) stop()
+  yaw = aspect() < 1 ? 0 : pi / 2
+  pitch = 1.53
+  target.set(0, world.y, 45)
+  zoom =
+    outdoorSpan() /
+    (aspect() < 1
+      ? Math.max(470, 166 / aspect())
+      : Math.max(208, 422 / aspect()))
+  showLabels(true)
+  toast('Airport overview')
+}
+$('xray').onclick = () => {
+  xray = !xray
+  toast(xray ? 'Lower-floor X-ray on' : 'Lower-floor X-ray off')
+  $('xray').setAttribute('aria-pressed', String(xray))
+  lastView = ''
+}
+$('tags').onclick = () => {
+  showLabels(!labels)
+  toast(labels ? 'Place labels shown' : 'Place labels hidden')
+}
+$('help').onclick = () => document.querySelector('dialog').showModal()
+$('close').onclick = () => document.querySelector('dialog').close()
+function scale(f) {
+  zoom = T.MathUtils.clamp(
+    zoom * f,
+    walking ? outdoorSpan() / 130 : 0.78,
+    outdoorSpan() / 2.5,
+  )
+}
+$('plus').onclick = () => scale(1.4)
+$('minus').onclick = () => scale(1 / 1.4)
+function play() {
+  $('play').setAttribute(
+    'aria-label',
+    simulation.paused ? 'Resume simulation' : 'Pause simulation',
+  )
+  $('play').innerHTML = icon(simulation.paused ? 'play' : 'pause')
+  $('speed').innerText = simulation.speed + '×'
+  $('time').classList.toggle(
+    'offset',
+    simulation.paused || simulation.speed !== 1 || simulation.offset,
+  )
+}
+play()
+$('speed').onclick = () => {
+  const speed = simulation.speed
+  simulation.setRate(speed === 1 ? 5 : speed === 5 ? 20 : 1)
+  toast('Simulation speed ' + simulation.speed + '×')
+  play()
+}
+$('play').onclick = () => {
+  simulation.setRate(simulation.speed, !simulation.paused)
+  toast(simulation.paused ? 'Simulation paused' : 'Simulation resumed')
+  play()
+}
+const hours = $('hours')
+function markHour() {
+  const active = Math.floor(simulation.minutes / 60)
+  for (const b of $('hourGrid').children)
+    b.setAttribute('aria-pressed', String(+b.value === active))
+}
+hours.ontoggle = markHour
+for (let h = 0; h < 24; h++) {
+  const b = document.createElement('button')
+  b.value = h
+  b.textContent = (h % 12 || 12) + (h < 12 ? 'am' : 'pm')
+  b.onclick = () => {
+    simulation.setHour(h)
+    toast(b.textContent + ' SGT')
+    hours.hidePopover()
+    play()
+  }
+  $('hourGrid').append(b)
+}
+$('now').onclick = () => {
+  hours.hidePopover()
+  simulation.reset()
+  toast('Live Singapore time · 1×')
+  play()
+}
+let gatePlane,
+  followedFlight,
+  picked,
+  reportEnded = ''
+let mode = '',
+  selected = null,
+  saved
+const traffic = world.field.traffic
+const live = airspace(scene, $('airlabels'), (id) => {
+  watch('live', id)
+})
+live.set(true)
+traffic.conflict = live.conflict
+const board = gateBoard(traffic, live, () => {
+  lastView = ''
+  renderer.shadowMap.needsUpdate = true
+})
+$('gateDemo').onchange = (e) => {
+  closeTracking()
+  board.setDemo(e.target.checked)
+}
+let gateIndex = 0
+const gateLabels = []
+function labelGates() {
+  let count = 0
+  const used = []
+  if (
+    labels &&
+    !mode &&
+    !walking &&
+    !drop &&
+    world.cut === 'Roof' &&
+    span < 90 &&
+    !board.demo
+  ) {
+    for (const plane of board.available) {
+      const record = plane.userData.record
+      if (!record) continue
+      const p = plane.position.clone()
+      p.y += plane.scale.x * 2
+      p.project(camera)
+      const x = ((1 + p.x) * innerWidth) / 2,
+        y = ((1 - p.y) * innerHeight) / 2 - 25
+      if (
+        Math.abs(p.z) > 1 ||
+        x < 103 ||
+        x > innerWidth - 103 ||
+        y < (innerWidth <= 720 ? 176 : 110) ||
+        y > innerHeight - 97 ||
+        used.some(([a, b]) => Math.abs(a - x) < 113 && Math.abs(b - y) < 32)
+      )
+        continue
+      used.push([x, y])
+      if (!gateLabels[count]) {
+        const label = document.createElement('button')
+        label.className = 'callsign gate-estimate'
+        document.body.append(label)
+        gateLabels.push(label)
+      }
+      const b = gateLabels[count++]
+      b.hidden = false
+      if (b.record !== record) {
+        b.textContent = record.flight + ' · ' + record.gate
+        b.title = record.status + ' · Estimated stand position'
+        b.record = record
+        b.onclick = () => watch('gateFlight', null, plane)
+      }
+      b.style.transform =
+        'translate(-50%,-50%) translate(' +
+        Math.round(x) +
+        'px,' +
+        Math.round(y) +
+        'px)'
+    }
+  }
+  for (let i = count; i < gateLabels.length; i++) gateLabels[i].hidden = true
+}
+$('flight').innerHTML = icon('plane') + '<span>Traffic</span>'
+$('flight').onclick = () => {
+  if (!$('airpanel').hidden) closeTracking()
+  else $('airpanel').hidden = false
+}
+for (const name of ['departure', 'arrival', 'taxi', 'gateFlight'])
+  $(name).onclick = () => watch(name)
+$('exitFlight').onclick = () => closeTracking()
+$('live').onclick = () => watch('live', live.nearest())
+function closeTracking() {
+  if (saved) {
+    target.copy(saved.target)
+    ;({ yaw, pitch, zoom } = saved)
+    focus.copy(target)
+    span = outdoorSpan() / zoom
+  }
+  for (const b of document.querySelectorAll('.aircontrols button')) {
+    b.classList.remove('active')
+    b.removeAttribute('aria-pressed')
+  }
+  picked = null
+  reportEnded = ''
+  saved = null
+  mode = ''
+  selected = null
+  $('airpanel').hidden = $('radar').hidden = true
+  $('flight').setAttribute('aria-expanded', 'false')
+  lastView = ''
+}
+function watch(next, id, plane) {
+  if (walking || drop || (next === 'live' && !id)) return
+  saved ??= { target: target.clone(), yaw, pitch, zoom }
+  picked = plane
+  reportEnded = ''
+  mode = next
+  selected = id || null
+  $('airpanel').hidden = false
+  for (const name of ['live', 'departure', 'arrival', 'taxi', 'gateFlight']) {
+    $(name).classList.toggle('active', mode === name)
+    $(name).setAttribute('aria-pressed', name === mode)
+  }
+  if (mode === 'live') {
+    zoom = outdoorSpan() / fit(21)
+    pitch = 0.72
+    yaw = 0.62
+  } else {
+    if (mode !== 'gateFlight' || board.demo) {
+      simulation.setRate(simulation.speed, false)
+      play()
+    }
+    if (mode === 'gateFlight') {
+      const available = board.available
+      gatePlane = plane ?? available[gateIndex++ % available.length]
+      if (!gatePlane) return closeTracking()
+      followedFlight = gatePlane.userData.record?.flight
+      zoom = outdoorSpan() / fit(13)
+      yaw = gatePlane.rotation.y + 1.07
+      pitch = 0.65
+    } else if (mode === 'taxi') {
+      yaw = 0.67
+      pitch = 0.47
+      zoom = outdoorSpan() / fit(22)
+      picked ??= traffic.bridge
+    } else {
+      yaw = -1.06
+      pitch = 0.41
+      zoom = outdoorSpan() / fit(33)
+      picked ??= traffic.closest(mode === 'arrival')
+      if (!picked) return closeTracking()
+    }
+  }
+  span = outdoorSpan() / zoom
+  lastView = ''
+}
+$('home').onclick = () => {
+  closeTracking()
+  reset()
+  toast('View reset')
+}
+function airView(e) {
+  board.update()
+  const available = board.available
+  const atGate = available.length
+  // A refresh may reuse the same mesh for a different departure.
+  if (mode === 'gateFlight' && followedFlight) {
+    const match = available.find(
+      (p) => p.userData.record?.flight === followedFlight,
+    )
+    if (match) gatePlane = match
+    else {
+      closeTracking()
+      reportEnded = followedFlight + ' · Gate update ended'
+      $('airpanel').hidden = false
+    }
+  }
+  $('gateFlight').disabled = !atGate
+  live.radar($('radar'), selected)
+  const n = live.count
+  const label = n
+    ? n + ' nearby'
+    : atGate && !board.demo
+      ? atGate + ' gates'
+      : 'Traffic'
+  if ($('flight').lastChild.textContent !== label)
+    $('flight').lastChild.textContent = label
+  if ($('airpanel').hidden) return
+  $('flight').setAttribute('aria-expanded', 'true')
+  $('live').disabled = !n
+  let status = reportEnded
+    ? reportEnded + ' · Choose another aircraft'
+    : board.status + ' · ' + live.status
+  if (mode === 'live') {
+    if (e) {
+      target.copy(e.model.position)
+      target.y += world.field.group.position.y
+      const p = e.model.position,
+        c = cos(bearing),
+        s = sin(bearing)
+      const azimuth = Math.round(
+        ((Math.atan2(p.x * c - p.z * s, -p.x * s - p.z * c) * 180) / pi + 360) %
+          360,
+      )
+      $('airlocation').textContent =
+        (Math.hypot(p.x, p.z) / 185.2).toFixed(1) +
+        ' NM ' +
+        ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][
+          Math.round(azimuth / 45) % 8
+        ] +
+        ' of SIN · Track ' +
+        Math.round(e.data.track ?? 0) +
+        '°'
+
+      status =
+        e.name +
+        ' · ' +
+        (e.data.t || 'Aircraft') +
+        ' · ' +
+        (e.data.alt_baro === 'ground'
+          ? 'Ground'
+          : e.data.alt_baro.toLocaleString('en-US') + ' ft') +
+        ' · ' +
+        Math.round(e.data.gs ?? 0) +
+        ' kt'
+    } else if (selected) {
+      closeTracking()
+      reportEnded = 'Track ended'
+      $('airpanel').hidden = false
+      status = 'Track ended · Choose another aircraft'
+    } else status = live.status
+  } else if (mode === 'gateFlight') {
+    target.copy(gatePlane.position)
+    target.y += world.field.group.position.y + 0.45
+    const record = gatePlane.userData.record
+    if (record) {
+      $('airlocation').textContent =
+        'Changi departures · ' + board.time + ' SGT · Position estimated'
+      status =
+        record.flight +
+        ' → ' +
+        record.to +
+        ' · ' +
+        record.gate +
+        ' · ' +
+        record.status +
+        (record.type ? ' · ' + record.type : '')
+    } else
+      status =
+        'Simulation · Stand ' +
+        gatePlane.name +
+        ' · ' +
+        gatePlane.userData.phase
+    if (!gatePlane.visible) closeTracking()
+  } else if (mode === 'taxi' && !picked?.userData.runway) {
+    const p = picked ?? traffic.bridge
+    target.copy(p.position)
+    target.y += world.field.group.position.y
+    status = 'Simulation · Taxiing'
+  } else if (mode) {
+    const p = picked
+    target.copy(p.position)
+    target.y += world.field.group.position.y
+    const d = p.userData
+    status =
+      'Simulation · ' +
+      (d.runway ?? 'Taxiway') +
+      ' · ' +
+      d.phase +
+      ' · ' +
+      Math.round(d.speed / 0.0514444) +
+      ' kt'
+    if (!p.visible) closeTracking()
+  }
+  $('airlocation').hidden =
+    !selected && !(mode === 'gateFlight' && gatePlane?.userData.record)
+  if ($('airinfo').textContent !== status) $('airinfo').textContent = status
+}
+const ray = new T.Raycaster()
+function floor(e, y = 0) {
+  ray.setFromCamera(
+    {
+      x: (e.clientX / innerWidth) * 2 - 1,
+      y: 1 - (e.clientY / innerHeight) * 2,
+    },
+    camera,
+  )
+  return ray.ray.intersectPlane(new T.Plane(V(0, 1, 0), -y), V())
+}
+const pts = new Map(),
+  dist = () => {
+    let [a, b] = pts.values()
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+  }
+let origin, moved
+canvas.oncontextmenu = (e) => e.preventDefault()
+canvas.onwheel = (e) => {
+  e.preventDefault()
+  let old = zoom
+  scale(Math.exp(-e.deltaY * 0.0017))
+  if (!walking && !mode) {
+    fade.finish()
+    let anchor = floor(e, target.y)
+    target.lerp(anchor, 1 - old / zoom)
+    focus.copy(target)
+    span = outdoorSpan() / zoom
+  }
+}
+mapLabels(
+  document,
+  canvas,
+  () => moved,
+  (id) => {
+    pts.delete(id)
+    aim = null
+  },
+)
+canvas.onpointerdown = (e) => {
+  if (e.target === canvas) canvas.setPointerCapture(e.pointerId)
+  pts.set(e.pointerId, e)
+  origin = e
+  moved = pts.size > 1 || rotateGesture(e)
+  if (walking && !world.lift && e.button === 0 && !e.shiftKey && !e.ctrlKey)
+    aim = floor(e, world.avatar.position.y)
+}
+canvas.onpointermove = (e) => {
+  let prev = pts.get(e.pointerId)
+  if (!prev) return
+  let dx = e.clientX - prev.clientX,
+    dy = e.clientY - prev.clientY,
+    multi = pts.size > 1,
+    old = multi ? dist() : 0
+  pts.set(e.pointerId, e)
+  if (Math.hypot(e.clientX - origin.clientX, e.clientY - origin.clientY) > 4)
+    moved = true
+  if (!multi && (rotateGesture(e) || rotateGesture(origin))) {
+    fade.finish()
+    moved = true
+    yaw -= dx * 0.007
+    pitch = T.MathUtils.clamp(pitch + dy * 0.006, 0.21, 1.52)
+    aim = null
+  } else if (multi || !walking) {
+    if (multi && old) scale(dist() / old)
+    let f = span / innerHeight / (multi ? 2 : 1)
+    if (mode && multi) return
+    if (mode && moved) return closeTracking()
+    fade.finish()
+    target.x -= f * (dx * cos(yaw) + (dy * sin(yaw)) / sin(pitch))
+    target.z -= f * (-dx * sin(yaw) + (dy * cos(yaw)) / sin(pitch))
+    if (!walking) focus.copy(target)
+    aim = null
+  } else if (walking) aim = floor(e, world.avatar.position.y)
+}
+canvas.onpointercancel = canvas.onpointerup = (e) => {
+  pts.delete(e.pointerId)
+  aim = null
+  if (mode) return
+  if (
+    !drop &&
+    !walking &&
+    !moved &&
+    e.button === 0 &&
+    e.type === 'pointerup' &&
+    live.pick(e.clientX, e.clientY)
+  )
+    return
+  if (moved || e.button !== 0 || e.type === 'pointercancel' || walking) return
+  if (!drop && span < 640) {
+    // Pick moving aircraft on the same map, without restarting their route.
+    const pixel = Math.min(30, Math.max(8, (innerHeight / span) * 1.8))
+    let nearest = pixel,
+      hit
+    for (const plane of traffic.selectable) {
+      if (!plane.visible || plane.scale.x < 0.08) continue
+      const point = plane.position.clone()
+      point.y += world.field.group.position.y + plane.scale.x * 1.15
+      point.project(camera)
+      const d = Math.hypot(
+        ((point.x + 1) * innerWidth) / 2 - e.clientX,
+        ((1 - point.y) * innerHeight) / 2 - e.clientY,
+      )
+      if (d < nearest) {
+        nearest = d
+        hit = plane
+      }
+    }
+    if (hit) {
+      watch(
+        hit.name
+          ? 'gateFlight'
+          : hit.userData.runway === '02C'
+            ? 'departure'
+            : hit.userData.runway === '02L'
+              ? 'arrival'
+              : 'taxi',
+        null,
+        hit,
+      )
+      return
+    }
+  }
+  if (drop) {
+    for (let m of [...world.decks].reverse()) {
+      if (!m) continue
+      let p = floor(e, m.group.position.y)
+      if (m.contains(p.x, p.z) && placePlayer(p, 0.92, m.index)) return
+    }
+    $('hint').innerText = 'Choose an open floor tile'
+  } else {
+    let i = landmark((h) => floor(e, world.cut === 'Roof' ? h : world.y))
+    if (i >= 0 && world.cut === 'Roof') visit(i)
+    else if (span > 54 && world.cut !== 'Roof') {
+      const p = floor(e, world.y)
+      target.copy(p)
+      zoom = outdoorSpan() / fit(27)
+    } else indoor.clear()
+  }
+}
+function placePlayer(p, r, index) {
+  if (!world.place(p, r, index)) return false
+  const shop = world.active.stores?.find(
+    (s) =>
+      s.title === p.title &&
+      p.x >= s.l &&
+      p.x <= s.r &&
+      p.z >= s.t &&
+      p.z <= s.b,
+  )
+  if (p.kind === 'stairs') yaw = world.faceEntrance(p) ?? yaw
+  if (shop) {
+    yaw = shop.door.a
+    world.active.player.rotation.y = world.avatar.rotation.y = yaw + pi
+  }
+  walking = true
+  drop = false
+  aim = null
+  indoor.clear()
+  pitch = p.kind === 'stairs' ? 0.93 : 0.81
+  zoom = outdoorSpan() / fit(p.kind === 'stairs' ? 3.64 : 4.75)
+  target.copy(world.avatar.position)
+  canvas.style.cursor = ''
+  return true
+}
+function stop() {
+  for (const b of $('levels').children) b.disabled = false
+  if (world.active) target.y = world.active.group.position.y
+  world.stop()
+  walking = drop = false
+  aim = null
+  $('rides').replaceChildren()
+  $('hint').innerText = ''
+  canvas.style.cursor = ''
+  target.y = world.y
+  renderer.shadowMap.needsUpdate = true
+}
+$('person').onclick = () => {
+  closeTracking()
+  if (walking || drop) {
+    stop()
+    return
+  }
+  if (
+    indoor.selection &&
+    placePlayer(indoor.selection, 6, indoor.selection.index)
+  )
+    return
+  if (world.cut === 'Roof') {
+    slice('L2')
+    if (span > 160) {
+      target.set(-4, world.y, -49)
+      zoom = outdoorSpan() / fit(95)
+    }
+  }
+  drop = true
+  $('hint').innerText = 'Tap an open floor'
+  canvas.style.cursor = 'crosshair'
+}
+$('board').onclick = () => world.board(!world.active.aboard)
+const keys = new Set()
+let openLift
+function showLift() {
+  if (world.lift) {
+    world.cabin.rotation.y = yaw
+    world.avatar.rotation.y = yaw
+  }
+  if (openLift === world.lift || (!openLift && !world.lift)) return
+  openLift = world.lift
+  keys.clear()
+  aim = null
+  if (!openLift) {
+    $('liftPanel').close()
+    return
+  }
+  $('liftName').textContent = places[world.active.index][0] + ' · ' + world.cut
+  $('liftStops').replaceChildren()
+  const choices = openLift.options
+    .slice()
+    .sort(
+      (a, b) =>
+        cuts.indexOf(levelName(a.q.level)) - cuts.indexOf(levelName(b.q.level)),
+    )
+  for (const link of choices) {
+    const b = document.createElement('button')
+    b.textContent =
+      (link.q.index === world.active.index
+        ? ''
+        : places[link.q.index][0] + ' ') + levelName(link.q.level)
+    b.onclick = () => world.exitLift(link)
+    $('liftStops').append(b)
+  }
+  $('liftPanel').showModal()
+}
+$('liftPanel').oncancel = $('leaveLift').onclick = (e) => {
+  e.preventDefault()
+  world.exitLift()
+}
+window.onkeydown = (e) => {
+  if (
+    hours.matches(':popover-open') ||
+    document.querySelector('dialog').open ||
+    world.lift
+  )
+    return
+  if (walking && e.key.startsWith('Arrow')) e.preventDefault()
+  keys.add(e.key.toLowerCase())
+  if (e.key === 'Escape') {
+    if (!$('airpanel').hidden) closeTracking()
+    else if (walking || drop) $('person').click()
+    else slice('Roof')
+  }
+}
+window.onkeyup = (e) => keys.delete(e.key.toLowerCase())
+window.onblur = () => keys.clear()
+window.onresize = () => {
+  fade.finish()
+  renderer.setSize(innerWidth, innerHeight)
+}
+window.onresize()
+
+let before = performance.now(),
+  time = 0,
+  lastMinute = -1
+function drawScene(aspect, clock, paused, dt, speed) {
+  // Real sightlines through atria and around setbacks work with X-ray
+  // switched off too. Only the active floor writes the X-ray stencil.
+  const exposed = []
+  for (const { model } of world.lower) {
+    const { l, r, t, b } = model.extent
+    const reach = span * (aspect + 1 / Math.sin(pitch)) * 0.53 + 5
+    if (model.group.position.y < 0 && world.y > 0 && span > 48) continue
+    if (
+      focus.x < l - reach ||
+      focus.x > r + reach ||
+      focus.z < t - reach ||
+      focus.z > b + reach
+    )
+      continue
+    // An exposed lower floor should keep its travellers, luggage and
+    // moving walks in sync even if it has never been selected.
+    model.update(time, clock, paused ? 0 : dt)
+    model.group.visible = true
+    // A mezzanine may only cover a narrow band. Retain the actual
+    // storey height outside that band, including glazing and signs.
+    model.mesh.material.stencilRef = 0
+    exposed.push(model)
+  }
+  renderer.render(scene, camera)
+  for (const model of exposed) {
+    model.group.visible = false
+    model.mesh.material.stencilRef = 2
+  }
+  if (xray && world.lower.length) drawLower(camera, world)
+  // Draw the exposed mechanism on both cut faces. The group, material
+  // and tread positions stay identical when crossing the floor plane.
+  // Lower flights seen through a real atrium are full colour. Leave
+  // the depth buffer intact so floors and kerbs still occlude them.
+  const lowerFlights = new Set()
+  for (const model of exposed)
+    for (const link of model.links) {
+      if (!link.up) continue
+      const bank = world.bankFor(link)
+      if (world.visibleBanks.has(bank) || lowerFlights.has(bank)) continue
+      lowerFlights.add(bank)
+      if (
+        !paused &&
+        span < 85 &&
+        bank.group.position.distanceTo(focus) < span * 2 + bank.run
+      )
+        bank.update(bank.belt + bank.speed * dt * speed)
+      bank.cutHeight.value = -100
+      bank.group.visible = true
+    }
+  if (world.visibleBanks.size || lowerFlights.size) {
+    renderer.autoClear = false
+    camera.layers.set(2)
+    renderer.render(scene, camera)
+    camera.layers.set(0)
+    renderer.autoClear = true
+  }
+  for (const bank of lowerFlights) bank.group.visible = false
+  world.field.land.drawGhost(renderer, camera)
+  // Keep the traveller legible behind railings and shop walls at low angles.
+  if (walking) {
+    renderer.autoClear = false
+    renderer.clearDepth()
+    camera.layers.set(1)
+    renderer.render(scene, camera)
+    camera.layers.set(0)
+    renderer.autoClear = true
+  }
+}
+let lastBuilding, lastCut
+function render(now) {
+  if (now - before < 1000 / 45 && !walking && !fade.active) {
+    requestAnimationFrame(render)
+    return
+  }
+  let dt = Math.min(0.1, (now - before) * 0.001)
+  before = now
+  const { paused, speed, timestamp } = simulation
+  const clock = singaporeMinutes(timestamp)
+  if (!paused) time += dt * speed
+  let minute = Math.floor(timestamp / 60000)
+  if (minute !== lastMinute) {
+    lastMinute = minute
+    const light = sunlight(timestamp, bearing)
+    setSun(light)
+    const palette = skyPalette(light)
+    sky.color.copy(palette.sky)
+    sky.groundColor.copy(palette.ground)
+    sky.intensity = palette.ambient
+    sun.color.copy(palette.sun)
+    sun.intensity = palette.intensity
+    document.body.style.setProperty('--golden', light.warmth)
+    sunOffset.copy(light.direction).multiplyScalar(390)
+    renderer.shadowMap.needsUpdate = true
+    document.body.style.setProperty('--night', 1 - light.daylight)
+    if (hours.matches(':popover-open')) markHour()
+    $('time').innerHTML =
+      String(Math.floor(clock / 60)).padStart(2, '0') +
+      ':' +
+      String(Math.floor(clock) % 60).padStart(2, '0') +
+      ' <b>SGT</b>'
+  }
+  const here = !walking && span < 72 ? floorContext(focus) : -1
+  if (here !== lastBuilding || world.cut !== lastCut) {
+    lastBuilding = here
+    lastCut = world.cut
+    for (const b of $('levels').children) {
+      const label = b.textContent
+      const relevant =
+        here === 5
+          ? label === 'L2' || label === 'L3'
+          : levels[here]?.some((l) => levelName(l) === label)
+      b.classList.toggle(
+        'other',
+        here >= 0 && label !== 'Roof' && label !== world.cut && !relevant,
+      )
+    }
+  }
+  if (walking) {
+    let held = (a, b) => Number(keys.has(a) || keys.has(b)),
+      x = held('d', 'arrowright') - held('a', 'arrowleft'),
+      z = held('s', 'arrowdown') - held('w', 'arrowup')
+    let v = V(x * cos(yaw) + z * sin(yaw), 0, z * cos(yaw) - x * sin(yaw))
+    if (aim && pts.size === 1) {
+      let e = pts.values().next().value
+      aim = floor(e, world.avatar.position.y)
+      v.copy(aim).sub(world.avatar.position)
+      v.y = 0
+      if (v.length() < 0.25) v.setScalar(0)
+    }
+    let hint = world.move(v.normalize(), dt, keys.has('shift'))
+    if ($('hint').textContent !== hint) $('hint').textContent = hint
+    target.copy(world.avatar.position)
+    target.y += 0.18
+    const nearby = world.rides()
+    for (const b of $('levels').children) {
+      const label = b.textContent
+      const disabled =
+        label !== world.cut &&
+        label !== 'Roof' &&
+        !nearby.some((r) => levelName(r.q.level) === label)
+      if (b.disabled !== disabled) b.disabled = disabled
+    }
+    const rides = nearby.filter(
+      (r) => !r.lift || r === nearby.find((a) => a.lift),
+    )
+    const key = rides.map((r) => r.q.level + r.p.x + r.p.z).join(',')
+    if (
+      $('rides').dataset.key !== key ||
+      $('rides').children.length !== rides.length
+    ) {
+      $('rides').dataset.key = key
+      $('rides').replaceChildren()
+      for (const r of rides) {
+        let b = document.createElement('button')
+        b.textContent = r.lift
+          ? 'Enter lift'
+          : r.title || (r.up ? '↑ ' : '↓ ') + levelName(r.q.level)
+        b.onclick = () => world.travel(r)
+        $('rides').append(b)
+      }
+    }
+  }
+  showLift()
+  if (revision !== world.revision) refresh()
+  const caption = walking
+    ? 'Stop walking'
+    : drop
+      ? 'Cancel'
+      : indoor.selection
+        ? 'Start here'
+        : 'Drop a traveller'
+  if ($('person').textContent !== caption) $('person').textContent = caption
+  $('board').hidden = !(
+    walking &&
+    !world.ride &&
+    (world.active.atGate || world.active.aboard)
+  )
+  let boardLabel = world.active?.aboard ? 'Exit plane' : 'Board'
+  if ($('board').textContent !== boardLabel) $('board').textContent = boardLabel
+  $('hint').hidden =
+    $('rides').children.length > 0 || (!$('board').hidden && innerWidth < 680)
+  $('walk').hidden = !!world.lift || (!walking && !drop)
+  document.querySelector('footer').hidden = walking || drop
+  $('labels').hidden =
+    span > 850 ||
+    !!mode ||
+    !labels ||
+    walking ||
+    drop ||
+    (world.cut !== 'Roof' && span < 73)
+  document
+    .querySelector('header')
+    .classList.toggle('overview', world.cut === 'Roof' && span > 240 && !mode)
+  $('levels').inert = !!world.ride
+  const subtitle = walking
+    ? places[world.active.index][0] +
+      ' · ' +
+      (world.ride ? world.cut : levelName(world.active.level))
+    : mode === 'live'
+      ? selected
+        ? 'Live · ADS-B'
+        : live.status
+      : mode === 'gateFlight'
+        ? 'Stand ' + gatePlane.name
+        : mode
+          ? mode === 'taxi'
+            ? 'Taxiing'
+            : 'Runway camera'
+          : 'Singapore  ·  SIN'
+  const small = document.querySelector('header small')
+  if (small.textContent !== subtitle) small.textContent = subtitle
+  world.field.railCutaway(
+    walking &&
+      world.active.index !== 4 &&
+      !world.ride?.path &&
+      span < 11 &&
+      !atStation(focus.x, focus.z),
+  )
+  const e = live.update(
+    span,
+    selected,
+    !walking && !drop,
+    world.field.group.position.y,
+  )
+  world.update(time, clock, paused ? 0 : dt, focus, span, speed)
+  let aspect = innerWidth / innerHeight
+  airView(e)
+  let dest = outdoorSpan() / zoom
+  if (world.ride?.path || world.ride?.road)
+    dest = fit(world.ride.path ? 14 : 42)
+  const ease = reduced ? 1 : 1 - Math.exp(-dt * 11)
+  if (walking || mode) fade.finish()
+  if (fade.active) {
+    const frame = fade.step(dt, focus, target, dest, yaw, pitch)
+    span = frame.span
+    viewYaw = frame.yaw
+    viewPitch = frame.pitch
+  } else {
+    viewYaw = yaw
+    viewPitch = pitch
+    span += (dest - span) * ease
+    if (Math.abs(span - dest) < 0.001) span = dest
+    focus.lerp(target, mode ? 1 : ease)
+    if (focus.distanceTo(target) < 0.0005) focus.copy(target)
+  }
+  const r = Math.max(
+    11,
+    Math.min(345, 2 ** Math.ceil(Math.log2(span * Math.max(1, aspect) * 0.8))),
+  )
+  if (
+    shadowRadius !== r ||
+    shadowAt.distanceTo(focus) > r * 0.25 ||
+    renderer.shadowMap.needsUpdate
+  ) {
+    shadowRadius = r
+    shadowAt.copy(focus)
+    sun.target.position.copy(focus)
+    sun.position.copy(sunOffset).add(focus)
+    Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r })
+    sun.shadow.camera.updateProjectionMatrix()
+    sun.shadow.radius = T.MathUtils.clamp(2 + 54 / r, 2.2, 5)
+    sun.shadow.normalBias = Math.min(0.075, r * 0.00056)
+    sun.shadow.bias = -Math.min(0.00018, r * 0.000001)
+    renderer.shadowMap.needsUpdate = true
+  }
+  camera.left = -(camera.right = (span * aspect) / 2)
+  camera.bottom = -(camera.top = span / 2)
+  const distance = Math.max(400, span * 1.5)
+  // Keep depth precision for the thin floor finishes at walking zoom.
+  const extent = Math.max(80, span * 4)
+  camera.near = Math.max(0.1, distance - extent)
+  camera.far = distance + Math.max(130, extent)
+  camera.updateProjectionMatrix()
+
+  camera.position
+    .set(
+      sin(viewYaw) * cos(viewPitch),
+      sin(viewPitch),
+      cos(viewYaw) * cos(viewPitch),
+    )
+    .multiplyScalar(distance)
+    .add(focus)
+  camera.lookAt(focus)
+  let view = [
+    revision,
+    live.count,
+    fade.active,
+    span,
+    walking,
+    drop,
+    world.avatar.rotation.y,
+    viewYaw,
+    viewPitch,
+    zoom,
+    innerWidth,
+    innerHeight,
+    labels,
+    ...focus,
+  ].join('/')
+  let changed = lastView !== view
+  lastView = view
+  if (
+    fade.active ||
+    !paused ||
+    (live.count && !walking) ||
+    changed ||
+    renderer.shadowMap.needsUpdate
+  ) {
+    drawScene(aspect, clock, paused, dt, speed)
+  }
+  live.project(camera, selected, labels && span >= 24)
+  labelGates()
+  $('north').firstChild.style.transform =
+    'rotate(' + (bearing - viewYaw) + 'rad)'
+  indoor.draw(
+    camera,
+    view,
+    viewYaw,
+    viewPitch,
+    focus,
+    span,
+    labels && !mode && !world.active?.aboard && !world.ride,
+    walking,
+    drop,
+  )
+  if (!$('labels').hidden && changed) {
+    let boxes = []
+    const projected = labelList.map(({ b, p }) => ({
+      b,
+      v: p.clone().project(camera),
+      half: b.offsetWidth / 2,
+      h: b.offsetHeight,
+    }))
+    for (const { b, v, half, h } of projected.sort((a, b) => a.v.y - b.v.y)) {
+      let x = Math.round(((v.x + 1) * innerWidth) / 2),
+        y = Math.round(((1 - v.y) * innerHeight) / 2 - 6)
+      let top = y
+      let hit
+      for (
+        let attempts = 0;
+        attempts < boxes.length &&
+        (hit = boxes.find(
+          ([u, l, r, t]) =>
+            Math.abs(x - u) < half + r + 4 &&
+            top > l - t - 4 &&
+            top - h < l + 4,
+        ));
+        attempts++
+      )
+        top = hit[1] - hit[3] - 4
+      boxes.push([x, top, half, h])
+      b.style.setProperty('--stem', y - top + 'px')
+      b.style.transform =
+        'translate(-50%,-100%) translate(' + x + 'px,' + top + 'px)'
+    }
+  }
+  requestAnimationFrame(render)
+}
+requestAnimationFrame(render)
