@@ -1,3 +1,4 @@
+import { feed } from './clock.js'
 import { solar, shadowOffset } from './lighting.js'
 import { airline, demoFleet } from './livery.js'
 import {
@@ -518,15 +519,11 @@ export function airspace(scene, container, select) {
         }
         const { ac, now } = await res.json()
         if (token !== version) return
-        if (
-          !Array.isArray(ac) ||
-          !Number.isFinite(now) ||
-          Math.abs(Date.now() - now) > 45000
-        )
+        if (!Array.isArray(ac) || !feed.sync(now, res.headers.get('Date')))
           throw new Error('No fresh reports')
         latest = now
         error = ''
-        const at = Date.now()
+        const at = feed.read()
         for (const p of ac) {
           const fix = observation(p, now, at)
           if (!fix) continue
@@ -699,7 +696,7 @@ export function airspace(scene, container, select) {
       group.visible = visible
 
       container.hidden = !visible
-      const at = Date.now()
+      const at = feed.read()
       for (const [id, e] of active) {
         const fix = observation(e.data, e.now, at)
         // Keep the aircraft moving as it fades. Remove it from selection.

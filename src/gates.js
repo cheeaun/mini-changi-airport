@@ -1,3 +1,4 @@
+import { feed } from './clock.js'
 import { airline } from './livery.js'
 import { freshness } from './gate-cache.js'
 import { airframe, fitAirframe } from './kit.js'
@@ -68,12 +69,12 @@ export function gateBoard(traffic, live, changed) {
       if (
         !Number.isFinite(data.now) ||
         !Array.isArray(data.flights) ||
-        Math.abs(Date.now() - data.now) >= freshness
+        Math.abs(feed.read() - data.now) >= freshness
       )
         throw Error()
       // Schedule relative to the observation, as another tab may have
       // populated the shared cache nearly two minutes ago.
-      delay = Math.max(delay, data.now + 122000 - Date.now())
+      delay = Math.max(delay, data.now + 122000 - feed.read())
       rows = data.flights
       seen = data.now
       error = ''
@@ -89,10 +90,10 @@ export function gateBoard(traffic, live, changed) {
   return {
     setLive(on) {
       realtime = on
-      assign(on && Date.now() - seen < freshness ? rows : [])
+      assign(on && feed.read() - seen < freshness ? rows : [])
     },
     update() {
-      if (seen && Date.now() - seen >= freshness) {
+      if (seen && feed.read() - seen >= freshness) {
         seen = 0
         error = 'Retrying Changi gates…'
         rows = []

@@ -12,7 +12,7 @@ import {
 } from './map-input.js'
 import { levelFade, drawOutgoingLevel } from './transition.js'
 import { vortexView } from './vortex.js'
-import { mapClock, singaporeMinutes } from './clock.js'
+import { feed, mapClock, singaporeMinutes } from './clock.js'
 import { gateBoard } from './gates.js'
 import { atStation } from './skytrain.js'
 import { airspace } from './flights.js'
@@ -86,7 +86,7 @@ const target = V(),
   focus = V(),
   shadowAt = V()
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-const simulation = mapClock(reduced)
+const simulation = mapClock(reduced, Date.now, feed.read)
 let yaw,
   pitch,
   viewYaw,

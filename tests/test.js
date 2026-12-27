@@ -17,7 +17,7 @@ import { airline } from '../src/livery.js'
 import { levelFade, smooth, drawOutgoingLevel } from '../src/transition.js'
 import { transit } from '../src/access.js'
 import { drives } from '../src/basement.js'
-import { mapClock } from '../src/clock.js'
+import { feedClock, mapClock } from '../src/clock.js'
 import { gateCache, freshness } from '../src/gate-cache.js'
 import { vortexRim } from '../src/vortex.js'
 import { schemes, bodyArt } from '../src/paint.js'
@@ -1379,6 +1379,35 @@ for (const [flight, expected] of [
   assert.equal(layers.size, 0)
   assert(smooth(0.01) < 0.001 && smooth(0.99) > 0.999)
   globalThis.document = original
+}
+
+// A cached report must not move the clock back. Playback keeps its own time.
+{
+  const server = Date.UTC(2026, 0, 1, 16)
+  let local = server - 3600000
+  const now = () => local
+  const source = feedClock(now)
+  const clock = mapClock(false, now, source.read)
+  const date = new Date(server).toUTCString()
+  assert.equal(clock.timestamp, local)
+  assert(!source.sync(server, null))
+  assert(!source.sync(server - 46000, date))
+  assert.equal(clock.timestamp, local)
+  assert(source.sync(server - 20000, date))
+  assert.equal(clock.minutes, 0)
+  clock.setHour(1)
+  assert.equal(clock.timestamp, server + 3600000)
+  clock.reset()
+  local += 21000
+  assert.equal(clock.timestamp, server + 21000)
+  clock.setRate(5)
+  assert(source.sync(server + 25000, new Date(server + 25000).toUTCString()))
+  local += 2000
+  assert.equal(clock.timestamp, server + 31000)
+  clock.reset()
+  assert.equal(clock.timestamp, server + 27000)
+  assert(!source.sync(NaN, date))
+  assert.equal(source.read(), server + 27000)
 }
 
 // Wall time advances while the renderer is suspended. Accelerating or

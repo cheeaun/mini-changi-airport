@@ -1743,6 +1743,7 @@ globalThis.innerWidth = 1100
 globalThis.innerHeight = 800
 globalThis.fetch = async () => ({
   ok: true,
+  headers: new Headers({ Date: new Date(now).toUTCString() }),
   json: async () => ({
     now,
     ac: [
@@ -1767,7 +1768,9 @@ try {
   const e = live.update(60, 'abc123')
   assert(e && live.count === 1)
   const original = e.model.children[0].material
-  const colors = e.model.children.map((mesh) => mesh.instanceColor.array.slice())
+  const colors = e.model.children.map((mesh) =>
+    mesh.instanceColor.array.slice(),
+  )
   live.update(500)
   for (const [i, mesh] of e.model.children.entries())
     assert.deepEqual(mesh.instanceColor.array, colors[i])
