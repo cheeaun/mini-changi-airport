@@ -3,7 +3,13 @@ import { mapHash, readHash } from './map-hash.js'
 import { exhibits } from './connector.js'
 import { feedback } from './feedback.js'
 import { sunlight, setSun, skyPalette } from './lighting.js'
-import { mapLabels, panGlide, placeLabels, rotateGesture } from './map-input.js'
+import {
+  mapLabels,
+  panGlide,
+  placeLabels,
+  rotateGesture,
+  tapZoom,
+} from './map-input.js'
 import { levelFade, drawOutgoingLevel } from './transition.js'
 import { vortexView } from './vortex.js'
 import { mapClock, singaporeMinutes } from './clock.js'
@@ -605,6 +611,10 @@ const pts = new Map(),
   }
 let origin, moved
 const dragSamples = []
+// Keep Safari from starting text selection during a long touch.
+canvas.addEventListener('touchstart', (e) => e.preventDefault(), {
+  passive: false,
+})
 canvas.oncontextmenu = (e) => e.preventDefault()
 function pan(dx, dy, immediate = true) {
   target.x -= dx * cos(yaw) + (dy * sin(yaw)) / sin(pitch)
@@ -614,7 +624,7 @@ function pan(dx, dy, immediate = true) {
 
 // Use the current span for each event. The camera can still show the
 // previous frame when several wheel or touch events arrive together.
-function zoomAt(factor, x, y) {
+function zoomAt(factor, x, y, animate = false) {
   if (walking || mode) return scale(factor)
   fade.finish()
   target.copy(focus)
@@ -622,16 +632,39 @@ function zoomAt(factor, x, y) {
   scale(factor)
   const next = outdoorSpan() / zoom
   const delta = (next - span) / innerHeight
-  pan((x - innerWidth / 2) * delta, (y - innerHeight / 2) * delta)
-  span = next
+  pan((x - innerWidth / 2) * delta, (y - innerHeight / 2) * delta, !animate)
+  if (!animate) span = next
 }
 canvas.onwheel = (e) => {
+  taps.cancelPending()
   e.preventDefault()
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1
   zoomAt(Math.exp(-e.deltaY * unit * 0.002), e.clientX, e.clientY)
 }
 mapLabels(document, canvas, () => moved, releasePointer)
+const taps = tapZoom(selectMap, zoomAt)
+// Do not apply a delayed tap after a control changes the view.
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (e.target !== canvas) taps.cancelPending()
+  },
+  true,
+)
+document.addEventListener('keydown', taps.cancelPending, true)
+function canTapZoom(e) {
+  return (
+    (e.pointerType === 'touch' || e.pointerType === 'mouse') &&
+    e.button === 0 &&
+    !rotateGesture(e) &&
+    e.target === canvas &&
+    !mode &&
+    !walking &&
+    !drop
+  )
+}
 canvas.onpointerdown = (e) => {
+  taps.start(e, !pts.size && canTapZoom(e))
   if (e.target === canvas) canvas.setPointerCapture(e.pointerId)
   pts.set(e.pointerId, e)
   dragSamples.length = 0
@@ -651,6 +684,7 @@ canvas.onpointermove = (e) => {
   pts.set(e.pointerId, e)
   if (Math.hypot(e.clientX - origin.clientX, e.clientY - origin.clientY) > 4)
     moved = true
+  if (taps.move(e, moved)) return
   if (!multi && (rotateGesture(e) || rotateGesture(origin))) {
     fade.finish()
     moved = true
@@ -695,17 +729,14 @@ function releasePointer(e) {
 }
 canvas.onpointercancel = canvas.onpointerup = (e) => {
   releasePointer(e)
-  if (mode) return
-  if (
-    !drop &&
-    !walking &&
-    !moved &&
-    e.button === 0 &&
-    e.type === 'pointerup' &&
-    live.pick(e.clientX, e.clientY)
-  )
-    return
+  if (taps.finish(e, moved) || mode) return
   if (moved || e.button !== 0 || e.type === 'pointercancel' || walking) return
+  if (canTapZoom(e) && e.timeStamp - origin.timeStamp <= 300) taps.defer(e)
+  else selectMap(e)
+}
+function selectMap(e) {
+  if (mode || walking) return
+  if (!drop && live.pick(e.clientX, e.clientY)) return
   if (!drop && span < 640) {
     const pixel = Math.min(30, Math.max(8, (innerHeight / span) * 1.8))
     let nearest = pixel,

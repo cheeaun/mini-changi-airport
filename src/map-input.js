@@ -86,3 +86,58 @@ export function placeLabels(items) {
   }
   return items
 }
+
+// Wait for the second tap or click before selecting a map feature.
+export function tapZoom(select, zoomAt) {
+  let pending, timer, anchor, lastY
+  function cancelPending() {
+    clearTimeout(timer)
+    pending = null
+  }
+  function commit() {
+    const tap = pending
+    cancelPending()
+    if (tap) select(tap)
+  }
+  return {
+    cancelPending,
+    start(e, eligible) {
+      anchor = null
+      if (
+        eligible &&
+        pending &&
+        pending.pointerType === e.pointerType &&
+        e.timeStamp - pending.timeStamp <= 300 &&
+        Math.hypot(e.clientX - pending.clientX, e.clientY - pending.clientY) <=
+          30
+      ) {
+        cancelPending()
+        anchor = e
+        lastY = e.clientY
+      } else commit()
+    },
+    move(e, moved) {
+      if (!anchor) return false
+      if (moved && anchor.pointerType === 'mouse') {
+        anchor = null
+        return false
+      }
+      if (moved) {
+        zoomAt(2 ** ((e.clientY - lastY) / 150), anchor.clientX, anchor.clientY)
+        lastY = e.clientY
+      }
+      return true
+    },
+    finish(e, moved) {
+      if (!anchor) return false
+      if (!moved && e.type === 'pointerup')
+        zoomAt(2, anchor.clientX, anchor.clientY, true)
+      anchor = null
+      return true
+    },
+    defer(e) {
+      pending = e
+      timer = setTimeout(commit, 300)
+    },
+  }
+}

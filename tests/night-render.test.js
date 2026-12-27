@@ -445,6 +445,9 @@ window.panPins = (dx) => {
     assert(ratio >= 4.5, name + ' night contrast ' + ratio)
   await page.evaluate(() => {
     const canvas = document.querySelector('body > canvas')
+    const startTouch = new Event('touchstart', { cancelable: true })
+    if (canvas.dispatchEvent(startTouch) || getComputedStyle(canvas).userSelect !== 'none')
+      throw Error('A long touch can start selection on the map')
     const wheel = (deltaY, deltaMode = 0) =>
       canvas.dispatchEvent(new WheelEvent('wheel', {
         deltaY, deltaMode, clientX: 310, clientY: 260, cancelable: true,

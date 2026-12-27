@@ -10,7 +10,7 @@ import {
   shadowOffset,
   skyPalette,
 } from '../src/lighting.js'
-import { mapLabels, panGlide, placeLabels } from '../src/map-input.js'
+import { mapLabels, panGlide, placeLabels, tapZoom } from '../src/map-input.js'
 import { readFileSync } from 'node:fs'
 import carriers from '../data/airlines.json' with { type: 'json' }
 import { airline } from '../src/livery.js'
@@ -1505,4 +1505,64 @@ for (const level of ['Roof', 'L1', 'L2', 'L3', 'L4', 'L5', 'L1M', 'L2M', 'L3M', 
 {
   const hash = mapHash({ x: 0, y: 304.8, z: 0 }, 21, 0, 0.72, 'Roof')
   assert.ok(Math.abs(readHash(hash).y - 304.8) < 0.0001)
+}
+
+{
+  const calls = []
+  const taps = tapZoom(
+    () => calls.push('select'),
+    (...args) => calls.push(args),
+  )
+  const tap = {
+    clientX: 50,
+    clientY: 60,
+    timeStamp: 100,
+    type: 'pointerup',
+    pointerType: 'touch',
+  }
+  const second = { ...tap, clientX: 55, timeStamp: 250 }
+  taps.defer(tap)
+  taps.start(second, true)
+  assert(taps.finish(second, false))
+  taps.defer(tap)
+  taps.start(second, true)
+  assert(taps.move({ ...second, clientY: 210 }, true))
+  assert(taps.move(second, true))
+  assert(taps.finish(second, true))
+  assert.deepEqual(calls, [
+    [2, 55, 60, true],
+    [2, 55, 60],
+    [0.5, 55, 60],
+  ])
+  taps.defer(tap)
+  taps.start({ ...second, clientX: 100 }, true)
+  assert.equal(calls.at(-1), 'select')
+  assert(!taps.finish(second, false))
+  taps.defer(tap)
+  taps.start(second, true)
+  taps.start(second, false)
+  assert(!taps.move(second, true))
+
+  const click = { ...tap, pointerType: 'mouse' }
+  const next = { ...second, pointerType: 'mouse' }
+  calls.length = 0
+  taps.defer(click)
+  taps.start(next, true)
+  assert(taps.finish(next, false))
+  taps.defer(click)
+  taps.start(next, true)
+  assert(!taps.move({ ...next, clientY: 210 }, true))
+  assert(!taps.finish(next, true))
+  assert.deepEqual(calls, [[2, 55, 60, true]])
+  taps.defer(click)
+  taps.start(second, true)
+  assert(!taps.finish(second, false))
+  assert.equal(calls.at(-1), 'select')
+
+  calls.length = 0
+  taps.defer(tap)
+  taps.cancelPending()
+  taps.start(second, true)
+  assert(!taps.finish(second, false))
+  assert.deepEqual(calls, [])
 }
