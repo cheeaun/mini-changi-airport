@@ -1,3 +1,4 @@
+import { mapHash, readHash } from '../src/map-hash.js'
 import { heritage } from '../src/heritage.js'
 import { escalatorDirection, stairPairs } from '../src/directory.js'
 import { aircraftFixtures } from './aircraft-fixtures.js'
@@ -1475,4 +1476,33 @@ console.log(
       for (const [left, right] of [[28.17, 29.08], [29.18, 30.63]])
         assert(x + w / 2 <= left || x - w / 2 >= right)
   }
+}
+
+for (const level of ['Roof', 'L1', 'L2', 'L3', 'L4', 'L5', 'L1M', 'L2M', 'L3M', 'B1', 'B2', 'B3']) {
+  const id = level === 'Roof' ? '' : level.toLowerCase()
+  const focus = { x: -36.736, y: -0.81, z: 100.1 }
+  const hash = mapHash(focus, 101.25, -1.2, 0.7, level)
+  const view = readHash(hash)
+  assert.equal(view.level, level)
+  assert.equal(view.span, 101.25)
+  for (const [key, value] of Object.entries({ ...focus, yaw: -1.2, pitch: 0.7 }))
+    assert.ok(Math.abs(view[key] - value) < 0.0001)
+  assert.equal(mapHash(view, view.span, view.yaw, view.pitch, level), hash)
+  const params = new URLSearchParams(hash.slice(1))
+  const code = params.get('view')
+  assert.match(code, /^[a-z0-9]{31}$/)
+  assert.equal(params.get('level'), id || null)
+  assert.equal(hash, hash.toLowerCase())
+  assert.deepEqual(readHash(hash.toUpperCase()), view)
+  const extra = `#mode=Test&level=${id}&view=${code}`
+  assert.deepEqual(readHash(extra), view)
+  assert.equal(mapHash(focus, 101.25, -1.2, 0.7, level, extra), hash + '&mode=Test')
+  assert.equal(readHash(`#view=${code}&level=99`), undefined)
+  assert.equal(readHash(`#view=${code.slice(1)}`), undefined)
+}
+
+// A view at 10,000 feet must keep its altitude.
+{
+  const hash = mapHash({ x: 0, y: 304.8, z: 0 }, 21, 0, 0.72, 'Roof')
+  assert.ok(Math.abs(readHash(hash).y - 304.8) < 0.0001)
 }

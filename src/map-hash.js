@@ -1,48 +1,99 @@
+// These IDs are permanent. Never reuse an ID or derive it from the UI order.
+const levels = {
+  '': 'Roof',
+  l1: 'L1',
+  l2: 'L2',
+  l3: 'L3',
+  l4: 'L4',
+  l5: 'L5',
+  l1m: 'L1M',
+  l2m: 'L2M',
+  l3m: 'L3M',
+  b1: 'B1',
+  b2: 'B2',
+  b3: 'B3',
+}
+const levelIds = new Map(
+  Object.entries(levels).map(([id, level]) => [level, id]),
+)
+
 // Use the same local coordinates as the aircraft feed. One unit is 10 m.
 const degrees = 180 / Math.PI
-const worldWidth = (lat) => (40075016.686 * Math.cos(lat / degrees)) / 10
 const wrap = (angle) => (((angle % 360) + 540) % 360) - 180
 
-export function mapHash({ x, z }, span, yaw, pitch, north, height) {
-  const c = Math.cos(north),
-    s = Math.sin(north)
-  const lat = 1.355 - (s * x + c * z) / 11057.5
-  const lng = 103.988 + (c * x - s * z) / 11128
-  const zoom = Math.log2((worldWidth(lat) * height) / (512 * span))
-  return (
-    '#' +
-    [
-      zoom.toFixed(4),
-      lat.toFixed(7),
-      lng.toFixed(7),
-      wrap((north - yaw) * degrees).toFixed(2),
-      (90 - pitch * degrees).toFixed(2),
-    ].join('/')
-  )
+// Store 20 bytes of camera data in 31 lowercase base 36 digits.
+// Keep the vertical span in model units across different window sizes.
+export function mapHash({ x, y, z }, span, yaw, pitch, level, previous = '') {
+  const bytes = new Uint8Array(20)
+  const view = new DataView(bytes.buffer)
+  view.setFloat32(0, x)
+  view.setFloat32(4, z)
+  view.setFloat32(8, span)
+  view.setFloat32(12, y)
+  view.setInt16(16, Math.round(wrap(yaw * degrees) * 100))
+  view.setUint16(18, Math.round(pitch * degrees * 100))
+  let value = 0n
+  for (const byte of bytes) value = (value << 8n) | BigInt(byte)
+  const code = value.toString(36).padStart(31, '0')
+  const id = levelIds.get(level)
+  if (id === undefined) throw new Error('Unknown map level')
+  const params = new URLSearchParams({ view: code })
+  if (id) params.set('level', id)
+  const extra = parameters(previous)
+  if (extra.has('view'))
+    for (const [name, value] of extra) {
+      if (name !== 'view' && name !== 'level') params.append(name, value)
+    }
+  return '#' + params
 }
 
-export function readHash(hash, north, height) {
-  const parts = hash.slice(1).split('/')
-  if (
-    parts.length < 3 ||
-    parts.length > 5 ||
-    parts.some((v) => !/^-?\d+(\.\d+)?$/.test(v) || !Number.isFinite(+v))
-  )
+function parameters(hash) {
+  const params = new URLSearchParams()
+  for (const [name, value] of new URLSearchParams(hash.slice(1))) {
+    if (/^[a-z][a-z0-9_-]*$/i.test(name))
+      params.append(name.toLowerCase(), value)
+  }
+  return params
+}
+
+export function readHash(hash) {
+  const params = parameters(hash)
+  const code = params.get('view')
+  const id = params.get('level')?.toLowerCase() ?? ''
+  if (!/^[a-z0-9]{31}$/i.test(code) || !Object.hasOwn(levels, id)) return
+  const level = levels[id]
+  const bytes = new Uint8Array(20)
+  let value = 0n
+  for (const digit of code) value = value * 36n + BigInt(parseInt(digit, 36))
+  for (let i = bytes.length - 1; i >= 0; i--) {
+    bytes[i] = Number(value & 255n)
+    value >>= 8n
+  }
+  if (value !== 0n) return
+  const view = new DataView(bytes.buffer)
+  const x = view.getFloat32(0)
+  const z = view.getFloat32(4)
+  const span = view.getFloat32(8)
+  const y = view.getFloat32(12)
+  const yaw = view.getInt16(16) / 100
+  const pitch = view.getUint16(18) / 100
+  if (!(
+    Math.abs(x) <= 4000000 &&
+    Math.abs(z) <= 4000000 &&
+    Math.abs(y) <= 4000000 &&
+    span >= 2.5 &&
+    span <= 5000 &&
+    Math.abs(yaw) <= 180 &&
+    pitch <= 90
+  ))
     return
-  const [zoom, lat, lng, bearing = 0, tilt = 0] = parts.map(Number)
-  if (Math.abs(lat) > 85 || Math.abs(lng) > 180 || tilt < 0 || tilt > 90) return
-  const east = (lng - 103.988) * 11128,
-    south = (1.355 - lat) * 11057.5
-  const c = Math.cos(north),
-    s = Math.sin(north)
   return {
-    x: c * east + s * south,
-    z: -s * east + c * south,
-    yaw: north - wrap(bearing) / degrees,
-    pitch: Math.max(0.21, (90 - tilt) / degrees),
-    span: Math.max(
-      2.5,
-      Math.min(5000, (worldWidth(lat) * height) / (512 * 2 ** zoom)),
-    ),
+    x,
+    y,
+    z,
+    span,
+    level,
+    yaw: yaw / degrees,
+    pitch: Math.max(0.21, pitch / degrees),
   }
 }

@@ -188,9 +188,13 @@ aside {
   gap: 12px;
 }
 aside button,
-#help {
+#help,
+#share {
   width: 44px;
   height: 44px;
+}
+aside button,
+#help {
   font-size: 24px;
   font-weight: 400;
 }
@@ -432,7 +436,8 @@ a {
     gap: 7px;
   }
   aside button,
-  #help {
+  #help,
+  #share {
     width: 36px;
     min-width: 36px;
     height: 36px;
@@ -1244,14 +1249,12 @@ body.dark header.overview {
   border-radius: 24px;
   z-index: 2;
 }
-#share {
-  width: 44px;
-  height: 44px;
-}
 #links {
   inset: auto auto 80px 76px;
   margin: 0;
-  padding: 3px;
+  width: min(368px, 100vw - 96px);
+  max-height: calc(100dvh - 100px);
+  padding: 12px 18px 18px;
   border: none;
   color: inherit;
 }
@@ -1260,15 +1263,54 @@ body.dark header.overview {
   padding: 0 12px;
   font-size: 14px;
 }
+#links div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#links strong { font-size: 19px; }
+#links div:first-child button { font-size: 24px; margin-right: -10px; }
+#links label { display: block; margin: 10px 0 6px; }
+#imageSize { width: 100%; }
+#imageSize, #links input, #links textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  background: var(--subtle);
+  color: inherit;
+  font: 400 14px/18px Lato, sans-serif;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+#links button[id] { background: var(--tint); color: var(--purple); }
+#preview {
+  display: block;
+  margin: 16px auto 0;
+  max-width: 100%;
+  max-height: 26dvh;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sky), #243c60 var(--dusk));
+  color: color-mix(in srgb, var(--horizon), #0d1c37 var(--dusk));
+}
+#links #shareImage {
+  width: 100%;
+  margin-top: 12px;
+  background: var(--action);
+  color: white;
+}
 @media (max-width: 720px) {
   #share {
     left: 10px;
     bottom: 128px;
-    width: 36px;
-    height: 36px;
   }
   #links {
-    left: 52px;
-    bottom: 124px;
+    inset: auto 10px 12px;
+    margin: auto;
+    width: min(368px, 100vw - 20px);
+    max-height: calc(100dvh - 24px);
   }
 }

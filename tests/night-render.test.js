@@ -1,6 +1,7 @@
 // Offscreen pixel checks use the production shaders, with a fixed orthographic
 // camera and linear render target so neither screenshots nor a clock are needed.
 import assert from 'node:assert/strict'
+import { mapHash, readHash } from '../src/map-hash.js'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
 
@@ -575,16 +576,28 @@ window.panPins = (dx) => {
   assert.deepEqual(before.map(([name]) => name), after.map(([name]) => name))
   for (const [i, [, x]] of before.entries())
     assert(Math.abs(after[i][1] - x - 0.35) < 0.01)
-  const hash = '#15.0000/1.3550000/103.9880000/12.00/45.00'
+  const hash = mapHash({ x: 0, y: 2, z: 0 }, 158, 0.2, Math.PI / 4, 'Roof')
   await page.evaluate((hash) => {
     location.hash = hash
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async url => {
+        if (window.blockCopy) throw new Error('Clipboard blocked')
+        window.copiedLink = url
+      } },
+    })
     Object.defineProperty(navigator, 'share', {
-      value: async ({ url }) => (window.sharedLink = url),
+      value: async ({ url, files }) => {
+        window.sharedLink = url
+        window.sharedImage = files?.[0]
+      },
+    })
+    Object.defineProperty(navigator, 'canShare', {
+      value: () => true,
     })
   }, hash)
-  await page.waitForFunction(() => Math.abs(window.mapView()[0] -
-    4007501.6686 * Math.cos(1.355 * Math.PI / 180) * innerHeight / (512 * 2 ** 15)) < 0.01)
+  await page.waitForFunction(() => Math.abs(window.mapView()[0] - 158) < 0.01)
   const count = await page.evaluate(() => history.length)
+  const beforeZoom = hash
   const duringZoom = await page.evaluate(async () => {
     const start = window.mapView()[0]
     document.querySelector('#plus').click()
@@ -592,10 +605,13 @@ window.panPins = (dx) => {
       await new Promise(resolve => requestAnimationFrame(resolve))
     return location.hash
   })
-  assert.equal(duringZoom, hash)
-  await page.waitForFunction(() => location.hash.startsWith('#15.4854/'))
+  assert.equal(duringZoom, beforeZoom)
+  await page.waitForFunction(start => location.hash !== start, beforeZoom)
   assert.equal(await page.evaluate(() => history.length), count)
   const wheelStart = page.url()
+  const restored = readHash(new URL(wheelStart).hash)
+  const original = readHash(hash)
+  assert.ok(Math.abs(restored.span - original.span / 1.4) < 0.001)
   const hashes = await page.evaluate(async () => {
     const canvas = document.querySelector('body > canvas')
     const samples = []
@@ -614,8 +630,106 @@ window.panPins = (dx) => {
   for (const id of ['shareSite', 'shareView']) {
     await page.click('#share')
     await page.click('#' + id)
-    const url = await page.evaluate(() => window.sharedLink)
+    const url = await page.evaluate(() => window.copiedLink)
     assert.equal(url, id === 'shareSite' ? page.url().split('#')[0] : page.url())
+  }
+  assert.equal(await page.evaluate(() => window.sharedLink), undefined)
+  await page.evaluate(() => (window.blockCopy = true))
+  await page.click('#share')
+  await page.click('#shareView')
+  assert.equal(await page.evaluate(() => window.sharedLink), page.url())
+  await page.locator('#levels button').getByText('L2', { exact: true }).click()
+  await page.waitForFunction(() => location.hash.endsWith('&level=l2'))
+  const floorHash = await page.evaluate(() => location.hash)
+  await page.locator('#levels button').getByText('Roof', { exact: true }).click()
+  await page.waitForFunction(() => /^#view=[a-z0-9]{31}$/.test(location.hash))
+  const roofHash = await page.evaluate(() => location.hash)
+  await page.evaluate(hash => location.hash = hash, floorHash)
+  await page.waitForFunction(() => document.querySelector('#levels .active').textContent === 'L2')
+  await page.evaluate(hash => location.hash = hash, roofHash)
+  await page.waitForFunction(() => document.querySelector('#levels .active').textContent === 'Roof')
+  await page.evaluate(hash => location.hash = hash, floorHash)
+  await page.waitForFunction(() => document.querySelector('#levels .active').textContent === 'L2')
+  // All output frames must contain the original frame at the same scale on both axes.
+  await page.evaluate(async () => {
+    const { wallpaper } = await import('/src/share-image.js')
+    const { T } = await import('/src/kit.js')
+    const renderer = { getPixelRatio: () => 1, setDrawingBufferSize() {} }
+    for (const right of [4, 20]) {
+      const camera = new T.OrthographicCamera(-right, right, 8, -8, 1, 500)
+      camera.position.set(0, 50, 50)
+      camera.lookAt(0, 0, 0)
+      for (const { value } of document.querySelector('#imageSize').options) {
+        if (!value || value === 'screen') continue
+        const [w, h] = value.split('x').map(Number)
+        wallpaper(renderer, camera, Math.PI / 4, value, () => {
+          if (camera.right < right || camera.top < 8 ||
+              Math.abs(camera.right / camera.top - w / h) > 1e-8)
+            throw Error('Incorrect frame for ' + value)
+        }, () => {})
+        if (camera.right !== right || camera.top !== 8 || camera.position.z !== 50 ||
+            camera.far !== 500) throw Error('Camera changed after export')
+      }
+    }
+  })
+  for (const width of [1000, 375]) {
+    await page.setViewportSize({ width, height: 720 })
+    const help = await page.locator('#help').boundingBox()
+    const share = await page.locator('#share').boundingBox()
+    assert.equal(share.width, help.width)
+    assert.equal(share.height, help.height)
+    assert.equal(share.x, help.x)
+    // Simulate a high-density screen larger than the browser window.
+    await page.evaluate(() => {
+      Object.defineProperties(screen, {
+        width: { configurable: true, value: innerWidth < 720 ? 390 : 1152 },
+        height: { configurable: true, value: innerWidth < 720 ? 844 : 768 },
+      })
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 })
+    })
+    if (width === 375)
+      await page.evaluate(() => delete HTMLAnchorElement.prototype.download)
+    await page.click('#share')
+    await page.waitForSelector('#preview')
+    await page.locator('#preview').evaluate(img => img.decode())
+    assert.equal(await page.inputValue('#siteURL'), page.url().split('#')[0])
+    const sharedView = await page.inputValue('#viewURL')
+    assert.ok(sharedView.startsWith(page.url().split('#')[0] + '#view='))
+    assert.ok(sharedView.endsWith('&level=l2'))
+    const pixels = width === 1000 ? [2304, 1536] : [780, 1688]
+    assert.equal(await page.textContent('#screenSize'), 'Current screen · ' + pixels.join(' × '))
+    await page.selectOption('#imageSize', 'screen')
+    await page.waitForFunction(([w, h]) => {
+      const img = document.querySelector('#preview')
+      return img.naturalWidth === w && img.naturalHeight === h
+    }, pixels)
+    if (width === 1000) {
+      await page.selectOption('#imageSize', '1080x1080')
+      await page.waitForFunction(() => {
+        const img = document.querySelector('#preview')
+        return img.naturalWidth === 1080 && img.naturalHeight === 1080
+      })
+    }
+    const size = width === 1000 ? '1920x1080' : '1080x1920'
+    await page.selectOption('#imageSize', size)
+    await page.waitForFunction(size => {
+      const img = document.querySelector('#preview')
+      return img.naturalWidth + 'x' + img.naturalHeight === size
+    }, size)
+    const panel = await page.locator('#links').boundingBox()
+    assert.ok(panel.x >= 0 && panel.x + panel.width <= width)
+    if (width === 1000) {
+      const download = page.waitForEvent('download')
+      await page.click('#shareImage')
+      assert.equal((await download).suggestedFilename(), 'mini-changi-airport.png')
+    } else {
+      await page.click('#shareImage')
+      assert.deepEqual(await page.evaluate(async () => {
+        const image = await createImageBitmap(window.sharedImage)
+        return [window.sharedImage.type, image.width, image.height]
+      }), ['image/png', 1080, 1920])
+    }
+    await page.keyboard.press('Escape')
   }
   console.log('Guide controls and wrapping checked at phone and desktop widths')
 } finally {

@@ -70,8 +70,40 @@
       <i data-icon="share"></i>
     </button>
     <section id="links" popover aria-label="Share">
-      <button id="shareSite">Whole site</button>
-      <button id="shareView">Current view</button>
+      <div><strong>Share</strong><button popovertarget="links" popovertargetaction="hide" aria-label="Close">×</button></div>
+      <label for="siteURL">Full URL</label>
+      <div><input id="siteURL" readonly /><button id="shareSite" aria-label="Copy full URL">Copy</button></div>
+      <label for="viewURL">Current view URL</label>
+      <div><textarea id="viewURL" rows="2" readonly></textarea><button id="shareView" aria-label="Copy current view URL">Copy</button></div>
+      <label for="imageSize">Image size</label>
+      <select id="imageSize">
+        <option value="">Current view</option>
+        <option id="screenSize" value="screen">Current screen</option>
+        <optgroup label="Landscape">
+          <option value="1280x720">1280 × 720 · HD</option>
+          <option value="1920x1080">1920 × 1080 · Full HD</option>
+          <option value="1920x1200">1920 × 1200 · 16:10</option>
+          <option value="2560x1440">2560 × 1440 · QHD</option>
+          <option value="2560x1600">2560 × 1600 · 16:10</option>
+          <option value="3440x1440">3440 × 1440 · Ultrawide</option>
+          <option value="3840x2160">3840 × 2160 · 4K UHD</option>
+        </optgroup>
+        <optgroup label="Portrait">
+          <option value="1080x1350">1080 × 1350 · 4:5</option>
+          <option value="1080x1920">1080 × 1920 · 9:16</option>
+          <option value="1080x2340">1080 × 2340 · 9:19.5</option>
+          <option value="1080x2400">1080 × 2400 · 9:20</option>
+          <option value="1170x2532">1170 × 2532</option>
+          <option value="1290x2796">1290 × 2796</option>
+          <option value="1440x3200">1440 × 3200 · 9:20</option>
+        </optgroup>
+        <optgroup label="Square">
+          <option value="1080x1080">1080 × 1080</option>
+          <option value="2048x2048">2048 × 2048</option>
+        </optgroup>
+      </select>
+      <img id="preview" alt="Current map view" hidden />
+      <button id="shareImage" disabled>Preparing image…</button>
     </section>
     <footer>
       <button id="play" title="Pause or resume">

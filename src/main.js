@@ -1,3 +1,4 @@
+import { wallpaper, mapImage } from './share-image.js'
 import { mapHash, readHash } from './map-hash.js'
 import { exhibits } from './connector.js'
 import { feedback } from './feedback.js'
@@ -845,6 +846,7 @@ $('liftPanel').oncancel = $('leaveLift').onclick = (e) => {
 }
 window.onkeydown = (e) => {
   if (
+    links.matches(':popover-open') ||
     hours.matches(':popover-open') ||
     document.querySelector('dialog').open ||
     world.lift
@@ -869,13 +871,13 @@ window.onresize()
 let before = performance.now(),
   time = 0,
   lastMinute = -1
-function drawScene(aspect, clock, paused, dt, speed) {
+function drawScene(clock, paused, dt, speed) {
   // Real sightlines through atria and around setbacks work with X-ray
   // switched off too. Only the active floor writes the X-ray stencil.
   const exposed = []
   for (const { model } of world.lower) {
     const { l, r, t, b } = model.extent
-    const reach = span * (aspect + 1 / Math.sin(pitch)) * 0.53 + 5
+    const reach = (camera.right + camera.top / Math.sin(viewPitch)) * 1.06 + 5
     if (model.group.position.y < 0 && world.y > 0 && span > 48) continue
     if (
       focus.x < l - reach ||
@@ -1199,9 +1201,21 @@ function render(now) {
     !paused ||
     (live.count && !walking) ||
     changed ||
-    renderer.shadowMap.needsUpdate
+    renderer.shadowMap.needsUpdate ||
+    capture
   ) {
-    drawScene(aspect, clock, paused, dt, speed)
+    if (capture && imageSize.value) {
+      wallpaper(
+        renderer,
+        camera,
+        viewPitch,
+        imageSize.value === 'screen' ? screenSize : imageSize.value,
+        () => drawScene(clock, true, 0, speed),
+        capture,
+      )
+    }
+    drawScene(clock, paused, dt, speed)
+    if (capture) capture()
   }
   live.project(camera, selected, labels && span >= 24)
   labelGates()
@@ -1244,13 +1258,14 @@ function render(now) {
 }
 
 function restoreView() {
-  const view = readHash(location.hash, bearing, innerHeight)
+  const view = readHash(location.hash)
   if (!view && location.hash) return
   closeTracking()
   if (!view) reset()
   else {
     if (walking || drop) stop()
-    target.set(view.x, 2, view.z)
+    if (world.cut !== view.level) slice(view.level)
+    target.set(view.x, view.y, view.z)
     yaw = view.yaw
     pitch = view.pitch
     zoom = outdoorSpan() / view.span
@@ -1260,32 +1275,107 @@ function restoreView() {
   span = outdoorSpan() / zoom
 }
 
-async function shareLink(current) {
-  $('links').hidePopover()
-  const link = new URL(location.href)
-  link.hash = current
-    ? mapHash(
-        focus,
-        span,
-        viewYaw ?? yaw,
-        viewPitch ?? pitch,
-        bearing,
-        innerHeight,
-      )
-    : ''
+const links = $('links')
+const preview = $('preview')
+const imageButton = $('shareImage')
+let capture,
+  shareSession = 0
+for (const [button, field] of [
+  [$('shareSite'), $('siteURL')],
+  [$('shareView'), $('viewURL')],
+]) {
+  field.onclick = () => field.select()
+  button.onclick = () => copyLink(field.value)
+}
+
+async function copyLink(url) {
+  links.hidePopover()
   try {
-    if (navigator.share) {
-      await navigator.share({ title: document.title, url: link.href })
-      return
-    }
-    await navigator.clipboard.writeText(link.href)
+    await navigator.clipboard.writeText(url)
     toast('Link copied')
-  } catch (error) {
-    if (error.name !== 'AbortError') window.prompt('Copy link', link.href)
+    return
+  } catch {
+    // The browser can block clipboard access.
+  }
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: document.title, url })
+      return
+    } catch (error) {
+      if (error.name === 'AbortError') return
+    }
+  }
+  window.prompt('Copy link', url)
+}
+const imageSize = $('imageSize')
+let screenSize
+imageSize.onchange = () => prepareShare(true)
+links.onbeforetoggle = ({ newState }) => prepareShare(newState === 'open')
+function prepareShare(open) {
+  const session = ++shareSession
+  capture = null
+  imageButton.onclick = null
+  $('shareView').disabled = true
+  imageButton.disabled = true
+  imageButton.textContent = 'Preparing image…'
+  preview.hidden = true
+  URL.revokeObjectURL(preview.src)
+  preview.removeAttribute('src')
+  if (!open) return
+
+  imageSize.options[0].textContent = `Current view · ${canvas.width} × ${canvas.height}`
+  const width = Math.round(screen.width * devicePixelRatio)
+  const height = Math.round(screen.height * devicePixelRatio)
+  screenSize = `${width}x${height}`
+  $('screenSize').textContent = `Current screen · ${width} × ${height}`
+  const link = new URL(location.href)
+  link.hash = ''
+  $('siteURL').value = link.href
+  // Copy the frame before WebGL clears its drawing buffer.
+  capture = () => {
+    link.hash = currentHash()
+    $('viewURL').value = link.href
+    $('shareView').disabled = false
+    capture = null
+    const output = mapImage(canvas, preview)
+    output.toBlob((blob) => {
+      if (session !== shareSession) return
+      if (!blob) {
+        imageButton.textContent = 'Image unavailable'
+        return
+      }
+      preview.src = URL.createObjectURL(blob)
+      preview.hidden = false
+      const download = document.createElement('a')
+      const name = 'mini-changi-airport.png'
+      if ('download' in download) {
+        download.href = preview.src
+        download.download = name
+        imageButton.textContent = 'Download image'
+        imageButton.onclick = () => download.click()
+      } else {
+        const data = { files: [new File([blob], name, { type: blob.type })] }
+        if (!navigator.share || !navigator.canShare?.(data)) {
+          imageButton.textContent = 'Download unavailable'
+          return
+        }
+        imageButton.textContent = 'Share image'
+        imageButton.onclick = async () => {
+          try {
+            await navigator.share(data)
+          } catch (error) {
+            if (error.name !== 'AbortError') toast('Cannot share image')
+          }
+        }
+      }
+      imageButton.disabled = false
+    })
   }
 }
-$('shareSite').onclick = () => shareLink(false)
-$('shareView').onclick = () => shareLink(true)
+
+function currentHash() {
+  return mapHash(focus, span, viewYaw, viewPitch, world.cut, location.hash)
+}
 
 let lastCamera = ''
 let hashDue = Infinity
@@ -1297,7 +1387,7 @@ function syncHash(now) {
     span,
     viewYaw,
     viewPitch,
-    innerHeight,
+    world.cut,
   ].join('/')
   if (key !== lastCamera) {
     lastCamera = key
@@ -1305,7 +1395,7 @@ function syncHash(now) {
   }
   if (now < hashDue) return
   hashDue = Infinity
-  const hash = mapHash(focus, span, viewYaw, viewPitch, bearing, innerHeight)
+  const hash = currentHash()
   if (location.hash !== hash) history.replaceState(history.state, '', hash)
 }
 if (location.hash) restoreView()
