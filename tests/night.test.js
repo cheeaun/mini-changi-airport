@@ -1,3 +1,4 @@
+import { aircraftFixtures } from './aircraft-fixtures.js'
 import assert from 'node:assert/strict'
 import { T } from '../src/kit.js'
 import { night, Illuminated, setSun, sunlight } from '../src/lighting.js'
@@ -11,7 +12,7 @@ globalThis.document = {
     getContext: () => ({ fillRect() {}, fillText() {} }),
   }),
 }
-const field = airport()
+const field = airport(aircraftFixtures)
 const root = field.group
 const named = (name) => root.getObjectByName(name)
 const colour = (attribute, i) =>
@@ -90,7 +91,7 @@ for (const [[x, z], [u, v]] of map.runways) {
 // The paint must move with the lights at the displaced threshold.
 const keys = []
 for (const mesh of field.ground.children) {
-  if (!mesh.isInstancedMesh || mesh.geometry.type !== 'BoxGeometry') continue
+  if (!mesh.isInstancedMesh || mesh.geometry.type !== 'PlaneGeometry') continue
   const m = new T.Matrix4()
   for (let i = 0; i < mesh.count; i++) {
     mesh.getMatrixAt(i, m)
@@ -373,15 +374,15 @@ const emission = (group, tint) =>
     .reduce((n, o) => n + o.count, 0)
 let bridges = 0
 for (const terminal of field.connectors) {
-  const fixed = emission(terminal, 0x9ac4c5)
+  const fixed = emission(terminal, 0xc4b9a6)
   assert(fixed > 15)
-  assert.equal(emission(terminal, 0x91b8bf), fixed)
-  assert.equal(emission(terminal, 0xcce3cf), fixed)
+  assert.equal(emission(terminal, 0xb9af9e), fixed)
+  assert.equal(emission(terminal, 0xdfd7c2), fixed)
   bridges += fixed
 }
 assert.equal(bridges, field.traffic.stands.size)
 for (const { arm } of field.traffic.stands.values()) {
-  assert.equal(emission(arm, 0xabc9c2), 1)
+  assert.equal(emission(arm, 0xc6bda9), 1)
   assert.equal(emission(arm, 0xb4ad92), 1)
 }
 // The bright cyan band must project beyond the cap, or it disappears from above.

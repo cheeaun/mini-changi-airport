@@ -1,3 +1,4 @@
+import { aircraftFixtures } from './aircraft-fixtures.js'
 // Exercise the rendered geometry independently of schedule/stand matching.
 import assert from 'node:assert/strict'
 import { airport } from '../src/airport.js'
@@ -13,7 +14,7 @@ globalThis.document = {
     getContext: () => ({ fillRect() {}, fillText() {} }),
   }),
 }
-const field = airport(),
+const field = airport(aircraftFixtures),
   { stands } = field.traffic
 const frames = ['twin', 'quad', 'hump', 'double']
 const box = () => new T.Box3()

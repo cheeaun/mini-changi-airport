@@ -45,8 +45,58 @@ function parts() {
   })
   return { decks, platforms, posts, arms, caps, buffers }
 }
+// Check the full width of the deck and the space above it for trains.
+function checkFoliage(level, decks) {
+  world.group.updateMatrixWorld(true)
+  const spans = decks.map(({ matrix }) => {
+    const box = bounds(matrix)
+    box.center.y += 0.15
+    box.halfSize.x = 0.192
+    box.halfSize.y = 0.3
+    return box
+  })
+  const matrix = new T.Matrix4(),
+    colour = new T.Color()
+  let count = 0
+  world.group.traverseVisible((mesh) => {
+    if (!mesh.isInstancedMesh) return
+    const crown = mesh.geometry.type === 'DodecahedronGeometry'
+    if (!crown && mesh.geometry.type !== 'SphereGeometry') return
+    for (let i = 0; i < mesh.count; i++) {
+      if (!crown) {
+        mesh.getColorAt(i, colour)
+        if (colour.g <= colour.r || colour.g <= colour.b) continue
+      }
+      count++
+      mesh.getMatrixAt(i, matrix)
+      matrix.premultiply(mesh.matrixWorld)
+      const plant = bounds(matrix)
+      // A round crown keeps its radius when the tree turns.
+      if (crown) plant.rotation.identity()
+      const p = plant.center
+      const reach = plant.halfSize.length() + 0.45
+      for (const span of spans) {
+        if (span.center.distanceToSquared(p) > reach * reach) continue
+        assert(!span.intersectsOBB(plant), level + ' foliage at ' + p.toArray())
+      }
+    }
+  })
+  assert(count > 0)
+}
 world.slice('Roof')
 const roof = parts()
+let tyrePaths = 0
+rail.traverseVisible((mesh) => {
+  if (!mesh.isInstancedMesh) return
+  assert.notEqual(mesh.material.emissive.getHex(), 0xfff6d8)
+  if (mesh.geometry.type !== 'PlaneGeometry') return
+  const matrix = new T.Matrix4()
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, matrix)
+    if (near(V().setFromMatrixScale(matrix).x, 0.047)) tyrePaths++
+  }
+})
+assert.equal(tyrePaths, roof.decks.length * 2)
 assert.equal(roof.platforms.length, 16)
 assert.equal(roof.buffers.length, 16)
 assert(roof.caps.length >= roof.posts.length - 16)
@@ -56,6 +106,7 @@ for (const level of [...cuts, 'Roof']) {
   const visible = level === 'Roof' || heights[level] >= heights.L2
   assert.equal(rail.visible, visible, level)
   const live = parts()
+  if (visible) checkFoliage(level, live.decks)
   for (const key of Object.keys(roof)) {
     assert.equal(
       live[key].length,
@@ -475,3 +526,16 @@ console.log(
   platforms.length,
   'platforms checked',
 )
+
+// Return to the same hour after a jump. Ambient motion continues separately.
+function positions(elapsed, hour, minute = 0) {
+  const seconds = Date.UTC(2026, 0, 1, hour - 8, minute) / 1000
+  world.update(elapsed, hour * 60 + minute, 0, null, 0, 1, seconds)
+  assert(!field.traffic.planes && !field.traffic.taxiing)
+  assert(field.traffic.fleet.every((plane) => !plane.visible))
+  return rail.children.map((car) => car.position.toArray())
+}
+const morning = positions(0, 8)
+const afternoon = positions(0, 15, 1)
+assert.notDeepEqual(morning, afternoon)
+assert.deepEqual(positions(90, 8), morning)

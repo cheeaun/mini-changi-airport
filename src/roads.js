@@ -21,6 +21,20 @@ const align = new Map([
   ['-10.62,10.24', [-10.62, 12.98]],
   ['11.73,15.11', [11.21, 15.11]],
   ['11.77,39.63', [11.22, 39.63]],
+  // Keep the T2 service lane west of the covered path to the MRT.
+  ['12.53,38.29', [12.43, 38.29]],
+  ['13.35,15.98', [12.85, 15.98]],
+  ['13.59,36.07', [13.02, 36.07]],
+  ['13.42,36.73', [12.72, 36.73]],
+  // Leave a path between the access road and the Hub & Spoke cafe.
+  ['10.5,41.9', [10.29, 41.9]],
+  ['10.32,43.96', [9.94, 43.96]],
+  ['10.32,46.33', [9.93, 46.33]],
+  ['10.37,47.9', [9.99, 47.9]],
+  // Keep the path clear of the upper floors of the T4 car park.
+  ['19.31,211.15', [19.12, 211.15]],
+  ['19.56,210.93', [19.39, 210.93]],
+  ['19.07,214.96', [18.88, 214.96]],
   ['9.96,13.41', [9.68, 13.41]],
   ['10.17,36.18', [9.69, 36.18]],
 ])
@@ -35,6 +49,17 @@ export const streets = map.roads.map(([pts, l, w]) => {
     key(pts.at(-1)) === '12.52,-59.61'
   )
     l = -1
+  // Leave space for the Connector between the T4 drive and the viaduct.
+  if (
+    !l &&
+    w === 1.12 &&
+    line.some((p) =>
+      ['16.1,181.84', '16.22,190.5', '16.16,201.4'].includes(key(p)),
+    )
+  )
+    w = 0.78
+  if (!l && key(pts[0]) === '13.35,15.98') w = 0.4
+  if (!l && key(pts[0]) === '12.49,35.97') w = 0.45
   return [line, l, w]
 })
 const south = streets.find(([p, l]) => !l && key(p[0]) === '12.16,15.11')[0]
@@ -399,6 +424,9 @@ export function loops() {
   }
   return paths
 }
+// Each route sends one car every 30 seconds. These offsets in seconds
+// keep cars apart on shared roads and at junctions. Use the order in loops().
+const offsets = [24.3, 9.5, 21.9, 0, 0.1, 7.4, 5.5, 0, 6.8, 3.7, 15.6]
 function circuits(k, anim, traffic) {
   for (const [i, path] of loops().entries()) {
     const length = path.getLength()
@@ -412,7 +440,7 @@ function circuits(k, anim, traffic) {
       car.userData.circuit = true
       car.scale.setScalar(1.24)
       anim.push((t) => {
-        const u = (j / n + i * 0.347 + (t * 0.92) / length) % 1
+        const u = ((j + (t + offsets[i]) / 30) / n) % 1
         const a = path.getPoint(u)
         const v = path
           .getPoint((u + 0.24 / length) % 1)
@@ -653,7 +681,7 @@ function parkingEntry(k, path) {
     gate.box(white, side * 0.436, 0.156, -0.08, 0.054, 0.312, 0.53)
     gate.box(0xffc745, side * 0.42, 0.036, -0.31, 0.055, 0.072, 0.34)
     gate.box(0x46fec0, side * 0.221, 0.258, -0.343, 0.085, 0.023, 0.022)
-    gate.box(white, side * 0.21, 0.004, -0.32, 0.025, 0.008, 0.18)
+    gate.paint(white, side * 0.21, 0.004, -0.32, 0.025, 0.18)
   }
   gate.box(0x63747d, 0, 0.034, -0.25, 0.073, 0.068, 0.43)
   gate.box(gold, 0, 0.112, -0.37, 0.054, 0.19, 0.065)
@@ -681,7 +709,7 @@ function serviceEntry(k, path, u, w) {
     axis = path.getTangent(u).multiplyScalar(u ? 1 : -1)
   const entry = new Kit()
   entry.box(0xb1bec0, 0, -0.043, 0.055, w + 0.085, 0.078, 0.21)
-  entry.box(white, 0, 0.011, -0.158, w * 0.84, 0.012, 0.043)
+  entry.paint(white, 0, 0.011, -0.158, w * 0.84, 0.043)
   for (const side of [-1, 1]) {
     entry.box(0x3d576c, side * w * 0.46, 0.093, 0.015, 0.061, 0.19, 0.069)
     entry.box(gold, side * w * 0.46, 0.178, 0.015, 0.068, 0.045, 0.073)
@@ -1090,15 +1118,14 @@ export function roads(k, anim, observeEdge, blocked = () => false) {
             .clone()
             .addScaledVector(normal, 0.39 * side)
             .setY(p.y + 0.02)
-          k.line(
+          k.stroke(
             white,
             q.clone().addScaledVector(t, -0.33),
             q.clone().addScaledVector(t, 0.32),
             0.044,
-            0.009,
           )
           for (const s of [-1, 1])
-            k.line(
+            k.stroke(
               white,
               q.clone().addScaledVector(t, 0.33),
               q
@@ -1106,7 +1133,6 @@ export function roads(k, anim, observeEdge, blocked = () => false) {
                 .addScaledVector(t, 0.146)
                 .addScaledVector(normal, s * 0.106),
               0.04,
-              0.009,
             )
         }
       }
@@ -1167,7 +1193,7 @@ export function roads(k, anim, observeEdge, blocked = () => false) {
       const p = center.clone()
       // Keep pier footings out of the covered arrivals lane.
       if (p.x > -11 && p.x < -9.5 && p.z > -20 && p.z < 9) p.x = -9.63
-      if (p.x > 17 && p.x < 19 && p.z > 178 && p.z < 207) p.x = 17.05
+      if (p.x > 17 && p.x < 19 && p.z > 178 && p.z < 207) p.x = 17.11
       const clearFooting = (q) => !onRoad(q.x, q.z, undefined, heights.L1, 0.14)
       if (!clearFooting(p)) {
         const t = path.getTangent(i / length)

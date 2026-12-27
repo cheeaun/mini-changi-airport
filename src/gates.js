@@ -24,20 +24,16 @@ export function gateBoard(traffic, live, changed) {
   let assignments = [],
     seen = 0,
     error = '',
-    demo = false
-  for (const p of fleet) p.userData.demoName = p.name
+    realtime = true
   function assign(rows) {
-    for (const s of stands.values()) s.arm.visible = demo && s.demo
+    for (const s of stands.values()) s.arm.visible = false
     for (const plane of fleet) {
-      if (demo) {
-        fitAirframe(plane, 'twin', true)
-        plane.repaint()
-      }
-      plane.userData.assigned = !demo
       plane.userData.record = null
       plane.visible = false
     }
-    assignments = demo ? [] : matchGates(stands, rows).slice(0, fleet.length)
+    assignments = !realtime
+      ? []
+      : matchGates(stands, rows).slice(0, fleet.length)
     for (const [i, { stand, flight }] of assignments.entries()) {
       const plane = fleet[i]
       fitAirframe(plane, airframe(flight.type), true)
@@ -81,7 +77,7 @@ export function gateBoard(traffic, live, changed) {
       rows = data.flights
       seen = data.now
       error = ''
-      if (!demo) assign(rows)
+      assign(rows)
     } catch {
       error = 'Retrying Changi gates…'
     }
@@ -91,19 +87,16 @@ export function gateBoard(traffic, live, changed) {
   document.addEventListener('visibilitychange', poll)
   poll()
   return {
-    setDemo(on) {
-      demo = on
-      assign(rows)
-    },
-    get demo() {
-      return demo
+    setLive(on) {
+      realtime = on
+      assign(on && Date.now() - seen < freshness ? rows : [])
     },
     update() {
       if (seen && Date.now() - seen >= freshness) {
         seen = 0
         error = 'Retrying Changi gates…'
         rows = []
-        if (!demo) assign(rows)
+        assign(rows)
       }
       assignments.forEach(({ stand }, i) => {
         const show = !live.occupied(stand.center)
@@ -121,7 +114,6 @@ export function gateBoard(traffic, live, changed) {
       })
     },
     get status() {
-      if (demo) return 'Gate simulation'
       if (!seen) return error || 'Checking Changi gates…'
       return this.available.length + ' gate estimates · ' + this.time + ' SGT'
     },

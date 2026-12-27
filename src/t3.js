@@ -58,7 +58,7 @@ export function parking(k, bays, points, blocked) {
     k.box(0x98a9b5, x, 0.01, z, 0.244, 0.014, 0.528, a)
     for (const side of [-1, 1]) {
       const d = (side * width) / 2
-      k.box(white, x + d * c, 0.028, z - d * s, 0.011, 0.01, 0.524, a)
+      k.paint(white, x + d * c, 0.028, z - d * s, 0.011, 0.524, a)
     }
     // An integer hash avoids repeating colours along evenly spaced rows.
     const id =

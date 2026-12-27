@@ -19,23 +19,22 @@ export function stand(base, ink, start, dir, s, occupied, id) {
   const marks = new Kit()
   for (const side of [-1, 1]) {
     const u = side * 6.52
-    marks.box(0xdb6862, u, 0, 9, 0.107, 0.002, 17)
-    marks.box(white, u + side * 0.146, 0, 9, 0.079, 0.002, 17)
-    marks.line(white, [u, 0, 17.5], [u * 0.75, 0, 19], 0.095, 0.002)
-    marks.box(0xf9be37, side * 1.18, 0, 2.75, 1.95, 0.002, 0.117)
-    marks.box(white, side * 4, 0, 3.47, 3.48, 0.002, 0.093)
-    marks.box(white, side * 2.28, 0, 2.02, 0.085, 0.002, 2.91)
+    marks.paint(0xdb6862, u, 0, 9, 0.107, 17)
+    marks.paint(white, u + side * 0.146, 0, 9, 0.079, 17)
+    marks.stroke(white, [u, 0, 17.5], [u * 0.75, 0, 19], 0.095)
+    marks.paint(0xf9be37, side * 1.18, 0, 2.75, 1.95, 0.117)
+    marks.paint(white, side * 4, 0, 3.47, 3.48, 0.093)
+    marks.paint(white, side * 2.28, 0, 2.02, 0.085, 2.91)
     for (let i = 0; i < 5; i++)
-      marks.line(
+      marks.stroke(
         0xffdc78,
         [side * (2.45 + i * 0.64), 0, 1],
         [side * (3.06 + i * 0.64), 0, 1.93],
         0.083,
-        0.002,
       )
   }
   for (let j = 0; j < 4; j++)
-    marks.box(white, 0, 0, 1.29 + j * 0.48, 1.04, 0.002, 0.085)
+    marks.paint(white, 0, 0, 1.29 + j * 0.48, 1.04, 0.085)
 
   for (const parts of marks.parts.values())
     for (const [m] of parts) {
@@ -108,7 +107,7 @@ export function bridge(k, root, tip) {
     k.box(0xe0e9e9, p.x, p.y, p.z, 0.608, 0.6, 0.046, yaw)
     if (j % 4 === 2) k.box(0xa6b9c1, p.x, 1.647, p.z, 0.45, 0.112, 0.57, yaw)
   }
-  k.cyl(lit(0x365772, 0x91b8bf), tip.x, 1.27, tip.z, 0.94, 0.36)
+  k.cyl(lit(0x365772, 0xb9af9e), tip.x, 1.27, tip.z, 0.94, 0.36)
   k.cyl(white, tip.x, 1.55, tip.z, 0.976, 0.22)
   k.cyl(0xacbfc4, tip.x, 1.68, tip.z, 0.52, 0.078)
 }
@@ -136,13 +135,12 @@ export function markings(strip, length, west, inset) {
         z = i === 2 ? 2.65 : 0
       for (let b of digits[c]) {
         const [u, v] = segments[b.charCodeAt(0) - 97]
-        end.box(
+        end.paint(
           white,
           x + u * 0.41,
           0.216,
           z + v * 1.03,
           u ? 0.185 : 1,
-          0.003,
           u ? 1.09 : 0.184,
         )
       }

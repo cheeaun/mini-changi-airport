@@ -1,3 +1,4 @@
+import { palm } from './landscape.js'
 import { escalator } from './escalator.js'
 import {
   T,
@@ -227,7 +228,12 @@ export function hotel() {
     box(mint, x + 1.36, 0.93, z, 1, 0.32, 1.88)
     block(x, z, 4, 2)
   }
-  for (let x of [-11, 7]) for (let z of [-3, 7]) plant(x, z, 1.44)
+  // Keep the palm islands inside the existing pool boundary.
+  for (const [x, z] of [[-9, 0], [-5, 2], [-1, 0], [3, 2], [6, 0]]) {
+    box(white, x, 0.48, z, 2.4, 0.35, 2.4)
+    box(green, x, 0.68, z, 2.1, 0.1, 2.1)
+    palm(k, x, 0.73, z, 3.4)
+  }
   // Lift from the lobby, along the edge of the sun deck.
   box(wood, -19.78, 1.38, -5.97, 2.7, 2.76, 1.51)
   box(white, -19.78, 2.79, -5.97, 2.81, 0.13, 1.64)

@@ -1,3 +1,6 @@
+import { path as connector, pathWidth } from './connector.js'
+import { t2Walk } from './frontage.js'
+import { castContrast } from './lighting.js'
 import { basementRoads, drives } from './basement.js'
 import layout from '../data/layout.json' with { type: 'json' }
 import verges from '../data/verges.json' with { type: 'json' }
@@ -5,6 +8,64 @@ import { heights } from './grade.js'
 import { T, Kit } from './kit.js'
 import cuts from '../data/excavations.json' with { type: 'json' }
 import map from '../data/geography.json' with { type: 'json' }
+
+// Bring the grass to the path edges. The verge slopes down to the airfield
+// datum. Keep the bridge and the canal clear.
+function pathVerge(positions, line, width) {
+  const top = heights.L1 - 0.004
+  function face(a, b, c) {
+    if ((b[2] - a[2]) * (c[0] - a[0]) < (c[2] - a[2]) * (b[0] - a[0]))
+      positions.push(...a, ...c, ...b)
+    else positions.push(...a, ...b, ...c)
+  }
+  for (let i = 1; i < line.length; i++) {
+    const [x, z] = line[i],
+      [u, v] = line[i - 1]
+    const theta = Math.atan2(z - v, x - u)
+    const r = width(z) / 2 + 0.045
+    const edge = z < 20 ? r + 0.19 : r + 0.62
+    const ring = (a, b, t, d) => [
+      a + d * Math.cos(t),
+      d === r ? top : -0.006,
+      b + d * Math.sin(t),
+    ]
+    const left = theta + Math.PI / 2,
+      right = theta - Math.PI / 2
+    const ul = ring(u, v, left, r),
+      ur = ring(u, v, right, r)
+    const xl = ring(x, z, left, r),
+      xr = ring(x, z, right, r)
+    face(ul, ur, xr)
+    face(xr, xl, ul)
+    for (const side of [-1, 1]) {
+      const angle = theta + (side * Math.PI) / 2
+      const a = ring(u, v, angle, r),
+        b = ring(x, z, angle, r)
+      const c = ring(x, z, angle, edge),
+        d = ring(u, v, angle, edge)
+      face(a, b, c)
+      face(c, d, a)
+    }
+    // Round the outside of each turn.
+    const next = line[i + 1]
+    if (!next) continue
+    const delta = Math.atan2(next[1] - z, next[0] - x) - theta
+    const turn = Math.atan2(Math.sin(delta), Math.cos(delta))
+    const start = theta - (Math.sign(turn) * Math.PI) / 2
+    const count = Math.ceil(Math.abs(turn) / 0.28)
+    for (let j = 0; j < count; j++) {
+      const f = start + (turn * j) / count,
+        g = start + (turn * (j + 1)) / count
+      const a = ring(x, z, f, r),
+        b = ring(x, z, g, r)
+      const c = ring(x, z, g, edge),
+        d = ring(x, z, f, edge)
+      face([x, top, z], a, b)
+      face(a, b, c)
+      face(c, d, a)
+    }
+  }
+}
 
 // Taper from the common L1 datum to the lower grass and apron.
 // Exclude the verges from basement views using the road stencil.
@@ -20,6 +81,8 @@ function roadside() {
       }
     }
   }
+  pathVerge(positions, connector.slice(0, -2), pathWidth)
+  pathVerge(positions, t2Walk, () => 0.22)
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   g.computeVertexNormals()
@@ -27,6 +90,7 @@ function roadside() {
     g,
     new T.MeshStandardMaterial({ color: 0x95cc78, roughness: 1 }),
   )
+  mesh.material.onBeforeCompile = castContrast
   mesh.receiveShadow = true
   mesh.name = 'Grass verges'
   return mesh
@@ -36,6 +100,21 @@ function roadside() {
 // itself, then stencil away any surface furniture directly over the opening.
 export function terrain(ground) {
   ground.add(roadside())
+  // Extend the display base beyond the road crop for Jurassic Mile.
+  const edgePoints = map.edge.flatMap(([x, z]) =>
+    x === 32 && z === 228
+      ? [
+          [x, z],
+          [38, 232],
+          [40, 312],
+          [41, 316.14],
+          [44, 316.14],
+          [48, 316],
+        ]
+      : z > 228 && x < 56.22
+        ? []
+        : [[x, z]],
+  )
   const group = new T.Group(),
     layers = new Map()
   const stencil = new T.MeshBasicMaterial({
@@ -62,10 +141,10 @@ export function terrain(ground) {
       geo.rotateX(-Math.PI / 2)
       k.put(geo, color, 0, base, 0, 1, 1, 1)
     }
-    const edge = new T.Shape(path(map.edge))
+    const edge = new T.Shape(path(edgePoints))
     edge.holes = holes.map((p) => new T.Path(path(p)))
     const bottom = holes.length ? heights.B3 - 0.21 : -0.95
-    extrude(new T.Shape(path(map.edge)), 0x86aeb2, -6, bottom)
+    extrude(new T.Shape(path(edgePoints)), 0x86aeb2, -6, bottom)
     extrude(edge, 0xa1b6bc, bottom, -0.32)
     extrude(edge, 0xc5ddc4, -0.32, -0.12)
     extrude(edge, 0x95cc78, -0.12, 0)

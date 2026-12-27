@@ -65,3 +65,10 @@ function pairedStairs() {
   return links
 }
 export const stairPairs = pairedStairs()
+
+export function escalatorDirection(p) {
+  const links = stairPairs.get(p)
+  if (!links?.length) return
+  if (links.some((r) => r.up !== links[0].up)) return 'both'
+  return links[0].up ? 'up' : 'down'
+}

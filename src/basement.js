@@ -340,7 +340,7 @@ export function basementRoads(level, holes) {
       for (let i = 8; i < trace.length - 10; i += 14) {
         const tip = trace[i + sign].clone().add(V(0, 0.014, 0))
         for (const side of [-1, 1])
-          k.line(
+          k.stroke(
             white,
             tip,
             trace[i]
@@ -348,7 +348,6 @@ export function basementRoads(level, holes) {
               .add(V(0, 0.014, 0))
               .addScaledVector(sections[i].side, 0.085 * side),
             0.025,
-            0.008,
           )
       }
     }
@@ -360,12 +359,11 @@ export function basementRoads(level, holes) {
           .clone()
           .addScaledVector(sections[i].side, (s * sections[i].width) / 2)
       if (j % 8 < 4 && width > 1 && !onDrive(level, a.x, a.z, drive))
-        k.line(
+        k.stroke(
           white,
           a.clone().setY(a.y + 0.006),
           b.clone().setY(b.y + 0.006),
           0.016,
-          0.006,
         )
       for (const side of [-1, 1]) {
         const p = edge(j - 1, side),

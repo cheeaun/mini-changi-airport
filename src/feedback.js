@@ -43,7 +43,9 @@ export function feedback() {
           h = tip.offsetHeight
         let x = r.left + (r.width - w) / 2,
           y = r.top - h - 9
-        if (b.closest('aside,#levels')) {
+        if (b.closest('#levels') && matchMedia('(max-width: 720px)').matches) {
+          y = r.bottom + 9
+        } else if (b.closest('aside,#levels')) {
           x = b.closest('aside') ? r.left - w - 12 : r.right + 12
           y = r.top + (r.height - h) / 2
         } else if (y < 8) y = r.bottom + 9

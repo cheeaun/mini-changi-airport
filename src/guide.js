@@ -1,7 +1,24 @@
+import { exhibits, dinosaurViews } from './connector.js'
+import { zones, traceZone } from './carpet.js'
+import { address } from './access.js'
 import { drives } from './basement.js'
 import { vortexView } from './vortex.js'
 import { V, sin, cos } from './kit.js'
 import { directory, liftStops, markerPosition } from './inside.js'
+import { escalatorDirection } from './directory.js'
+
+const paths = {
+  up: 'M5 19 19 5M6 5h13v13',
+  down: 'M5 5l14 14M6 19h13V6',
+  both: 'M3 14 14 3M5 3h9v9M21 10 10 21M19 21h-9v-9',
+  lift: 'M7 20V4M2 9l5-5 5 5M17 4v16M12 15l5 5 5-5',
+}
+const descriptions = {
+  up: 'Escalator up',
+  down: 'Escalator down',
+  both: 'Escalators up and down',
+  lift: 'Lift',
+}
 const $ = (id) => document.getElementById(id)
 const query = $('query'),
   results = $('results'),
@@ -10,6 +27,11 @@ const query = $('query'),
 const service = drives.find((d) => d.service)
 const searchPlaces = [
   ...directory,
+  ...[...exhibits, ...dinosaurViews].map((p) => ({
+    ...p,
+    level: 'outdoors',
+    kind: 'fun',
+  })),
   {
     title: 'T3 car park tunnel',
     area: 'Arrival Drive',
@@ -42,6 +64,7 @@ export function guide(locate, pan) {
     selected,
     markers = [],
     pool = [],
+    visiblePins = new Set(),
     previous = '',
     decks,
     stairs,
@@ -51,7 +74,7 @@ export function guide(locate, pan) {
     query.blur()
     results.hidden = true
     locate(p)
-    selected = p
+    selected = p.level === 'outdoors' ? null : p
     previous = ''
   }
   function suggestions() {
@@ -61,7 +84,8 @@ export function guide(locate, pan) {
         ? term
             .split(/\s+/)
             .every((s) =>
-              (p.title + ' ' + p.level.replace('.', ' ') + ' ' + p.area)
+              [p.title, p.keywords, p.level.replace('.', ' '), p.area]
+                .join(' ')
                 .toLowerCase()
                 .includes(s),
             )
@@ -69,6 +93,7 @@ export function guide(locate, pan) {
           ['fun', 'gate', 'stairs', 'food', 'train', 'retail'].includes(p.kind),
     )
     const score = (p) =>
+      (p.alias === term ? -100 : 0) +
       (p.kind === 'stairs' && !stairs.has(p) ? 10 : 0) +
       (p.kind === 'lift' && !liftStops.has(p) ? 200 : 0) +
       (model.includes(p.level) ? 0 : 15) -
@@ -114,12 +139,30 @@ export function guide(locate, pan) {
   $('find').onfocusout = (e) => {
     if (!$('find').contains(e.relatedTarget)) results.hidden = true
   }
+  const areaLabels = []
   function set(next) {
+    for (const { label } of areaLabels) label.remove()
+    areaLabels.length = 0
     decks = next.filter((m) => m?.bases)
     model = decks.map((m) => m.level)
     previous = ''
     selected = null
+    visiblePins.clear()
     markers = decks.flatMap((m) => m.points).sort((a, b) => rank(a) - rank(b))
+    for (const p of markers) {
+      if (p.kind !== 'immigration' || !p.level.endsWith('.l2')) continue
+      const deck = decks.find((m) => m.level === p.level)
+      for (const offset of [-2.1, 2.1]) {
+        // Keep the T1 public label clear of the lift.
+        const x = p.x + (p.index ? offset : offset > 0 ? 0.6 : 0)
+        const z = p.z + (p.index ? 0 : offset)
+        const label = document.createElement('span')
+        label.textContent = address(p.level, x, z)
+        label.className = 'areaLabel ' + label.textContent.toLowerCase()
+        $('pins').append(label)
+        areaLabels.push({ label, deck, x, z })
+      }
+    }
     stairs = new Set(decks.flatMap((m) => m.links.map((a) => a.p)))
     results.hidden = true
     query.value = ''
@@ -146,13 +189,20 @@ export function guide(locate, pan) {
     c.scale(ratio, ratio)
     c.rotate(yaw)
     c.translate(-x, -z)
+    const areas = zones(deck.level)
+    c.save()
+    c.beginPath()
     for (let { p } of deck.bases) {
-      c.beginPath()
+      c.moveTo(...p[0])
       for (let [x, z] of p) c.lineTo(x, z)
       c.closePath()
-      c.fillStyle = '#a4c4d4'
-      c.fill()
     }
+    c.fillStyle = areas.length ? '#edc39a' : '#a4c4d4'
+    c.fill()
+    c.clip()
+    c.fillStyle = '#a79ace'
+    for (const rings of areas) traceZone(c, rings)
+    c.restore()
     let p = c.getTransform().transformPoint({ x: focus.x, y: focus.z })
     transform = c.getTransform().inverse()
     c.resetTransform()
@@ -186,6 +236,7 @@ export function guide(locate, pan) {
 
     drawMini(yaw, pitch, focus, span)
     if ($('pins').hidden) return
+    const nextPins = new Set()
     let used = [],
       n = 0,
       px = innerHeight / span
@@ -220,8 +271,9 @@ export function guide(locate, pan) {
           (p.kind === 'fun' ? 1.34 : 0.5)
       if (p.title === 'The Wonderfall') v.y += 0.27
       v.project(camera)
-      let x = Math.round(((v.x + 1) * innerWidth) / 2),
-        y = Math.round(((1 - v.y) * innerHeight) / 2) - 22
+      // Keep fractional positions so a pan cannot change the gap between pins.
+      const x = ((v.x + 1) * innerWidth) / 2,
+        y = ((1 - v.y) * innerHeight) / 2 - 22
       if (
         !chosen &&
         innerWidth > 720 &&
@@ -241,8 +293,9 @@ export function guide(locate, pan) {
       let title = p.title.replace(/^Gate /, '').replace('Check-in Row ', 'Row ')
       if (!chosen && p.kind === 'lift' && !liftStops.has(p)) continue
       if (chosen && p.area) title += ' · ' + p.area
-      if (!chosen && p.kind === 'stairs') title = '↗'
-      if (!chosen && p.kind === 'lift') title = '↕'
+      let icon
+      if (!chosen && p.kind === 'stairs') icon = escalatorDirection(p)
+      if (!chosen && p.kind === 'lift') icon = 'lift'
       if (
         !chosen &&
         walking &&
@@ -250,7 +303,8 @@ export function guide(locate, pan) {
       )
         continue
 
-      let r = Math.min(87, title.length * 3.45 + 14)
+      const margin = visiblePins.has(p) ? 0 : 3
+      const r = icon ? 14 : Math.min(87, title.length * 3.45 + 14)
       if (x < 0 || x > innerWidth || y < 0 || y > innerHeight) continue
       if (
         !chosen &&
@@ -259,10 +313,13 @@ export function guide(locate, pan) {
           y < (innerWidth < 721 && !walking ? 216 : 78) ||
           y > innerHeight - 78 ||
           used.some(
-            ([u, v, w]) => Math.abs(x - u) < r + w + 6 && Math.abs(y - v) < 36,
+            ([u, v, w]) =>
+              Math.abs(x - u) < r + w + 6 + margin &&
+              Math.abs(y - v) < 36 + margin,
           ))
       )
         continue
+      nextPins.add(p)
       used.push([x, y, r])
       if (!pool[n]) {
         let b = document.createElement('button')
@@ -274,15 +331,45 @@ export function guide(locate, pan) {
       b.hidden = false
       b.className = 'pin' + (chosen ? ' chosen' : '')
       b.dataset.kind = p.kind
-      b.title = p.title
-      b.firstChild.textContent = title
+      b.title = icon ? descriptions[icon] : p.title
+      if (icon) {
+        if (b.dataset.icon !== icon) {
+          b.dataset.icon = icon
+          b.setAttribute('aria-label', descriptions[icon])
+          b.firstChild.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[icon]}"/></svg>`
+        }
+      } else {
+        delete b.dataset.icon
+        b.removeAttribute('aria-label')
+        if (b.firstChild.textContent !== title) b.firstChild.textContent = title
+      }
       b.style.transform =
         'translate(-50%,-50%) translate(' + x + 'px,' + y + 'px)'
       b.style.pointerEvents = walking ? 'none' : 'auto'
       b.onclick = () => choose(p)
       if (n === (innerWidth < 721 ? 6 : selected ? 8 : 14)) break
     }
+    visiblePins = nextPins
     for (let j = n; j < pool.length; j++) pool[j].hidden = true
+    for (const { label, deck, x, z } of areaLabels) {
+      const v = V(x, deck.group.position.y + 0.08, z).project(camera)
+      const u = ((v.x + 1) * innerWidth) / 2
+      const y = ((1 - v.y) * innerHeight) / 2
+      label.hidden =
+        walking ||
+        px < 14 ||
+        u < 36 ||
+        u > innerWidth - 34 ||
+        (u > innerWidth - 74 && y > innerHeight - 350) ||
+        y < (innerWidth < 721 ? 175 : 80) ||
+        y > innerHeight - 85 ||
+        used.some(
+          ([a, b, r]) => Math.abs(u - a) < r + 32 && Math.abs(y - b) < 26,
+        )
+      if (label.hidden) continue
+      used.push([u, y, 30])
+      label.style.transform = `translate(-50%,-50%) translate(${u}px,${y}px)`
+    }
   }
   return {
     set,

@@ -39,7 +39,7 @@ export function walkways(k, level, anim, offset) {
     k.merge(m, center.x, 0, center.z, yaw)
     const arrow = new Kit()
     for (const s of [-1, 1])
-      arrow.line(0xeaffe9, [s * 0.052, 0, -0.033], [0, 0, 0.022], 0.017, 0.01)
+      arrow.stroke(0xeaffe9, [s * 0.052, 0, -0.033], [0, 0, 0.022], 0.017)
     const mover = arrow.finish(false)
     k.group.add(mover)
     mover.rotation.y = yaw
@@ -54,7 +54,7 @@ export function walkways(k, level, anim, offset) {
   return belts
 }
 
-function publicBus() {
+export function publicBus() {
   const k = new Kit()
   k.box(0x8cc740, 0, 0.172, 0, 0.278, 0.248, 1.174)
   k.box(0x2a4358, 0, 0.217, 0, 0.287, 0.138, 1.193)
@@ -64,7 +64,7 @@ function publicBus() {
   for (const s of [-1, 1]) {
     for (let j = -4; j < 5; j++)
       k.box(0x587489, 0.143 * s, 0.212, j * 0.119, 0.011, 0.123, 0.009)
-    for (const z of [-0.356, 0.355]) {
+    for (const z of [-0.356, 0.247]) {
       k.cyl(0x202d36, 0.138 * s, 0.067, z, 0.127, 0.035, 0.127, 0, pi / 2)
       k.cyl(0xb7c8c8, 0.159 * s, 0.067, z, 0.061, 0.012, 0.061, 0, pi / 2)
     }
@@ -82,13 +82,13 @@ function publicBus() {
   // Two pairs of sliding doors on the kerb side. T2 has a left-side
   // platform in the direction of travel.
   const doors = []
-  for (const d of [-0.094, 0.435]) {
-    k.box(0x203644, 0.145, 0.162, d, 0.012, 0.238, 0.181)
+  for (const d of [-0.094, 0.454]) {
+    k.box(0x203644, 0.145, 0.162, d, 0.012, 0.238, 0.134)
     for (const sign of [-1, 1]) {
       const door = new Kit()
-      door.box(0x94d644, 0, 0, 0, 0.01, 0.233, 0.086)
-      door.box(0x446071, 0.006, 0.027, 0, 0.008, 0.151, 0.073)
-      door.box(0x182e44, 0.007, 0, -sign * 0.04, 0.01, 0.222, 0.006)
+      door.box(0x94d644, 0, 0, 0, 0.01, 0.233, 0.064)
+      door.box(0x446071, 0.006, 0.027, 0, 0.008, 0.151, 0.054)
+      door.box(0x182e44, 0.007, 0, -sign * 0.029, 0.01, 0.222, 0.006)
       const leaf = door.finish(false)
       k.group.add(leaf)
       doors.push({ leaf, d, sign })
@@ -97,7 +97,7 @@ function publicBus() {
   const bus = k.finish(false)
   bus.open = (f) => {
     for (const { leaf, d, sign } of doors)
-      leaf.position.set(0.155, 0.165, d + sign * (0.044 + 0.083 * f))
+      leaf.position.set(0.155, 0.165, d + sign * (0.033 + 0.062 * f))
   }
   bus.open(0)
   return bus

@@ -29,6 +29,50 @@ try {
     }),
   )
   await page.goto(server.resolvedUrls.local[0] + 'probe.html')
+  // Sample both sides of each departure hall in the texture used by the floor.
+  const patterns = await page.evaluate(async () => {
+    const { floorFinish } = await import('/src/carpet.js')
+    const { directory } = await import('/src/directory.js')
+    const { transit } = await import('/src/access.js')
+    const { stone } = await import('/src/stone.js')
+    const tiles = new Set()
+    const stoneTiles = new Set()
+    function sample(texture) {
+      const c = texture.image.getContext('2d')
+      const pixels = c.getImageData(0, 0, 512, 512).data
+      const colors = []
+      for (let i = 0; i < pixels.length; i += 4092) {
+        if (pixels[i + 3] !== 255) throw Error('Gap in floor texture')
+        colors.push(pixels[i], pixels[i + 1], pixels[i + 2])
+      }
+      return colors.join(',')
+    }
+    for (const p of directory) {
+      if (p.kind !== 'immigration' || !p.level.endsWith('.l2')) continue
+      const bounds = { l: p.x - 4, t: p.z - 4, w: 8, d: 8 }
+      const resources = []
+      const finish = floorFinish(p.level, p.index, bounds, resources)
+      const c = finish.floorMask.value.image.getContext('2d')
+      const sides = new Set()
+      for (const sign of [-1, 1]) {
+        const dx = p.index ? sign * 2.1 : 0
+        const dz = p.index ? 0 : sign * 2.1
+        const red = c.getImageData(40 + dx * 10, 40 + dz * 10, 1, 1).data[0]
+        if ((red > 127) !== transit(p.level, p.x + dx, p.z + dz))
+          throw Error('Incorrect floor zone at ' + p.level)
+        sides.add(red)
+      }
+      if (sides.size !== 2) throw Error('Missing floor boundary at ' + p.level)
+      tiles.add(sample(finish.floorPattern.value))
+      if (finish.gardenPattern) tiles.add(sample(finish.gardenPattern.value))
+      stoneTiles.add(sample(stone(p.level, p.index)))
+      resources.forEach((r) => r.dispose())
+    }
+    stoneTiles.add(sample(stone('jewel.l2', 4)))
+    stoneTiles.add(sample(stone('t4.l1', 3)))
+    return [tiles.size, stoneTiles.size]
+  })
+  assert.deepEqual(patterns, [5, 6])
   // Inspect the projected paint before tone mapping, including the fin and
   // barrel independently. The node suite also exercises material swaps.
   const paint = await page.evaluate(async () => {
@@ -154,6 +198,19 @@ try {
     }
     const hall = fill(hallLight),
       garden = fill(gardenLight)
+    const { valleyLight } = await import('/src/vortex.js')
+    const show = { value: 0 }
+    fill((shader) => {
+      hallLight(shader)
+      valleyLight(shader, show)
+      shader.uniforms.valleyCentre.value.set(-2.5, 0)
+    })
+    const eveningGarden = sample(-1.5, 0)
+    const eveningMall = sample(1.5, 0)
+    show.value = 1
+    renderer.render(scene, camera)
+    const showGarden = sample(-1.5, 0)
+    const showMall = sample(1.5, 0)
     night.value = 0
     const unlit = fill(hallLight)
     // Measure actual halo falloff on either side of a long pane. Moving
@@ -177,6 +234,59 @@ try {
     const evening = spill()
     lane.position.y = 1
     const occluded = spill()
+
+    // The opaque floor band must hide the glass at all zoom levels.
+    scene.clear()
+    const { panes } = await import('/src/architecture.js')
+    const { Kit } = await import('/src/kit.js')
+    const wall = new Kit()
+    const glass = new Kit()
+    glass.box(0xffffff, 0, 0, 0, 6, 1, 4)
+    wall.box(0xffffff, 0, 0, 0, 6, 1, 0.5)
+    panes(wall, glass)
+    scene.add(wall.finish())
+    for (const zoom of [0.6, 1, 1.7, 3]) {
+      camera.zoom = zoom
+      camera.updateProjectionMatrix()
+      renderer.render(scene, camera)
+      if (sample(0, 0) > 0 || sample(0, 1) < 50)
+        throw Error('Unstable window band at zoom ' + zoom)
+    }
+    camera.zoom = 1
+    camera.updateProjectionMatrix()
+
+    // Compare the same pavement with and without extra contrast. A small
+    // elevated box casts a shadow one unit to the left of its centre.
+    const { castContrast, setSun } = await import('/src/lighting.js')
+    scene.clear()
+    renderer.shadowMap.enabled = true
+    const sun = new T.DirectionalLight(0xffffff, 2)
+    sun.position.set(10, 1, 0)
+    sun.castShadow = true
+    const box = new T.Mesh(new T.BoxGeometry(0.6, 0.04, 1))
+    box.position.y = 0.1
+    box.castShadow = true
+    lane.position.y = 0
+    lane.receiveShadow = true
+    lane.material = new T.MeshStandardMaterial()
+    scene.add(lane, box, sun, new T.HemisphereLight(0xffffff, 0xffffff, 1.6))
+    const pavement = () => {
+      renderer.render(scene, camera)
+      return [sample(1, 0), sample(-1, 0)]
+    }
+    const baseline = pavement()
+    lane.material = lane.material.clone()
+    lane.material.onBeforeCompile = castContrast
+    const compare = (warmth, direct) => {
+      setSun({ direction: sun.position.clone().normalize(), warmth, direct, night: 0 })
+      return pavement()
+    }
+    const contrast = {
+      baseline,
+      midday: compare(0, 1),
+      low: compare(1, 0.5),
+      off: compare(1, 0),
+    }
     return {
       front,
       behind,
@@ -196,9 +306,19 @@ try {
       noon,
       evening,
       occluded,
+      contrast,
+      eveningGarden,
+      eveningMall,
+      showGarden,
+      showMall,
     }
   })
   assert.deepEqual(errors, [])
+  const { baseline, midday, low, off } = results.contrast
+  assert.deepEqual(off, baseline)
+  assert.equal(low[0], baseline[0])
+  assert.equal(midday[0], baseline[0])
+  assert(low[1] < midday[1] && midday[1] < baseline[1], JSON.stringify(results.contrast))
   assert.deepEqual(results.noon, [0, 0, 0])
   assert.deepEqual(results.occluded, [0, 0, 0])
   const [core, mid, edge] = results.evening
@@ -209,6 +329,10 @@ try {
   assert(
     results.ramp > results.behind + 10 && results.nearTaxi > results.taxi + 50,
   )
+  assert(results.showGarden < results.eveningGarden)
+  assert(results.eveningGarden < results.eveningMall)
+  assert.equal(results.showMall, results.eveningMall)
+  assert.equal(results.showMall, results.hall)
   assert(
     results.unlit === 0 &&
       results.garden >= 90 &&
@@ -236,11 +360,134 @@ try {
   assert(landing > taxi + 50)
   // Use the real UI with network feeds disabled. The guide must fit a
   // phone, support keyboard disclosure and leave the lift dialog closed.
-  await page.route('**/api/**', (route) => route.fulfill({ json: {} }))
+  await page.route('**/api/**', (route) =>
+    route.fulfill({
+      json: {
+        now: Date.now(),
+        ac: [],
+        flights: [{ gate: 'A20', flight: 'SQ100', to: 'Test', status: 'Boarding' }],
+      },
+    }),
+  )
+  let startup
+  await page.route('**/src/main.js', async (route) => {
+    await page.waitForSelector('body', { state: 'attached' })
+    startup = await page.evaluate(
+      () => getComputedStyle(document.body).backgroundColor,
+    )
+    const response = await route.fetch()
+    const body = await response.text()
+    await route.fulfill({
+      response,
+      body: body + '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]' +
+        `
+window.panPins = (dx) => {
+          const shifted = camera.clone()
+          shifted.projectionMatrix.elements[12] += 2 * dx / innerWidth
+          indoor.draw(shifted, 'pan' + dx, yaw, pitch, focus, span, true, false, false)
+          return [...document.querySelectorAll('.pin:not([hidden])')].map(b => [
+            b.title, b.getBoundingClientRect().x,
+          ])
+        }`,
+    })
+  })
   await page.goto(server.resolvedUrls.local[0], {
     waitUntil: 'domcontentloaded',
   })
   await page.waitForSelector('.label')
+  assert.equal(startup, 'rgb(82, 99, 118)')
+  await page.waitForSelector('html:not(.loading)')
+  const contrast = await page.evaluate(() => {
+    const wasDark = document.body.classList.contains('dark')
+    document.body.classList.add('dark')
+    for (const animation of document.body.getAnimations({ subtree: true }))
+      if (animation instanceof CSSTransition) animation.finish()
+    const ctx = document
+      .createElement('canvas')
+      .getContext('2d', { willReadFrequently: true })
+    const luminance = (color) => {
+      ctx.clearRect(0, 0, 1, 1)
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+      if (a < 230) throw Error('Missing panel behind text')
+      const linear = (v) =>
+        v < 11 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4
+      return 0.05 + 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    const ratios = {}
+    for (const [text, panel] of [
+      ['#time', 'footer'],
+      ['#time b', 'footer'],
+      ['#flight', 'footer'],
+      ['#query', '#find'],
+      ['#levels .active'],
+      ['#person'],
+    ]) {
+      const e = document.querySelector(text)
+      const fg = luminance(getComputedStyle(e).color)
+      const bg = luminance(
+        getComputedStyle(panel ? document.querySelector(panel) : e)
+          .backgroundColor,
+      )
+      ratios[text] = Math.max(fg / bg, bg / fg)
+    }
+    for (const label of document.querySelectorAll('.label')) {
+      const style = getComputedStyle(label)
+      ratios[label.textContent] =
+        luminance(style.color) / luminance(style.backgroundColor)
+    }
+    document.body.classList.toggle('dark', wasDark)
+    return ratios
+  })
+  for (const [name, ratio] of Object.entries(contrast))
+    assert(ratio >= 4.5, name + ' night contrast ' + ratio)
+  await page.evaluate(() => {
+    const canvas = document.querySelector('body > canvas')
+    const wheel = (deltaY, deltaMode = 0) =>
+      canvas.dispatchEvent(new WheelEvent('wheel', {
+        deltaY, deltaMode, clientX: 310, clientY: 260, cancelable: true,
+      }))
+    const start = window.mapView()
+    wheel(-5, 1)
+    wheel(-80)
+    const [span] = window.mapView()
+    if (Math.abs(span / start[0] - Math.exp(-0.32)) > 1e-6)
+      throw Error('Wheel input did not update the span immediately')
+    wheel(160)
+    if (window.mapView().some((v, i) => Math.abs(v - start[i]) > 1e-6))
+      throw Error('Wheel events moved the zoom anchor')
+    const touch = (pointerId, clientX) => ({ pointerId, clientX, clientY: 260 })
+    canvas.onpointerdown(touch(1, 260))
+    canvas.onpointerdown(touch(2, 360))
+    canvas.onpointermove(touch(1, 210))
+    canvas.onpointermove(touch(2, 410))
+    if (Math.abs(window.mapView()[0] - start[0] / 2) > 1e-6)
+      throw Error('Pinch did not update the span immediately')
+    canvas.onpointermove(touch(1, 260))
+    canvas.onpointermove(touch(2, 360))
+    canvas.onpointercancel(touch(1, 260))
+    canvas.onpointercancel(touch(2, 360))
+    if (window.mapView().some((v, i) => Math.abs(v - start[i]) > 1e-6))
+      throw Error('Pinch moved the zoom anchor')
+    const test = document.createElement('button')
+    document.body.append(test)
+    for (const type of ['label', 'callsign', 'pin']) {
+      test.className = type
+      if (/transform|all/.test(getComputedStyle(test).transitionProperty))
+        throw Error(type + ' has a position transition')
+    }
+    test.remove()
+  })
+  const jewel = page.locator('.label').filter({ hasText: /^Jewel$/ })
+  const box = await jewel.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down({ button: 'right' })
+  try {
+    assert.deepEqual(await jewel.boundingBox(), box)
+  } finally {
+    await page.mouse.up({ button: 'right' })
+  }
   await page.hover('#plus')
   await page.waitForSelector('#controlTip')
   assert.equal(await page.textContent('#controlTip'), 'Zoom in')
@@ -267,6 +514,14 @@ try {
   }
   for (const width of [360, 1024]) {
     await page.setViewportSize({ width, height: 660 })
+    const level = page.locator('#levels button:enabled').first()
+    await level.hover()
+    const tip = page.locator('#controlTip')
+    await tip.waitFor()
+    const button = await level.boundingBox()
+    const hint = await tip.boundingBox()
+    if (width === 360) assert(hint.y >= button.y + button.height)
+    else assert(hint.x >= button.x + button.width)
     await page.click('#help')
     await guide.waitFor()
     assert.equal(await guide.locator('summary').count(), 4)
@@ -277,11 +532,90 @@ try {
       assert(await section.evaluate((o) => o.open))
       assert(await guide.evaluate((g) => g.scrollWidth <= g.clientWidth))
     }
-    assert(await guide.locator('#gateDemo').isVisible())
+    assert.equal(
+      await page.locator('#gateDemo, #departure, #arrival, #taxi').count(),
+      0,
+    )
     assert(!(await page.locator('#liftPanel').isVisible()))
     if (width === 360) await page.keyboard.press('Escape')
     else await page.click('#close')
     await guide.waitFor({ state: 'hidden' })
+    await page.click('#flight')
+    await page.click('#gateFlight')
+    await page.locator('#airinfo').filter({ hasText: 'SQ100' }).waitFor()
+    assert.match(await page.textContent('#airlocation'), /Position estimated/)
+    await page.click('#play')
+    await page.click('#flight')
+    await page.waitForSelector('#gateFlight:disabled')
+    assert(await page.isDisabled('#live'))
+    await page.click('#speed')
+    await page.click('#airNow')
+    await page.waitForSelector('#gateFlight:enabled')
+    assert.equal(await page.innerText('#speed'), '1×')
+    assert(await page.isHidden('#airNow'))
+    await page.click('#exitFlight')
+    await page.click('#north')
+    const angles = await page.evaluate(() => window.cameraAngles())
+    for (const name of ['T2', 'Jewel', 'Crowne Plaza', 'Airfreight Centre']) {
+      await page
+        .locator('.label')
+        .filter({ hasText: name })
+        .evaluate((b) => b.click())
+      assert.deepEqual(await page.evaluate(() => window.cameraAngles()), angles)
+    }
+    await page.click('#home')
+  }
+  await page.locator('.label').filter({ hasText: /^T2$/ }).evaluate(b => b.click())
+  await page.waitForFunction(() => Math.abs(window.mapView()[0] - 34) < 0.01)
+  const [before, after] = await page.evaluate(() => [
+    window.panPins(0),
+    window.panPins(0.35),
+  ])
+  assert(before.length >= 3)
+  assert.deepEqual(before.map(([name]) => name), after.map(([name]) => name))
+  for (const [i, [, x]] of before.entries())
+    assert(Math.abs(after[i][1] - x - 0.35) < 0.01)
+  const hash = '#15.0000/1.3550000/103.9880000/12.00/45.00'
+  await page.evaluate((hash) => {
+    location.hash = hash
+    Object.defineProperty(navigator, 'share', {
+      value: async ({ url }) => (window.sharedLink = url),
+    })
+  }, hash)
+  await page.waitForFunction(() => Math.abs(window.mapView()[0] -
+    4007501.6686 * Math.cos(1.355 * Math.PI / 180) * innerHeight / (512 * 2 ** 15)) < 0.01)
+  const count = await page.evaluate(() => history.length)
+  const duringZoom = await page.evaluate(async () => {
+    const start = window.mapView()[0]
+    document.querySelector('#plus').click()
+    while (window.mapView()[0] === start)
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    return location.hash
+  })
+  assert.equal(duringZoom, hash)
+  await page.waitForFunction(() => location.hash.startsWith('#15.4854/'))
+  assert.equal(await page.evaluate(() => history.length), count)
+  const wheelStart = page.url()
+  const hashes = await page.evaluate(async () => {
+    const canvas = document.querySelector('body > canvas')
+    const samples = []
+    for (let i = 0; i < 5; i++) {
+      canvas.dispatchEvent(new WheelEvent('wheel', {
+        deltaY: -20, clientX: innerWidth / 2, clientY: innerHeight / 2,
+      }))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      samples.push(location.href)
+    }
+    return samples
+  })
+  assert.deepEqual(hashes, Array(5).fill(wheelStart))
+  await page.waitForFunction(start => location.href !== start, wheelStart)
+  assert.equal(await page.evaluate(() => history.length), count)
+  for (const id of ['shareSite', 'shareView']) {
+    await page.click('#share')
+    await page.click('#' + id)
+    const url = await page.evaluate(() => window.sharedLink)
+    assert.equal(url, id === 'shareSite' ? page.url().split('#')[0] : page.url())
   }
   console.log('Guide controls and wrapping checked at phone and desktop widths')
 } finally {

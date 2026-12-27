@@ -1,18 +1,20 @@
+import { shopSigns } from './shops.js'
+import { cyclists } from './cyclists.js'
+import { connector, nearConnector } from './connector.js'
 import { vehicleLights } from './vehicle-light.js'
 import { runwayLights, thresholdInset } from './runway-lights.js'
 import {
+  castContrast,
   Illuminated,
   lightField,
   facadeGlow,
   facetLighting,
 } from './lighting.js'
-import { demoFleet } from './livery.js'
 import frontages from '../data/frontages.json' with { type: 'json' }
 import { heights as grade } from './grade.js'
 import { rainVortex, vortexRim } from './vortex.js'
 import { kerbs } from './kerbs.js'
-import { turnaround } from './turnaround.js'
-import { runwayTraffic } from './flights.js'
+import { gateTraffic } from './flights.js'
 import {
   skytrain,
   trainOpening,
@@ -43,6 +45,7 @@ import outlines from '../data/excavations.json' with { type: 'json' }
 import {
   T,
   Kit,
+  jet,
   lit,
   pi,
   sin,
@@ -124,7 +127,7 @@ function eachSegment(points, fn) {
 }
 const at = ([x, z], y) => V(x, y, z)
 const paint = 0xf6c355
-function airfield(k, anim) {
+function airfield(k, anim, fixtures) {
   for (let p of map.aprons) polygon(k, p, 0xc1ccd0, 0, 0.101)
   const taxi = ribbons(),
     lights = []
@@ -220,53 +223,41 @@ function airfield(k, anim) {
     let strip = new Kit()
     strip.box(0x576977, 0, 0.16, 0, 6, 0.1, s - n)
     for (let j = -1; j <= 1; j += 2) {
-      strip.box(white, j * 2.83, 0.213, 0, 0.11, 0.004, s - n)
+      strip.paint(white, j * 2.83, 0.213, 0, 0.11, s - n)
       const threshold = (j * (s - n)) / 2 + (j < 0 ? inset : 0)
       for (let i = 0; i < 12; i++)
-        strip.box(
-          white,
-          (i - 5.5) * 0.434,
-          0.213,
-          threshold - j * 4,
-          0.25,
-          0.004,
-          6,
-        )
+        strip.paint(white, (i - 5.5) * 0.434, 0.213, threshold - j * 4, 0.25, 6)
       for (let r = 0; r < 6; r++)
         for (let d of [-1, 1])
-          strip.box(
+          strip.paint(
             white,
             d * 1.52,
             0.213,
             threshold - j * (16 + r * 9),
             r === 2 ? 0.76 : 0.38,
-            0.004,
             4.2,
           )
     }
     markings(strip, s - n, x < 0, inset)
     for (let z = n + inset + 16; z < s - 15; z += 6)
-      strip.box(white, 0, 0.213, z - mid, 0.16, 0.004, 3.4)
+      strip.paint(white, 0, 0.213, z - mid, 0.16, 3.4)
     runways.merge(strip, (x + u) / 2, 0, mid, angle)
   }
   k.group.add(
     lightField(lights, 'Airfield lighting'),
     lightField(strips, 'Runway lighting', true),
   )
-  const traffic = runwayTraffic(k, anim)
-  const landing = vehicleLights(
-    [...traffic.planes, ...traffic.taxiing],
-    [],
-    true,
-  )
-  landing.attach(taxiway)
+  const traffic = (fixtures?.runwayTraffic ?? gateTraffic)(k, anim)
+  const landing =
+    fixtures && vehicleLights([...traffic.planes, ...traffic.taxiing], [], true)
+  landing?.attach(taxiway)
   const slabs = runways.finish()
   for (const m of slabs.children) {
     m.name = 'Runway pavement'
-    landing.attach(m)
+    landing?.attach(m)
   }
   k.group.add(...slabs.children)
-  anim.push(landing.update)
+  if (landing) anim.push(landing.update)
   return traffic
 }
 // Paired edges of the Changi passenger plan at each mitre. The roof is
@@ -461,6 +452,7 @@ function transport(k, anim, trains) {
     )
     facetLighting(tube, glow)
     tube.name = index ? 'T3 Link' : 'T2 Link'
+    tube.material.onBeforeCompile = castContrast
     tube.castShadow = tube.receiveShadow = true
     walks.group.add(tube)
     const seal = inside.distanceTo(center)
@@ -554,7 +546,8 @@ function terminalPortals(group, i) {
     .join('||')
   const cache = new Map()
   group.traverse((mesh) => {
-    if (!mesh.isMesh) return
+    // Only the instanced structure uses the Skytrain opening shader.
+    if (!mesh.isInstancedMesh) return
     const src = mesh.material
     if (!cache.has(src)) {
       const m = src.clone()
@@ -587,7 +580,57 @@ function terminalPortals(group, i) {
   }
   group.add(k.finish())
 }
-function terminals(base, shells, anim, fleet, stands) {
+// Recess the L1 facade along the covered walk. The full upper floors
+// continue over the passage to the coach bays and the arrivals doors.
+function t2PublicFront(face) {
+  const first = face.findIndex(([x, z]) => x === 8.71 && z === 11.03)
+  const last = face.findIndex(([x, z]) => x === 13.84 && z === 15.9741)
+  if (first < 0 || last <= first) return face
+  return [
+    ...face.slice(0, first + 1),
+    [8.94, 11.033],
+    [8.94, 10.22],
+    [9.56, 10.22],
+    [9.56, 11.04],
+    [12.87, 11.08],
+    [12.77, 13.04],
+    [13.96, 13.04],
+    [13.96, 15.9741],
+    ...face.slice(last),
+  ]
+}
+
+function t2Entrances(k) {
+  const labels = shopSigns(k, [])
+  const ink = 0x203b4a
+  const frame = (x, z, width, depth, title) => {
+    for (const side of [-1, 1]) {
+      const u = x + side * (width / 2 - 0.031)
+      k.box(0xece7d8, u, 0.49, z, 0.062, 0.56, 0.117)
+      k.box(ink, u, 0.283, z, 0.065, 0.112, 0.12)
+    }
+    k.box(0xece7d8, x, 0.795, z + 0.1 - depth / 2, width + 0.05, 0.08, depth)
+    k.box(ink, x, 0.689, z + 0.058, width - 0.1, 0.135, 0.032)
+    labels.sign(title, ink, x, 0.689, z + 0.076, 0, width - 0.13)
+    k.box(lit(0xffefbd), x, 0.75, z - 0.09, width - 0.18, 0.014, 0.035)
+  }
+  frame(13.43, 15.96, 0.76, 0.74, '↑ T2 Arrivals')
+  frame(9.25, 11.1, 0.64, 0.36, 'Arrivals')
+  // Leave the centre of the sliding doors open.
+  for (const side of [-1, 1]) {
+    const x = 9.25 + side * 0.204
+    k.box(0x769fac, x, 0.429, 11.03, 0.126, 0.373, 0.02)
+    k.box(white, x, 0.432, 11.045, 0.126, 0.018, 0.01)
+  }
+  k.box(0xccbfa8, 9.25, 0.12, 10.62, 0.61, 0.24, 0.8)
+  k.box(0xccbfa8, 13.505, 0.12, 14.57, 0.89, 0.24, 3.05)
+  k.box(0xccbfa8, 12.94, 0.12, 13.34, 0.3, 0.24, 0.58)
+  for (const z of [13.4, 14.4, 15.4])
+    k.box(lit(0xffefbd), 13.6, 0.79, z, 0.33, 0.024, 0.064)
+  labels.finish()
+}
+
+function terminals(base, shells, anim, fleet, stands, fixtures) {
   for (let [i, p] of map.terminals.entries()) {
     const k = new Kit()
     if (!i) p = outlines.t1
@@ -601,8 +644,13 @@ function terminals(base, shells, anim, fleet, stands) {
     // The upper roof spans drives and loading bays. Only extrude the
     // storeys below the lintel over the solid pieces beside the road.
     for (const [face] of frontages.terminals[i]) {
-      polygon(skin, face, glass, 0.06, 2.34)
-      polygon(k, face, 0xd9e5df, 0.18, 0.08)
+      const lower = i === 1 ? t2PublicFront(face) : face
+      if (lower !== face) {
+        polygon(skin, lower, glass, 0.06, 0.74)
+        polygon(skin, face, glass, 0.8, 1.6)
+        t2Entrances(k)
+      } else polygon(skin, face, glass, 0.06, 2.34)
+      polygon(k, lower, 0xd9e5df, 0.18, 0.08)
       polygon(k, face, white, 1.14, 0.15)
     }
     panes(k, skin)
@@ -612,7 +660,10 @@ function terminals(base, shells, anim, fleet, stands) {
       let len = at(a, 0).distanceTo(at(b, 0))
       for (let n = 0; n < len; n += 1.64) {
         let q = at(a, 1.3).lerp(at(b, 1.3), n / len)
-        if (!onRoad(q.x, q.z, undefined, undefined, 0.105))
+        if (
+          !onRoad(q.x, q.z, undefined, undefined, 0.105) &&
+          !nearConnector(q.x, q.z, 0.14)
+        )
           k.box(0xbcd3de, q.x, q.y, q.z, 0.18, 2.58, 0.18)
       }
     })
@@ -720,7 +771,7 @@ function terminals(base, shells, anim, fleet, stands) {
   for (const entry of map.stands) {
     let [[root], ref] = entry
     const { start, end, size, direction, center } = standPose(entry)
-    ink.line(paint, start, end, 0.097, 0.002)
+    ink.stroke(paint, start, end, 0.097)
     const family = families.get(ref.replace(/[LR]$/, ''))
     let tip, door, side, link
     if (/^[A-Z]/.test(ref)) {
@@ -758,7 +809,7 @@ function terminals(base, shells, anim, fleet, stands) {
         const yaw = Math.atan2(delta.x, delta.z)
         link.box(0x386380, jamb.x, jamb.y, jamb.z, 0.59, 0.425, 0.127, yaw)
         link.box(
-          lit(0x9ac8cd, 0xcce3cf),
+          lit(0x9ac8cd, 0xdfd7c2),
           jamb.x,
           jamb.y,
           jamb.z,
@@ -780,7 +831,7 @@ function terminals(base, shells, anim, fleet, stands) {
           yaw,
         )
       }
-      link.line(lit(glass, 0x9ac4c5), at(root, 1.2), tip, 0.56, 0.6)
+      link.line(lit(glass, 0xc4b9a6), at(root, 1.2), tip, 0.56, 0.6)
       link.line(
         white,
         at(root, 1.55),
@@ -808,7 +859,7 @@ function terminals(base, shells, anim, fleet, stands) {
     if (/^[A-Z]/.test(ref)) {
       const slider = new Kit()
       const elbow = door.clone().addScaledVector(side, 0.61)
-      slider.line(lit(0x5d839a, 0xabc9c2), tip, elbow, 0.34, 0.32)
+      slider.line(lit(0x5d839a, 0xc6bda9), tip, elbow, 0.34, 0.32)
       slider.line(
         white,
         tip.clone().add(V(0, 0.18, 0)),
@@ -838,30 +889,34 @@ function terminals(base, shells, anim, fleet, stands) {
       link.group.add(arm)
     }
     if (arm) {
-      arm.visible = !vacant
+      arm.visible = !!fixtures && !vacant
       stands.set(ref, {
         center,
         size,
         yaw: Math.atan2(-direction.x, -direction.z),
         arm,
-        demo: !vacant,
       })
     }
     // Stand 404 shares a tight lead-in with D47. Keep it clear in demo mode.
     if (vacant || ref === '404') continue
-    const plane = turnaround(
-      k,
-      anim,
-      arm,
-      center,
-      end,
-      direction,
-      size,
-      pick([dark, dark, blue, 0xeb4a49, gold, 0x25a694]),
-      reservations,
-    )
-    plane.userData.demoAirline = demoFleet[fleet.length % demoFleet.length]
-    // gateBoard applies the demo paint only when the user enables it.
+    const color = pick([dark, dark, blue, 0xeb4a49, gold, 0x25a694])
+    const plane = fixtures
+      ? fixtures.turnaround(
+          k,
+          anim,
+          arm,
+          center,
+          end,
+          direction,
+          size,
+          color,
+          reservations,
+        )
+      : jet(color, false, true)
+    if (!fixtures) {
+      plane.visible = false
+      k.group.add(plane)
+    }
     plane.name = ref
     fleet.push(plane)
     parked.push([center, size])
@@ -870,11 +925,11 @@ function terminals(base, shells, anim, fleet, stands) {
   base.group.add(ink.finish(false))
   return connectors.map((k) => k.finish())
 }
-export function airport() {
+export function airport(fixtures) {
   let k = new Kit(),
     anim = [],
     trains = []
-  const traffic = airfield(k, anim)
+  const traffic = airfield(k, anim, fixtures)
   const {
     network,
     piers,
@@ -888,9 +943,15 @@ export function airport() {
   const shells = []
   traffic.fleet = []
   traffic.stands = new Map()
-  const connectors = terminals(k, shells, anim, traffic.fleet, traffic.stands)
+  const connectors = terminals(
+    k,
+    shells,
+    anim,
+    traffic.fleet,
+    traffic.stands,
+    fixtures,
+  )
   for (const p of traffic.fleet) traffic.trackShadow(p)
-  traffic.selectable = [...traffic.planes, ...traffic.fleet, ...traffic.taxiing]
   function detail(fn, x, z, sx, sy, sz, ox, oz) {
     const kit = new Kit()
     fn(kit, kit.box.bind(kit), kit.cyl.bind(kit))
@@ -1183,6 +1244,12 @@ export function airport() {
     headlights.attach(mesh)
   // Update after the circuits and the sheltered cabs have moved.
   anim.push(headlights.update)
+  // Keep the surface path visible above the T4 basement tunnel.
+  const trail = new Kit()
+  connector(trail)
+  trail.group.name = 'Changi Airport Connector'
+  group.add(trail.finish())
+  cyclists(group, anim)
   const ground = k.finish()
   const land = terrain(ground),
     canopy = departureCanopy()
@@ -1325,9 +1392,9 @@ export function airport() {
       walks.visible = !cut
       tower.visible = showTower = !below
     },
-    update(t, m, rider) {
+    update(t, m, rider, seconds = t) {
       anim.forEach((f) => f(t, m))
-      trains.forEach((f) => f(t, m, rider))
+      trains.forEach((f) => f(seconds, m, rider))
     },
   }
 }

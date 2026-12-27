@@ -106,9 +106,39 @@ export function alongKerb(x, z) {
     )
   })
 }
+// The outdoor cycle path ends at the dismount sign. The public walk
+// continues through the covered approach and across the coach drives.
+// The bends and crossings are estimates. Keep the route outside reclaim.
+export const t2Walk = [
+  [13.29, 18.84],
+  [13.4, 15.85],
+  [13.6, 15.42],
+  [13.6, 13.34],
+  [10.95, 13.34],
+  [10.95, 12.31],
+  [9.25, 12.31],
+  [9.25, 10.56],
+]
+export function onT2Walk(x, z, margin) {
+  if (x < 9 - margin || x > 14 + margin || z < 10 - margin || z > 19 + margin)
+    return false
+  return t2Walk.some(([a, b], i) => {
+    if (!i) return false
+    const [u, v] = t2Walk[i - 1]
+    const dx = u - a,
+      dz = v - b
+    const t = Math.max(
+      0,
+      Math.min(1, ((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz)),
+    )
+    return Math.hypot(x - a - t * dx, z - b - t * dz) < margin
+  })
+}
+
 export function sidewalk(level) {
   const list = porticos.filter((f) => f.level === level)
   const walk = (x, z, edge = false) =>
+    (level === 't2.l1' && onT2Walk(x, z, edge ? 0.18 : 0.1)) ||
     list.some((p) => {
       const [u, v] = coords(p, x, z)
       return (

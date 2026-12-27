@@ -1,3 +1,4 @@
+import { nearConnector } from './connector.js'
 import { heights } from './grade.js'
 import { onDrive } from './basement.js'
 import { shopSigns } from './shops.js'
@@ -174,14 +175,20 @@ export function trainOpening(x, z, r = 0.232) {
 const jewelTracks = tracks
   .slice(6, 8)
   .flatMap((p) => p.curves.map((c) => [c.getPoint(0), c.getPoint(1)]))
-export function onGuideway(x, z) {
+export function onGuideway(x, z, radius = 0) {
   if (z < -62 || z > -56) return false
   return jewelTracks.some(([a, b]) => {
     const u = b.x - a.x,
       v = b.z - a.z
     const t = clamp(((x - a.x) * u + (z - a.z) * v) / (u * u + v * v))
-    return Math.hypot(x - a.x - u * t, z - a.z - v * t) < 0.224
+    return Math.hypot(x - a.x - u * t, z - a.z - v * t) < 0.224 + radius
   })
+}
+// The lower beam extends 0.1495 below the track. Leave a small gap.
+export function gardenHeadroom(x, y, z, radius) {
+  return onGuideway(x, z, radius)
+    ? floorRail + railRise(6, z) - 0.16 - y
+    : Infinity
 }
 function station(k, labels, path, id, last) {
   const ends = [
@@ -236,7 +243,7 @@ function station(k, labels, path, id, last) {
     0.034,
     length,
   )
-  dock.box(0xfabb39, side * 0.242, 0.091, length / 2, 0.054, 0.008, length)
+  dock.paint(0xfabb39, side * 0.242, 0.091, length / 2, 0.054, length)
   dock.box(0x293f55, 0, 0.136, 0.084, 0.32, 0.162, 0.097)
   for (const s of [-1, 1])
     dock.box(0xff634b, 0.091 * s, 0.153, 0.14, 0.067, 0.034, 0.021)
@@ -272,12 +279,11 @@ function station(k, labels, path, id, last) {
         0.014,
         0.194,
       )
-      dock.line(
+      dock.stroke(
         0x168e83,
         [side * 0.39, 0.09, z + s * 0.156],
         [side * 0.31, 0.09, z + s * 0.101],
         0.022,
-        0.009,
       )
     }
     dock.box(dark, side * 0.183, 0.356, z, 0.062, 0.045, pitch)
@@ -334,6 +340,7 @@ function supports(piers, cutPiers, roadPiers, covers) {
     )
   const clear = ({ x, z }) =>
     !overCover({ x, z }, 0) &&
+    !nearConnector(x, z, 0.12) &&
     !onRoad(x, z, undefined, undefined, 0.17) &&
     !onDrive('B1', x, z, undefined, false, 0.16) &&
     !onDrive('B2', x, z, undefined, false, 0.16) &&
@@ -441,7 +448,7 @@ export function skytrain(
         const a = at(i / count),
           b = at((i + 1) / count)
         const beams = atStation(a.x, a.z) || indoors(a) ? hall : k
-        beams.line(0xc2cfda, a, b, 0.292, 0.099)
+        beams.line(0xadaaa4, a, b, 0.292, 0.099)
         if ((id === 6 || id === 7) && a.x > -15.3 && a.x < 5.6) {
           beams.line(
             0x98a6a6,
@@ -459,31 +466,41 @@ export function skytrain(
             beams.line(tint, a.clone().add(edge), b.clone().add(edge), 0.025, h)
           }
         }
-        for (let side of [-1, 1]) {
-          const d = V(b.z - a.z, 0, a.x - b.x)
-            .normalize()
-            .multiplyScalar(side * 0.102)
-            .setY(0.061)
-          beams.line(dark, a.clone().add(d), b.clone().add(d), 0.023)
+        // The tyres run on concrete between the side guides.
+        const normal = V(b.z - a.z, 0, a.x - b.x).normalize()
+        for (const side of [-1, 1]) {
+          const offset = (x, y) =>
+            normal
+              .clone()
+              .multiplyScalar(side * x)
+              .setY(y)
+          const guide = offset(0.138, 0.067)
+          beams.line(
+            0x536067,
+            a.clone().add(guide),
+            b.clone().add(guide),
+            0.016,
+            0.036,
+          )
+          const tyre = offset(0.096, 0.052)
+          beams.stroke(
+            0x797978,
+            a.clone().add(tyre),
+            b.clone().add(tyre),
+            0.047,
+          )
+          if (id === 6 || id === 7) {
+            const line = offset(0.035, 0.052)
+            beams.stroke(
+              0xedbd58,
+              a.clone().add(line),
+              b.clone().add(line),
+              0.004,
+            )
+          }
         }
         if ((!lastPier || a.distanceTo(lastPier) > 2.36) && support(a, b))
           lastPier = a
-      }
-    }
-    if (id >= 6) {
-      const direction = id % 2 ? -1 : 1
-      for (const d of [-4, 0, 4]) {
-        const point = path
-          .getPoint(0.5 + d / path.getLength())
-          .setY(roofRail + 0.069)
-        point.y += railRise(id, point.z)
-        for (const side of [-1, 1])
-          k.line(
-            lit(0xfff6d8),
-            point.clone().add(V(-direction * 0.11, 0, side * 0.069)),
-            point.clone().add(V(direction * 0.08, 0, 0)),
-            0.022,
-          )
       }
     }
     return train(k, cars[id], scale)

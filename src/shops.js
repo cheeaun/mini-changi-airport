@@ -1,5 +1,8 @@
 import { T, Kit, white, dark, pick, pi, cos, sin } from './kit.js'
 
+// The map shows two lifts on opposite sides of this B1 passage.
+export const orchisAisle = 4.68
+
 // A single texture atlas and draw call for the whole floor's fascia lettering.
 export function shopSigns(k, resources) {
   const positions = [],
@@ -111,6 +114,29 @@ export function boutique(k, s, area, title, inside, blocked, sign) {
       cz = (z + v) / 2
     let a = Math.atan2(z - v, u - x)
     if (inside(area, cx + sin(a) * 0.01, cz + cos(a) * 0.01)) a += pi
+    // Centre the Orchis entrance on the passage between the B1 lifts.
+    if (
+      title === 'Orchis Cafeteria' &&
+      Math.min(x, u) < orchisAisle &&
+      Math.max(x, u) > orchisAisle &&
+      cos(a) > 0.9
+    ) {
+      const centre = (orchisAisle - x) / (u - x)
+      const half = 0.19 / w
+      const cuts = [0, centre - half, centre + half, 1]
+      for (let j = 1; j < cuts.length; j++) {
+        const f = (cuts[j - 1] + cuts[j]) / 2
+        scoreEdge(
+          x + f * (u - x),
+          z + f * (v - z),
+          a,
+          w * (cuts[j] - cuts[j - 1]),
+          j === 2,
+          true,
+        )
+      }
+      continue
+    }
     // Split a long frontage where it meets the partition. A duty-free
     // island may only open onto aisles on its own side.
     const count = Math.ceil(w / 0.04)
@@ -138,7 +164,7 @@ export function boutique(k, s, area, title, inside, blocked, sign) {
       allowed = next
     }
   }
-  function scoreEdge(cx, cz, a, w, allowed) {
+  function scoreEdge(cx, cz, a, w, allowed, preferred = false) {
     let open = 0
     for (const d of [0.1, 0.3, 0.55])
       if (!blocked(cx + sin(a) * d, cz + cos(a) * d)) open++
@@ -167,7 +193,10 @@ export function boutique(k, s, area, title, inside, blocked, sign) {
       a,
       w,
       accessible,
-      score: (accessible ? 12 : 0) + (open + 0.2) * Math.min(w, 1.5),
+      score:
+        (accessible ? 12 : 0) +
+        (preferred && accessible ? 6 : 0) +
+        (open + 0.2) * Math.min(w, 1.5),
     })
   }
   edges.sort((a, b) => b.score - a.score)
@@ -316,6 +345,9 @@ export function boutique(k, s, area, title, inside, blocked, sign) {
         Math.abs(lateral(x, z)) < (cafe ? 0.36 : 0.238) &&
         Math.hypot(x - door.x, z - door.z) < 0.79
       )
+        continue
+      // Leave a cross aisle from the lift entrance to the open dining area.
+      if (title === 'Orchis Cafeteria' && Math.abs(z - door.z + 0.74) < 0.25)
         continue
       fixtures.push([x, z, cafe ? 0.245 : 0.139, cafe ? 0.147 : 0.17])
       furnishings++

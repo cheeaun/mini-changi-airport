@@ -23,6 +23,7 @@ import {
   levels,
   directory,
   interior,
+  orchisLift,
   levelName,
   stairPairs,
   stairPlan,
@@ -130,8 +131,8 @@ function shuttle() {
       k.cyl(dark, x, 0.09, z, 0.18, 0.06, 0.18, 0, pi / 2)
   return k.finish(false)
 }
-export function campus() {
-  const field = airport(),
+export function campus(fixtures) {
+  const field = airport(fixtures),
     group = new T.Group(),
     cache = new Map()
   const bus = shuttle()
@@ -667,7 +668,7 @@ export function campus() {
       for (const { p } of active.lifts || []) {
         const toward = V(p.x - pos.x, 0, p.z - pos.z)
         if (
-          toward.length() < 0.418 &&
+          toward.length() < (orchisLift(p) ? 0.275 : 0.418) &&
           toward.normalize().dot(v) > 0.6 &&
           enterLift(p)
         )
@@ -753,7 +754,7 @@ export function campus() {
       pose()
       revision++
     },
-    update(t, m, dt = 0, focus = null, span = 0, speed = 1) {
+    update(t, m, dt = 0, focus = null, span = 0, speed = 1, seconds = t) {
       for (const b of visibleBanks) {
         b.riding.value = b === ride?.bank
         if (b === ride?.bank || span > 85 || !dt) continue
@@ -761,7 +762,7 @@ export function campus() {
           continue
         b.update(b.belt + b.speed * dt * speed)
       }
-      field.update(t, m, ride)
+      field.update(t, m, ride, seconds)
       for (const d of decks) d?.update(t, m, dt)
     },
   }

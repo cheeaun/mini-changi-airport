@@ -1,4 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" fill="#1275ed" rx="10"/>
-  <path fill="#fff" transform="translate(4 4) rotate(39 12 12)" d="M10 9V4Q12 -1 14 4V9L22 14V16L14 14V19L17 21V22L12 21L7 22V21L10 19V14L2 16V14Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <linearGradient id="sky" x2=".55" y2="1">
+    <stop stop-color="#9b4ad0"/>
+    <stop offset="1" stop-color="#602196"/>
+  </linearGradient>
+  <rect width="64" height="64" rx="19" fill="url(#sky)"/>
+  <!-- Changi control tower -->
+  <path fill="#ffce72" d="M21 19a11 11 0 0 1 22 0Z"/>
+  <path fill="white" d="M16 18h32l-5 11-6 4 2 24H25l2-24-6-4Z"/>
+  <path fill="#471866" d="M21 21h22l-2.5 5h-17Z"/>
+  <path fill="#e4c5ff" d="M32 33h5l2 24h-7Z"/>
+  <!-- Flight path -->
+  <path fill="#602196" d="M23 42 41 36v8l-18 6Z"/>
+  <path fill="#ffce72" d="M19 37C-13 58 62 32 47 30l-3-.2C79 24 18 55 8 47c-4-4 6-8 11-10Z"/>
 </svg>

@@ -405,6 +405,13 @@ for n in (1, 2):
     for l in floors:
         if l.endswith(f".l{n}"):
             plate[l] = plate[l].difference(streets[n])
+# The T4 passenger map includes the outdoor access roads in the garage.
+# Use its exterior footprint here. Do not enclose traffic islands in glass.
+drive = s.box(19, 209, 23.43, 222)
+garage = next(p for p in map(s.Polygon, geo["parking"]) if p.contains(s.Point(25, 212)))
+cut = plate["t4.l1"].difference(drive.difference(garage))
+plate["t4.l1"] = s.MultiPolygon([p for p in s.get_parts(cut) if not drive.covers(p)])
+
 # The independently traced T1 and Jewel plans leave a small gap between
 # their arrival thresholds. Fill it before trimming shared boundaries.
 for kind, title, x, z in floors["t1.l1"]["places"]:
@@ -511,6 +518,8 @@ openings = openings.difference(
     s.unary_union([p for l, p in plate.items() if l.endswith(".l1")])
 )
 openings = openings.difference(s.box(2, 38, 9, 50)).difference(streets[1])
+# The space beside the garage is at ground level.
+openings = openings.difference(s.box(19, 209, 34, 222))
 pits = [
     rings(p.exterior)
     for p in s.get_parts(openings.buffer(0.055).simplify(0.008))

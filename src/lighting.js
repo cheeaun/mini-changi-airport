@@ -132,8 +132,33 @@ export function lightField(points, name, directional = false, diffuse = false) {
 // Moving aircraft use projected silhouettes outside the shadow camera.
 export const solar = { direction: new T.Vector3(0, 1, 0), direct: 1 }
 const golden = { value: 0 }
+const shade = { value: 0 }
+
+// Reuse the sun's visibility sample. Only reduce diffuse sky light where
+// a caster blocks the sun. Keep artificial lights and reflections intact.
+const shadowLighting = T.ShaderChunk.lights_fragment_begin.replace(
+  /directLight\.color \*= ([^;]*getShadow\( directionalShadowMap[^;]*);/,
+  'sunVisibility = $1; directLight.color *= sunVisibility;',
+)
+export function castContrast(shader) {
+  shader.uniforms.castShade = shade
+  shader.fragmentShader =
+    'uniform float castShade;\n' +
+    shader.fragmentShader
+      .replace(
+        '#include <lights_fragment_begin>',
+        'float sunVisibility = 1.0;\n' + shadowLighting,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        reflectedLight.indirectDiffuse *= 1.0 - castShade * (1.0 - sunVisibility);`,
+      )
+}
+
 export function setSun(light) {
   golden.value = light.warmth ?? 0
+  shade.value = Math.sqrt(light.direct) * (0.16 + 0.38 * golden.value)
   night.value = light.night
   solar.direction.copy(light.direction)
   solar.direct = light.direct
@@ -178,6 +203,7 @@ export function lightPavement(mesh, lamps, sheltered) {
   mesh.geometry.setAttribute('canopy', new T.BufferAttribute(cover, 1))
   mesh.geometry.setAttribute('lampPool', new T.BufferAttribute(pool, 1))
   mesh.material.onBeforeCompile = (s) => {
+    castContrast(s)
     s.uniforms.night = night
     s.vertexShader =
       'attribute float lampPool,canopy;varying float pool;\n' +
@@ -314,5 +340,6 @@ export function skyPalette(light) {
     sun: mix(0xfff4dd, 0xffac49, warmth),
     ambient: 0.49 + daylight * 1.36 + 0.56 * warmth * (1 - daylight),
     intensity: 2.15 * direct,
+    shadow: 0.94 + 0.06 * warmth,
   }
 }

@@ -1,4 +1,9 @@
-import { gardenLight } from '../src/lighting.js'
+import { path as connectorPath, nearConnector } from '../src/connector.js'
+import { bikePosition, circuit } from '../src/cyclists.js'
+import { transit } from '../src/access.js'
+import { porticos, t2Walk } from '../src/frontage.js'
+import { publicBus } from '../src/concourse.js'
+import outlines from '../data/outlines.json' with { type: 'json' }
 import { vortexView } from '../src/vortex.js'
 import { bridgeRise, inside } from '../src/inside.js'
 import assert from 'node:assert/strict'
@@ -18,9 +23,436 @@ globalThis.document = {
     getContext: () => ({ fillRect() {}, fillText() {} }),
   }),
 }
+const bus = publicBus()
+const wheels = bus.children.find((o) => o.geometry?.type === 'CylinderGeometry')
+const tires = []
+for (let i = 0; i < wheels.count; i++) {
+  const matrix = new T.Matrix4()
+  wheels.getMatrixAt(i, matrix)
+  tires.push(new T.Box3().setFromBufferAttribute(wheels.geometry.attributes.position).applyMatrix4(matrix))
+}
+for (const f of [0, 0.5, 1]) {
+  bus.open(f)
+  const doors = bus.children.filter((o) => o.isGroup)
+  assert.equal(doors.length, 4)
+  for (const leaf of doors) {
+    const box = new T.Box3().setFromObject(leaf)
+    assert(box.max.z < 0.59)
+    for (const tire of tires)
+      assert(box.min.z > tire.max.z || box.max.z < tire.min.z)
+  }
+}
+
+assert.equal(Object.keys(outlines).length, 29)
+for (const [, fill] of Object.values(outlines)) assert(fill.length)
+const orchis = outlines['t1.b1'][1].filter(([p]) =>
+  p.every(([x, z]) => x > 2.9 && x < 5.5 && z < -78 && z > -80),
+)
+assert.equal(orchis.length, 12)
 const world = campus()
 const near = (a, b, label) =>
   assert(Math.abs(a - b) < 0.0001, label + ' ' + a + ' vs ' + b)
+
+// Check the finished path, including the circular caps at every bend.
+{
+  const ray = new T.Raycaster(V(), V(0, -1, 0))
+  const paving = []
+  const color = new T.Color()
+  const matrix = new T.Matrix4()
+  const statues = []
+  const eyes = []
+  const trail = world.field.group.getObjectByName('Changi Airport Connector')
+  trail.traverse((mesh) => {
+    if (!mesh.instanceColor) return
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getColorAt(i, color)
+      mesh.getMatrixAt(i, matrix)
+      const [x, , z] = matrix.elements.slice(12)
+      if ([0xbf5347, 0xd8d6c9].includes(color.getHex())) {
+        const round = mesh.geometry.type === 'CylinderGeometry'
+        const bounds = new T.Box3()
+          .setFromCenterAndSize(V(), V(1, 1, 1))
+          .applyMatrix4(matrix)
+        paving.push({ x, z, round, bounds, inverse: matrix.clone().invert() })
+      }
+      // The tail of the yellow T. rex must clear the road at the bend.
+      if (color.getHex() === 0xe5a536) {
+        const vertices = mesh.geometry.attributes.position
+        for (let j = 0; j < vertices.count; j++) {
+          const point = V()
+            .fromBufferAttribute(vertices, j)
+            .applyMatrix4(matrix)
+          assert(!onRoad(point.x, point.z, undefined, heights.L1, 0))
+        }
+      }
+      if (color.getHex() === 0x689d44) statues.push([x, z])
+      if (color.getHex() === 0xffcf48 && z > 225) {
+        const pathX = z < 230.21 ? 44.23 + ((z - 230.21) * 4.27) / 7.53 : 44.22
+        assert(x < pathX - 0.19, 'Statue on path at ' + z)
+        eyes.push(z)
+      }
+    }
+  })
+  // Check each stand from T2 towards the aircraft flyover.
+  const sides = statues
+    .sort((a, b) => a[1] - b[1])
+    .map(([x, z]) => {
+      const i = connectorPath.findIndex(([, end]) => end >= z)
+      const [u, v] = connectorPath[i - 1]
+      const [a, b] = connectorPath[i]
+      const offset = x - (u + ((z - v) * (a - u)) / (b - v))
+      return offset > 0 ? 'left' : 'right'
+    })
+  assert.deepEqual(sides, [
+    'left',
+    'left',
+    'left',
+    'left',
+    'right',
+    'left',
+    'left',
+  ])
+  assert(statues[0][1] < 48 && statues[3][1] < 60)
+  assert(statues[4][1] > 91 && statues[6][1] < 96.6)
+  // The camera passes these groups in order from T4 to the canal.
+  assert.equal(eyes.length, 40)
+  eyes.sort((a, b) => a - b)
+  for (const [z, count] of [
+    [228.25, 4],
+    [230.5, 2],
+    [239.8, 3],
+    [244.65, 2],
+    [251.5, 1],
+    [254.2, 2],
+    [280.6, 3],
+    [288.5, 3],
+  ]) {
+    const group = eyes.splice(0, count * 2)
+    const center = group.reduce((a, b) => a + b, 0) / group.length
+    assert(Math.abs(center - z) < 0.45, 'Statues at ' + z)
+  }
+  assert.deepEqual(connectorPath[0], [13.29, 18.84])
+  assert.deepEqual(connectorPath.slice(-3), [
+    [43.78, 314.06],
+    [42.45, 314.48],
+    [42.45, 315.94],
+  ])
+  assert(nearConnector(2.66, 54, 0))
+  assert(nearConnector(44.21, 310, 0))
+  let crossings = 0
+  for (const [i, [x, z, start, end]] of connectorPath.entries()) {
+    assert(
+      paving.some(
+        (p) =>
+          (p.round || i === connectorPath.length - 1) &&
+          Math.hypot(p.x - x, p.z - z) < 0.001,
+      ),
+    )
+    if (i) {
+      const [u, v] = connectorPath[i - 1]
+      const length = Math.hypot(x - u, z - v)
+      const ranges =
+        start === undefined
+          ? [[0, length]]
+          : [
+              [0, start],
+              [end, length],
+            ]
+      if (start !== undefined) {
+        crossings++
+        assert(start > 0 && end > start && end < length)
+        // A median can split the crossing.
+        assert(
+          [0.25, 0.5, 0.75].some((f) => {
+            const t = (start + (end - start) * f) / length
+            return onRoad(
+              u + t * (x - u),
+              v + t * (z - v),
+              undefined,
+              heights.L1,
+              0,
+            )
+          }),
+          'Missing road at crossing ' + i,
+        )
+      }
+      for (const [a, b] of ranges) {
+        const t = (a + b) / 2 / length
+        assert(
+          paving.some(
+            (p) =>
+              !p.round &&
+              Math.hypot(p.x - u - t * (x - u), p.z - v - t * (z - v)) < 0.001,
+          ),
+          'Missing path to ' + [x, z],
+        )
+      }
+    }
+    if (z < 222) continue
+    ray.ray.origin.set(x, 1, z)
+    assert(
+      ray.intersectObject(world.field.land.group).length,
+      'Missing terrain at ' + [x, z],
+    )
+  }
+  assert.equal(crossings, 10)
+
+  // Project the actual asphalt and wall triangles into each part's local frame.
+  const square = new T.Box3(V(-0.5, -1, -0.5), V(0.5, 1, 0.5))
+  const triangle = new T.Triangle(),
+    origin = V(),
+    nearest = V()
+  const bounds = new T.Box3()
+  const extent = new T.Box3()
+  for (const p of paving) extent.union(p.bounds)
+  function clear(a, b, c, label, indoor = false) {
+    bounds.makeEmpty().expandByPoint(a).expandByPoint(b).expandByPoint(c)
+    if (
+      bounds.max.z < extent.min.z ||
+      bounds.min.z > extent.max.z ||
+      (!indoor && bounds.min.y > 0.5) ||
+      bounds.max.y < 0.22
+    )
+      return
+    for (const p of paving) {
+      if (
+        p.bounds.max.x < bounds.min.x ||
+        p.bounds.min.x > bounds.max.x ||
+        p.bounds.max.z < bounds.min.z ||
+        p.bounds.min.z > bounds.max.z
+      )
+        continue
+      // T2 has two covered sections. Check the space below each overhang.
+      if (
+        indoor &&
+        bounds.min.y >= heights.L2 - 0.12 &&
+        ((p.bounds.min.z > 23.7 && p.bounds.max.z < 26.6) ||
+          (p.bounds.min.z > 31.35 && p.bounds.max.z < 34.25))
+      )
+        continue
+      triangle.set(a, b, c)
+      for (const v of [triangle.a, triangle.b, triangle.c])
+        v.applyMatrix4(p.inverse).setY(0)
+      const hit = p.round
+        ? triangle.closestPointToPoint(origin, nearest).lengthSq() < 0.25
+        : square.intersectsTriangle(triangle)
+      assert(!hit, label + ' intersects path at ' + [p.x, p.z])
+    }
+  }
+  const pavement =
+    world.field.group.getObjectByName('Surface pavement').geometry.attributes
+      .position
+  const a = V(),
+    b = V(),
+    c = V()
+  for (let i = 0; i < pavement.count; i += 3)
+    clear(
+      a.fromBufferAttribute(pavement, i),
+      b.fromBufferAttribute(pavement, i + 1),
+      c.fromBufferAttribute(pavement, i + 2),
+      'Road',
+    )
+  // Include the striped parts of each crossing in the clearance check.
+  for (const [i, [x, z, start, end]] of connectorPath.entries()) {
+    if (start === undefined) continue
+    const [u, v] = connectorPath[i - 1]
+    const t = (start + end) / (2 * Math.hypot(x - u, z - v))
+    matrix
+      .makeRotationY(Math.atan2(x - u, z - v))
+      .scale(V(0.28, 1, end - start))
+      .setPosition(u + t * (x - u), heights.L1, v + t * (z - v))
+    paving.push({
+      x,
+      z,
+      round: false,
+      bounds: new T.Box3(V(-0.5, -0.5, -0.5), V(0.5, 0.5, 0.5)).applyMatrix4(
+        matrix,
+      ),
+      inverse: matrix.clone().invert(),
+    })
+  }
+  // The ramps must clear the path and its crossings.
+  world.field.group.getObjectByName('Departure viaducts').traverse((mesh) => {
+    if (!mesh.isMesh || mesh.isInstancedMesh) return
+    const positions = mesh.geometry.attributes.position
+    for (let i = 0; i < positions.count; i += 3)
+      clear(
+        a.fromBufferAttribute(positions, i),
+        b.fromBufferAttribute(positions, i + 1),
+        c.fromBufferAttribute(positions, i + 2),
+        'Viaduct',
+      )
+  })
+  for (const poly of [...map.terminals, ...map.buildings, ...map.parking]) {
+    for (const [i, [x, z]] of poly.entries()) {
+      const [u, v] = poly.at(i - 1)
+      clear(a.set(x, 0, z), b.set(u, 0, v), c.set(x, 1, z), 'Wall')
+    }
+  }
+  // The covered T4 pickup lanes have their own walls and asphalt.
+  for (const { x, z, w, a, curb, width, level } of porticos) {
+    if (level !== 't4.l1') continue
+    const corner = (u, v) =>
+      V(u, 0.23, v)
+        .applyAxisAngle(V(0, 1, 0), a)
+        .add(V(x, 0, z))
+    const left = corner(-w / 2, curb),
+      right = corner(w / 2, curb + width)
+    clear(left, corner(w / 2, curb), right, 'T4 pickup')
+    clear(left, right, corner(-w / 2, curb + width), 'T4 pickup')
+  }
+  function checkPier(x, z, radius) {
+    for (const p of paving) {
+      const point = V(x, 0.25, z).applyMatrix4(p.inverse)
+      const scale = new T.Vector3().setFromMatrixScale(
+        p.inverse.clone().transpose(),
+      )
+      const distance = p.round
+        ? (Math.hypot(point.x, point.z) - 0.5) / scale.x
+        : Math.hypot(
+            Math.max(0, Math.abs(point.x) - 0.5) / scale.x,
+            Math.max(0, Math.abs(point.z) - 0.5) / scale.z,
+          )
+      assert(distance > radius, 'Pier on path at ' + [x, z])
+    }
+  }
+
+  for (const { x, z } of world.field.ground.userData.roadPiers)
+    checkPier(x, z, 0.105)
+
+  // Check the rendered footings and the square facade columns.
+  for (const name of ['Skytrain roof supports', 'Skytrain floor supports']) {
+    const supports = world.field.group.getObjectByName(name)
+    let checked = 0
+    supports.traverse((mesh) => {
+      if (mesh.geometry?.type !== 'CylinderGeometry') return
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix)
+        const size = V().setFromMatrixScale(matrix)
+        if (size.y < 0.3) continue
+        const { x, z } = V().setFromMatrixPosition(matrix)
+        checkPier(x, z, size.x / 2 + 0.01)
+        if (z > 18 && z < 36 && x > 12) checked++
+      }
+    })
+    assert(checked > 0, name)
+  }
+  world.field.group.traverse((mesh) => {
+    if (!mesh.instanceColor || mesh.geometry.type !== 'BoxGeometry') return
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getColorAt(i, color)
+      if (color.getHex() !== 0xbcd3de) continue
+      mesh.getMatrixAt(i, matrix)
+      const size = V().setFromMatrixScale(matrix)
+      if (Math.abs(size.y - 2.58) > 0.001) continue
+      const { x, z } = V().setFromMatrixPosition(matrix)
+      checkPier(x, z, Math.hypot(size.x, size.z) / 2)
+    }
+  })
+
+  // Test both directions and the turns at each end. Include crossings.
+  assert.equal(
+    world.field.group.getObjectsByProperty('name', 'Cyclist').length,
+    2,
+  )
+  const line = connectorPath.map(([x, z]) => V(x, 0, z))
+  const spans = line.slice(1).map((v, i) => new T.Line3(line[i], v))
+  for (let s = 0; s < circuit; s += 0.04) {
+    const p = bikePosition(s)
+    const center = V(p.x, 0, p.y)
+    assert(
+      spans.some(
+        (seg) =>
+          seg.closestPointToPoint(center, true, nearest).distanceTo(center) <
+          0.06,
+      ),
+    )
+    assert(p.y > connectorPath[0][1] + 0.15)
+  }
+  assert(bikePosition(0).distanceTo(bikePosition(circuit)) < 0.0001)
+
+  // The exterior must leave both the covered passage and the hall door open.
+  world.slice('Roof')
+  const shell = world.field.shells[1]
+  shell.updateWorldMatrix(true, true)
+  for (let i = 1; i < t2Walk.length; i++) {
+    const [x, z] = t2Walk[i - 1],
+      [u, v] = t2Walk[i]
+    const direction = V(u - x, 0, v - z)
+    const distance = direction.length()
+    direction.normalize()
+    for (const side of [-0.055, 0, 0.055]) {
+      const origin = V(x + side * direction.z, 0.4, z - side * direction.x)
+      const sight = new T.Raycaster(origin, direction, 0, distance)
+      assert.equal(
+        sight.intersectObject(shell).length,
+        0,
+        'T2 facade blocks walk at segment ' + i,
+      )
+    }
+  }
+  // Check the grass on both sides of the path near the dismount sign.
+  const grass = world.field.ground.getObjectByName('Grass verges')
+  grass.updateWorldMatrix(true, true)
+  for (const x of [13.17, 13.42]) {
+    const probe = new T.Raycaster(V(x, 1, 19.25), V(0, -1, 0))
+    const hit = probe.intersectObject(grass)[0]
+    assert(hit && Math.abs(heights.L1 - hit.point.y) < 0.01, 'Low verge at T2')
+  }
+
+  // Walk from the end of the red path into the public arrivals hall.
+  world.slice('L1')
+  const hall = world.decks[1]
+  assert.deepEqual(t2Walk[0], connectorPath[0])
+  const walk = [...t2Walk, [9.25, 9.85]]
+  for (let i = 1; i < walk.length; i++) {
+    const [x, z] = walk[i - 1],
+      [u, v] = walk[i]
+    for (let j = 0; j <= 120; j++) {
+      const a = x + ((u - x) * j) / 120,
+        b = z + ((v - z) * j) / 120
+      assert(
+        !transit(hall.level, a, b) && hall.clear(a, b),
+        'Blocked path to T2 at ' + [a, b],
+      )
+    }
+  }
+  assert(hall.support(...walk.at(-1)))
+
+  // Check the selected floors and the lower floors visible through openings.
+  for (const cut of cuts) {
+    world.slice(cut)
+    trail.traverse((mesh) => {
+      assert(mesh.visible, cut + ' hides the connector')
+      if (mesh.isMesh)
+        assert(!mesh.material.stencilWrite, cut + ' masks the connector')
+    })
+    const decks = [...world.decks, ...world.lower.map(({ model }) => model)]
+    for (const deck of decks.filter(Boolean)) {
+      if (deck.index === 5) continue // The hotel lift has no floor mesh.
+      deck.group.updateWorldMatrix(true, true)
+      const positions = deck.mesh.geometry.attributes.position
+      const at = (v, i) =>
+        v.fromBufferAttribute(positions, i).applyMatrix4(deck.mesh.matrixWorld)
+      for (let i = 0; i < positions.count; i += 3)
+        clear(at(a, i), at(b, i + 1), at(c, i + 2), deck.level + ' floor', true)
+      const guards = deck.group.getObjectByName('Balustrades and glazing')
+      for (const mesh of guards?.children ?? []) {
+        if (mesh.geometry.type !== 'BoxGeometry') continue
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, matrix)
+          const corner = (x, z) =>
+            V(x, 0, z).applyMatrix4(matrix).applyMatrix4(mesh.matrixWorld)
+          const left = corner(-0.5, -0.5),
+            right = corner(0.5, 0.5)
+          clear(left, corner(0.5, -0.5), right, deck.level + ' glass', true)
+          clear(left, right, corner(-0.5, 0.5), deck.level + ' glass', true)
+        }
+      }
+    }
+  }
+  world.slice('Roof')
+}
 
 // Measure the final crown and palm vertices independently of the planting
 // radius, including off-centre clusters and the leaning palm trunk.
@@ -303,6 +735,12 @@ console.log(guards, 'through shaft glass contacts')
 // Check the world transforms and actual roof vertices, independently of
 // the local offset formula. All cuts should expose the same garden.
 world.slice('Roof')
+const entrance = world.field.group.getObjectByName('T2 entrance glass')
+assert.equal(entrance.children[0].count, 144)
+for (const pane of entrance.children) {
+  assert(!pane.castShadow && pane.material.transparent)
+  assert(pane.material.opacity > 0 && pane.material.opacity < 1)
+}
 const outside = world.field.group.getObjectByName('Rain Vortex')
 const roof = world.field.group.getObjectByName('Jewel gridshell')
 function vertices(mesh) {
@@ -437,8 +875,17 @@ for (const level of ['Roof', ...levels[4]]) {
   // Exercise the real animation callbacks on each cut, including the
   // basement flow inside the transparent casing. Keep the structure visible.
   const water = root.getObjectByName('Falling water')
-  const mist = root.getObjectByName('Vortex mist')
+  assert(!root.getObjectByName('Vortex mist'))
   assert(water, level + ' missing cascade')
+  const flow = vertices(water)
+  const lower = level.includes('.b') ? height(level) : heights.B2
+  near(Math.min(...flow.map((p) => p.y)), lower, level + ' flow below L1')
+  if (!level.includes('.b')) {
+    const pool = root.getObjectByName('Reflective Pool')
+    assert(pool.geometry.parameters.innerRadius > 0.8)
+    assert(flow.some((p) => p.y > heights.L1))
+  }
+  if (level.includes('.b')) assert.equal(root.userData.valleyShow, undefined)
   for (const [minute, running, show] of [
     [599, false, false],
     [600, true, false],
@@ -454,8 +901,10 @@ for (const level of ['Roof', ...levels[4]]) {
     else world.field.update(0, minute)
     assert.equal(water.visible, running, level + ' flow ' + minute)
     assert(root.visible)
+    if (level.includes('.b'))
+      assert.equal(root.getObjectByName('Central cascade').visible, running)
     if (!level.includes('.b')) {
-      assert.equal(mist.visible, running)
+      assert.equal(root.userData.valleyShow.value, Number(show))
       assert.equal(root.getObjectByName('Oculus lights').visible, show)
       assert.equal(
         water.material.uniforms.show.value === 1,
@@ -465,6 +914,9 @@ for (const level of ['Roof', ...levels[4]]) {
     }
   }
   if (level.includes('.b')) {
+    const shaft = root.getObjectByName('Water Skin shaft')
+    assert(shaft.geometry.parameters.radius > 0.84)
+    near(shaft.getWorldPosition(V()).y, height(level) + 0.018, level + ' shaft')
     const tube = root.children.find(
       (o) => o.geometry?.type === 'CylinderGeometry' && !o.isInstancedMesh,
     )
@@ -497,12 +949,12 @@ for (const level of ['Roof', ...levels[4]]) {
       )
     assert.deepEqual(plants(root), crownsAtRoof, level + ' moving trees')
     for (const mesh of root.children)
-      if (mesh.geometry?.type === 'DodecahedronGeometry')
-        assert.equal(
-          mesh.material.onBeforeCompile,
-          gardenLight,
-          level + ' missing garden light',
-        )
+      if (mesh.geometry?.type === 'DodecahedronGeometry') {
+        const shader = { ...T.ShaderLib.standard, uniforms: {} }
+        mesh.material.onBeforeCompile(shader)
+        assert.equal(shader.uniforms.valleyShow, root.userData.valleyShow)
+        assert(shader.fragmentShader.includes('.42,.4,.31'))
+      }
   }
   if (!deck) continue
   for (let i = 0; i < 96; i++) {

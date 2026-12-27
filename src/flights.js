@@ -247,6 +247,17 @@ export function conflictsWithReport(p, q) {
     return on(p) && on(q)
   })
 }
+export function gateTraffic(k, anim) {
+  return {
+    shadows: new Map(),
+    trackShadow(plane) {
+      const { shadow, update } = aircraftShadow(k.group, plane)
+      this.shadows.set(plane, shadow)
+      anim.push(() => update())
+    },
+  }
+}
+
 export function runwayTraffic(k, anim) {
   const colours = [dark, 0xe05c4e, blue, 0x178b87, 0xf6af33]
   const planes = Array.from({ length: Math.ceil(flightPeriod / 67) }, (_, i) =>
@@ -275,12 +286,7 @@ export function runwayTraffic(k, anim) {
   jets[1].repaint(undefined, 'TR')
   const traffic = {
     planes,
-    shadows: new Map(),
-    trackShadow(plane) {
-      const { shadow, update } = aircraftShadow(k.group, plane)
-      this.shadows.set(plane, shadow)
-      anim.push(() => update())
-    },
+    ...gateTraffic(k, anim),
     enabled: true,
     taxiing: jets,
     bridge: jets[0],
@@ -386,7 +392,7 @@ export function observation(p, now, at) {
     z = (1.355 - p.lat) * 11057.5
   const speed = p.gs * 0.0514444,
     climb = ((p.baro_rate || 0) * 0.03048) / 60
-  const elapsed = clamp(age, 0, 30)
+  const elapsed = Math.max(age, 0)
   const c = Math.cos(map.bearing),
     s = Math.sin(map.bearing)
   const pos = V(c * x + s * z, p.alt_baro * 0.03048, -s * x + c * z)
@@ -478,6 +484,7 @@ export function airspace(scene, container, select) {
     active.set(hex, entry)
     entry.label.onclick = () => select(hex)
     entry.model.visible = entry.trail.visible = true
+    entry.velocity = null
     entry.history = []
     entry.fadeStart = undefined
     entry.correction.setScalar(0)
@@ -525,10 +532,8 @@ export function airspace(scene, container, select) {
           if (!fix) continue
           const e = acquire(p.hex, fix.surface)
           const kind = airframe(p.t)
-          if (e.model.userData.frame !== kind) {
-            fitAirframe(e.model, kind, fix.surface)
-            e.marker = undefined
-          }
+          const changed = e.model.userData.frame !== kind
+          if (changed) fitAirframe(e.model, kind, fix.surface)
           if (e.data) {
             e.correction.copy(e.model.position).sub(fix.pos)
             if (e.correction.length() > 130) e.correction.setScalar(0)
@@ -544,17 +549,14 @@ export function airspace(scene, container, select) {
           e.now = now
           e.name = p.flight?.trim().replace(/@/g, '') || p.hex.toUpperCase()
           const operator = p.flight ? airline(e.name) : ''
-          if (e.model.userData.airline !== operator || e.marker === undefined) {
+          if (e.model.userData.airline !== operator || changed || !e.painted) {
             for (const child of e.model.children) {
               if (child.userData.originalMaterial)
                 child.material = child.userData.originalMaterial
-              if (child.userData.colors)
-                child.instanceColor.array.set(child.userData.colors)
               delete child.userData.originalMaterial
-              delete child.userData.colors
             }
             e.model.repaint(blue, operator)
-            e.marker = undefined
+            e.painted = true
           }
           e.label.textContent = e.name
           e.label.title = [
@@ -700,16 +702,23 @@ export function airspace(scene, container, select) {
       const at = Date.now()
       for (const [id, e] of active) {
         const fix = observation(e.data, e.now, at)
-        // Let a dropped report dissolve at its last fix. Do not keep
-        // extrapolating it or present the stale position as live.
+        // Keep the aircraft moving as it fades. Remove it from selection.
         if (!fix) {
-          e.fadeStart ??= at
+          if (e.fadeStart === undefined) {
+            e.fadeStart = at
+            e.fadeOrigin = e.model.position.clone()
+          }
           e.label.hidden = true
           e.trail.visible = false
           e.model.userData.screen = null
           const opacity = 1 - (at - e.fadeStart) / 4200
           if (opacity <= 0) release(id)
           else {
+            if (e.velocity) {
+              const pos = e.model.position.copy(e.fadeOrigin)
+              pos.addScaledVector(e.velocity, (at - e.fadeStart) / 1000)
+              pos.y = Math.max(ground, pos.y)
+            }
             e.fadeMaterial ??= e.model.children[0].material.clone()
             e.fadeMaterial.transparent = true
             e.fadeMaterial.opacity = opacity
@@ -731,34 +740,8 @@ export function airspace(scene, container, select) {
         model.position
           .copy(fix.pos)
           .addScaledVector(e.correction, Math.exp((e.received - at) / 1050))
-        // Flatten cartographic markers into a high-contrast livery
-        // as the true-scale airframe gets smaller than a label.
-        const marker = span > 320
-        if (e.marker !== marker) {
-          for (const mesh of model.children) {
-            if (!mesh.userData.colors)
-              mesh.userData.colors = mesh.instanceColor.array.slice()
-            mesh.instanceColor.array.set(mesh.userData.colors)
-            if (marker) {
-              const color = new T.Color()
-              for (let j = 0; j < mesh.count; j++) {
-                mesh.getColorAt(j, color)
-                if (color.r > 0.7 && color.g > 0.7)
-                  mesh.setColorAt(j, color.set(0x2379c0))
-              }
-            }
-            mesh.instanceColor.needsUpdate = true
-          }
-          e.marker = marker
-        }
-        model.scale.setScalar(
-          fix.surface
-            ? 0.52
-            : Math.max(
-                0.52,
-                span * Math.min(0.00335, (0.00335 * innerWidth) / innerHeight),
-              ),
-        )
+        model.scale.setScalar(0.52)
+        e.velocity = fix.velocity
         trail.visible = span > 110
         if (selected === id) {
           const pos = model.position
@@ -818,7 +801,9 @@ export function airspace(scene, container, select) {
         const v = model.position.clone().add(group.position).project(camera)
         const x = ((v.x + 1) * innerWidth) / 2,
           y = ((1 - v.y) * innerHeight) / 2
-        const slot = [-32, 32].find(
+        // Keep each callsign on the same side of its aircraft.
+        const offsets = label.offsetY ? [label.offsetY] : [-32, 32]
+        const slot = offsets.find(
           (off) =>
             y + off > (innerWidth < 721 ? 169 : innerWidth < 881 ? 145 : 90) &&
             y + off < innerHeight - 90 &&
@@ -835,6 +820,7 @@ export function airspace(scene, container, select) {
           !slot
         model.userData.screen = Math.abs(v.z) <= 1 ? { x, y, id } : null
         if (!label.hidden) {
+          label.offsetY = slot
           used.push([x, y + slot])
           label.style.transform =
             'translate(-50%,-50%) translate(' +

@@ -1,3 +1,18 @@
+// Estimate the release speed from the last 80 ms of a drag.
+export function panGlide(samples, time) {
+  const first = samples[0]
+  const last = samples.at(-1)
+  if (!last || time - last.timeStamp >= 80) return [0, 0]
+  const dx = last.clientX - first.clientX
+  const dy = last.clientY - first.clientY
+  const duration = Math.max(16, time - first.timeStamp)
+  const speed = Math.hypot(dx, dy) / duration
+  if (speed < 0.08) return [0, 0]
+  // Match the camera decay rate. Limit the travel to 300 pixels.
+  const scale = Math.min(1000 / 11, 300 / speed) / duration
+  return [dx * scale, dy * scale]
+}
+
 // macOS can report a control-click as a secondary mouse button.
 export const rotateGesture = (e) =>
   e.ctrlKey || e.shiftKey || e.button === 2 || e.buttons === 2
@@ -40,7 +55,7 @@ export function mapLabels(root, canvas, dragged, release) {
   })
   for (const type of ['pointerup', 'pointercancel'])
     root.addEventListener(type, (e) => {
-      if (taps.delete(e.pointerId)) release(e.pointerId)
+      if (taps.delete(e.pointerId)) release(e)
     })
   root.addEventListener(
     'click',
@@ -52,4 +67,22 @@ export function mapLabels(root, canvas, dragged, release) {
     },
     true,
   )
+}
+
+// Use the projected positions before pixel rounding. A pan then moves
+// all labels by the same distance. Start to lift them before they touch.
+export function placeLabels(items) {
+  items.sort((a, b) => (Math.abs(b.y - a.y) < 1e-8 ? 0 : b.y - a.y))
+  for (const [i, item] of items.entries()) {
+    item.bottom = item.y
+    for (let j = 0; j < i; j++) {
+      const other = items[j]
+      const gap = Math.abs(item.x - other.x) - item.half - other.half
+      if (gap >= 20) continue
+      const lift = item.y - other.bottom + other.h + 4
+      const weight = Math.min(1, (20 - gap) / 16)
+      item.bottom = Math.min(item.bottom, item.y - lift * weight)
+    }
+  }
+  return items
 }

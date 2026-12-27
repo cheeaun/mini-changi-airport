@@ -1,3 +1,5 @@
+import { escalatorDirection, stairPairs } from '../src/directory.js'
+import { aircraftFixtures } from './aircraft-fixtures.js'
 import {
   Illuminated,
   night,
@@ -6,7 +8,7 @@ import {
   shadowOffset,
   skyPalette,
 } from '../src/lighting.js'
-import { mapLabels } from '../src/map-input.js'
+import { mapLabels, panGlide, placeLabels } from '../src/map-input.js'
 import { readFileSync } from 'node:fs'
 import carriers from '../data/airlines.json' with { type: 'json' }
 import { airline } from '../src/livery.js'
@@ -72,8 +74,16 @@ for (let [i, [name, x, y, z]] of places.entries())
     i,
     name,
   )
-const firstField = airport()
+const firstField = airport(aircraftFixtures)
 check(firstField)
+
+for (const [p, links] of stairPairs) {
+  const floors = levels[p.index]
+  const here = floors.indexOf(p.level)
+  const up = links.some(({ q }) => floors.indexOf(q.level) > here)
+  const down = links.some(({ q }) => floors.indexOf(q.level) < here)
+  assert.equal(escalatorDirection(p), up && down ? 'both' : up ? 'up' : 'down')
+}
 
 // Around the March equinox sunlight enters from geographic east in the
 // morning and west in the evening. Undo the runway rotation for this check.
@@ -93,6 +103,13 @@ check(firstField)
     assert(skyPalette(at(h)).sun.b < skyPalette(at(13)).sun.b)
   }
   for (const h of [0, 13]) assert.equal(at(h).warmth, 0)
+  for (const h of [7.75, 18.5]) {
+    const low = skyPalette(at(h))
+    const day = skyPalette(at(13))
+    assert(low.shadow > day.shadow && low.shadow <= 1)
+    assert(low.ambient < day.ambient && low.intensity > 0)
+  }
+  assert.equal(skyPalette(at(0)).intensity, 0)
   const pavement = firstField.group.getObjectByName('Surface pavement')
   const pools = pavement.geometry.attributes.lampPool.array
   assert(pools.some((v) => v > 0.8) && pools.some((v) => v === 0))
@@ -304,7 +321,7 @@ assert(hotel.player.position.y >= 5)
 for (let i = 0; i < 1520; i++) hotel.move(V(0, 0, 1), 1 / 60)
 assert(hotel.player.position.y < 0.15)
 hotel.dispose()
-const world = campus()
+const world = campus(aircraftFixtures)
 const stage = new T.Scene(),
   snapshotCamera = new T.OrthographicCamera()
 stage.add(world.group)
@@ -731,6 +748,22 @@ console.log(
   'lifts reached on foot',
 )
 
+// Walk from the T1 check-in level through the lift lobby into Orchis.
+world.slice('L2')
+const toOrchis = world.decks[0].lifts.find(
+  ({ q }) => q.level === 't1.b1' && q.x === 4.39,
+)
+assert(toOrchis)
+assert(world.place(toOrchis.p, 1.34, 0))
+assert(world.travel(toOrchis))
+assert(world.exitLift(toOrchis))
+assert.equal(world.cut, 'B1')
+for (let i = 0; i < 52; i++) world.move(V(0, 0, -1), 1 / 60)
+assert(!world.lift && world.avatar.position.z < -80.55)
+for (let i = 0; i < 160; i++) world.move(V(1, 0, 0), 1 / 60)
+assert(world.avatar.position.x > 7.5)
+world.stop()
+
 // Idle belts move in opposite directions on the very same pair of meshes.
 world.slice('L2')
 const idle = [...world.visibleBanks][0]
@@ -1092,6 +1125,31 @@ console.log(
   'closed traffic circuits, T2 boarding area, travelator, rail clearance and gate matching verified',
 )
 
+{
+  // Equal-height anchors must keep their order through projection noise.
+  for (const dy of [-1e-12, 0, 1e-12]) {
+    const row = [0, 30, 60].map((x) => ({
+      x, y: 100 + (x === 30 ? dy : 0), half: 20, h: 24,
+    }))
+    placeLabels(row)
+    assert.equal(row[1].x, 30)
+    assert.equal(row[1].bottom, 72)
+  }
+  function lift(x, pan = 0) {
+    const items = placeLabels([
+      { x: x + pan, y: 42.1 + pan, half: 20, h: 24 },
+      { x: pan, y: 42.3 + pan, half: 20, h: 24 },
+    ])
+    return items[1].y - items[1].bottom
+  }
+  assert(Math.abs(lift(44) - 27.8) < 1e-6)
+  assert.equal(lift(60), 0)
+  for (let x = 40; x < 62; x += 0.25) {
+    assert(Math.abs(lift(x) - lift(x, 0.35)) < 1e-6)
+    assert(Math.abs(lift(x) - lift(x + 0.25)) < 0.5)
+  }
+}
+
 // Ctrl/right press captures the stable canvas. A recycled pin must
 // neither open a destination nor summon the browser context menu.
 for (const css of ['.pin', '.label', '.callsign']) {
@@ -1316,9 +1374,15 @@ for (const [flight, expected] of [
 {
   let now = Date.parse('2026-01-01T15:59:00Z')
   const clock = mapClock(false, () => now)
+  assert(clock.live)
+  assert(!mapClock(true, () => now).live)
   assert.equal(clock.minutes, 1439)
   now += 120000
   assert.equal(clock.minutes, 1)
+  clock.setRate(20)
+  assert(!clock.live)
+  clock.setRate(1)
+  assert(!clock.live)
   clock.setRate(20)
   now += 60000
   assert.equal(clock.minutes, 21)
@@ -1339,7 +1403,7 @@ for (const [flight, expected] of [
   clock.reset()
   assert.equal(clock.minutes, 10)
   assert.equal(clock.speed, 1)
-  assert(!clock.paused && !clock.offset)
+  assert(!clock.paused && clock.live)
 }
 {
   let now = 1000000,
@@ -1374,3 +1438,14 @@ for (const [flight, expected] of [
 console.log(
   'Singapore clock, reset, gate retries, shared refresh and expiry verified',
 )
+
+{
+  const drag = [
+    { clientX: 0, clientY: 0, timeStamp: 0 },
+    { clientX: 30, clientY: -40, timeStamp: 50 },
+  ]
+  const [x, y] = panGlide(drag, 50)
+  assert(x > 0 && Math.abs(y / x + 4 / 3) < 1e-6)
+  assert.deepEqual(panGlide(drag, 140), [0, 0])
+  assert.deepEqual(panGlide([], 50), [0, 0])
+}

@@ -37,6 +37,7 @@ export function roof(k, i, x, z, width, depth) {
     for (const v of [-21.78, 7.42]) {
       for (let j = 0; j < 6; j++) panel(19.72 + j * 3.03, v, 2.84, 1.94, 2.802)
     }
+    const glazing = new Kit()
     // Twelve barrel vaults, each glazed in facets over the kerb.
     for (let j = 0; j < 12; j++) {
       const v = z + (j - 5.5) * 2.89,
@@ -46,8 +47,8 @@ export function roof(k, i, x, z, width, depth) {
       for (let f = -6; f < 6; f++) {
         const a = (f * pi) / 12,
           b = ((f + 1) * pi) / 12
-        k.line(
-          lit(f % 2 ? 0x8bbdd2 : 0x78a7c2, 0x827865),
+        glazing.line(
+          f % 2 ? 0xb8d4dc : 0xaccad5,
           arch(a, 0),
           arch(b, 0),
           3.14,
@@ -66,6 +67,17 @@ export function roof(k, i, x, z, width, depth) {
           0.093,
         )
     }
+    // The frame casts a shadow. Daylight passes through the glass.
+    const canopy = glazing.finish(false)
+    canopy.name = 'T2 entrance glass'
+    const glassMaterial = new Illuminated({
+      emissive: 0xb4a58c,
+      transparent: true,
+      opacity: 0.54,
+      depthWrite: false,
+    })
+    for (const mesh of canopy.children) mesh.material = glassMaterial
+    k.group.add(canopy)
   } else if (i === 2) {
     for (let d of [-0.25, 0.25]) {
       k.box(0xc1d0d5, x + d, 3.62, z, 0.24, 0.09, depth)
@@ -269,16 +281,24 @@ export function batik(base) {
   }
   // Swimming pool and planted islands on the third-storey terrace.
   k.box(0xd4b594, 0, 2.13, 0, 2.94, 0.064, 8.76)
-  k.box(0x28bfcb, -0.21, 2.17, 0, 1.89, 0.043, 6.86)
-  for (let j = -3; j <= 3; j++) {
-    k.box(white, 0.999, 2.224, j * 0.855, 0.47, 0.09, 0.202)
-    k.box(0x73c9b9, 1.16, 2.29, j * 0.855, 0.14, 0.06, 0.2)
-    for (const s of [-1, 1]) {
-      const x = s > 0 ? 0.596 : -1.11,
-        z = j * 0.97 + 0.32 * s
-      k.cyl(0x438056, x, 2.23, z, 0.43, 0.11)
-      palm(k, x, 2.27, z, 0.46 + ((j + 4) % 3) * 0.15)
-    }
+  // A crosswalk separates the water garden from the pool.
+  k.box(0x508c91, 0, 2.17, -2.1, 2.33, 0.043, 3.46)
+  k.box(0x28bfcb, -0.21, 2.17, 2.1, 1.89, 0.043, 3.46)
+  k.box(0xf1debc, 0, 2.2, 0, 2.94, 0.09, 0.74)
+  for (const side of [-1, 1]) {
+    k.box(0xf1debc, side * 0.66, 2.2, -2.1, 0.23, 0.09, 3.46)
+    k.box(0x438056, side * 0.32, 2.23, -2.1, 0.42, 0.15, 2.82)
+    for (let j = 0; j < 4; j++)
+      palm(k, side * 0.32, 2.3, -3.2 + j * 0.73, 0.48 + 0.12 * (j % 2))
+  }
+  for (let j = 0; j < 5; j++) {
+    const z = 0.74 + j * 0.68
+    k.box(white, 0.999, 2.224, z, 0.47, 0.09, 0.202)
+    k.box(0x73c9b9, 1.16, 2.29, z, 0.14, 0.06, 0.2)
+    const x = j % 2 ? -0.37 : -0.91
+    k.box(0xeadbbf, x, 2.22, z, 0.44, 0.1, 0.44)
+    k.box(0x438056, x, 2.28, z, 0.38, 0.05, 0.38)
+    palm(k, x, 2.3, z, 0.56 + (j % 3) * 0.12)
   }
   for (let side = 0; side < 4; side++) {
     const long = side % 2 === 1,
@@ -399,6 +419,10 @@ export function batik(base) {
 export function panes(k, skin, opacity = 0.89) {
   const g = skin.finish(false)
   const m = new Illuminated({
+    // Keep the glass behind the floor bands that share its wall plane.
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 4,
     emissive: 0xc4ab89,
     transparent: true,
     opacity,

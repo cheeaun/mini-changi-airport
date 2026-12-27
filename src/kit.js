@@ -1,4 +1,4 @@
-import { Illuminated, hallLight, gardenLight } from './lighting.js'
+import { castContrast, Illuminated, hallLight, gardenLight } from './lighting.js'
 import { painted } from './livery.js'
 import { schemes } from './paint.js'
 import * as T from 'three'
@@ -28,6 +28,7 @@ const cube = new T.BoxGeometry(),
   pole = new T.CylinderGeometry(0.5, 0.5, 1, 8)
 const tiny = new T.SphereGeometry(0.5, 7, 4)
 const mat = new T.MeshStandardMaterial({ roughness: 0.78 })
+mat.onBeforeCompile = castContrast
 const indoorMat = mat.clone()
 indoorMat.onBeforeCompile = hallLight
 const gardenMat = mat.clone()
@@ -61,6 +62,7 @@ function glowing(g, emission) {
   }
   return variants.get(emission)
 }
+const surface = new T.PlaneGeometry().rotateX(-Math.PI / 2)
 const dummy = new T.Object3D()
 export class Kit {
   constructor() {
@@ -87,10 +89,20 @@ export class Kit {
   cyl(c, x, y, z, w, h, d = w, ...a) {
     this.put(w < 0.6 ? pole : ring, c, x, y, z, w, h, d, ...a)
   }
+  paint(c, x, y, z, width, length, yaw = 0) {
+    this.put(surface, c, x, y, z, width, 1, length, yaw)
+  }
+  stroke(c, a, b, width) {
+    this.segment(surface, c, a, b, width, 1)
+  }
   line(c, a, b, width, height = width) {
+    this.segment(cube, c, a, b, width, height)
+  }
+  segment(shape, c, a, b, width, height) {
     let [x, y, z] = a,
       [u, v, w] = b
-    this.box(
+    this.put(
+      shape,
       c,
       (x + u) / 2,
       (y + v) / 2,

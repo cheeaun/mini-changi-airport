@@ -1,5 +1,6 @@
 import { drives } from './basement.js'
 import { nearKerb } from './frontage.js'
+import { nearConnector } from './connector.js'
 import { onRoad } from './roads.js'
 import { Kit, white, glass, pi, cos, sin } from './kit.js'
 import map from '../data/geography.json' with { type: 'json' }
@@ -90,6 +91,7 @@ const approaches = drives
 export function clearForTree(x, z, s) {
   return !(
     nearTaxiway(x, z, 3.3 + s) ||
+    nearConnector(x, z, s) ||
     nearKerb(x, z, s) ||
     onRoad(x, z, undefined, undefined, s) ||
     approaches.some(

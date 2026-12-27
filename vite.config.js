@@ -20,6 +20,7 @@ function install(server) {
   server.middlewares.use('/api/airspace', airspaceRelay())
 }
 export default {
+  server: { port: 7878, strictPort: true },
   build: {
     license: { fileName: 'licenses.md' },
     rolldownOptions: {
@@ -29,6 +30,7 @@ export default {
           groups: [
             { name: 'three-core', test: /\/three\/build\/three\.core\.js$/ },
             { name: 'webgl', test: /\/three\/build\/three\.module\.js$/ },
+            { name: 'outlines', test: /\/data\/outlines\.json$/ },
             { name: 'floors', test: /\/data\/floors\.json$/ },
             {
               name: 'terrain',

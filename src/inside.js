@@ -1,3 +1,6 @@
+import outlines from '../data/outlines.json' with { type: 'json' }
+import { stone } from './stone.js'
+import { floorFinish, zones } from './carpet.js'
 import { butterflies } from './butterflies.js'
 import { hallLight } from './lighting.js'
 import {
@@ -13,7 +16,12 @@ import { sites, levels, directory, levelName, stairPairs } from './directory.js'
 export { sites, levels, directory, levelName, stairPairs }
 import { outsideCar, onRoad } from './roads.js'
 import { walkways, publicBays } from './concourse.js'
-import { platformAt, onGuideway, trainOpening } from './skytrain.js'
+import {
+  gardenHeadroom,
+  platformAt,
+  onGuideway,
+  trainOpening,
+} from './skytrain.js'
 import { sidewalk, jewelCrossings } from './frontage.js'
 import layout from '../data/layout.json' with { type: 'json' }
 import { heights } from './grade.js'
@@ -21,8 +29,8 @@ import slabs from '../data/slabs.json' with { type: 'json' }
 import { carousel } from './carousel.js'
 import { installation } from './installations.js'
 import { parking, playArea, slidePoint, shortSlide } from './t3.js'
-import { boutique, shopSigns } from './shops.js'
-import { rainVortex, overlooks, vortexRim } from './vortex.js'
+import { boutique, shopSigns, orchisAisle } from './shops.js'
+import { rainVortex, overlooks, vortexRim, lightValley } from './vortex.js'
 import {
   illuminateHall,
   T,
@@ -98,6 +106,8 @@ export function inside({ p, l, r, t, b }, x, z) {
   }
   return ok
 }
+const checkpointHeight = 0.026
+
 // Collect the floor, wall panels and counter tops in one mesh per storey.
 function surfaces() {
   const positions = [],
@@ -126,7 +136,7 @@ function surfaces() {
           tri(vec(a, y), vec(a, y + h), vec(b, y + h), side)
         })
   }
-  function finish() {
+  function finish(level, index, extent, resources) {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
     g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
@@ -144,10 +154,26 @@ function surfaces() {
         stencilZPass: T.ReplaceStencilOp,
       }),
     )
-    // Tile joints fade as the camera pulls back.
-    m.material.customProgramCacheKey = () => 'plan'
+    // Use the same plan coordinates for the floor and access mask.
+    const zoned = zones(level).length > 0
+    let finishUniforms
+    const crystal = level === 't3.l2'
+    m.material.customProgramCacheKey = () =>
+      crystal ? 'plan-crystal' : zoned ? 'plan-zones' : 'plan'
     m.material.onBeforeCompile = (shader) => {
       hallLight(shader)
+      shader.uniforms.stonePattern = { value: stone(level, index) }
+      if (zoned) {
+        finishUniforms ??= floorFinish(level, index, extent, resources)
+        Object.assign(shader.uniforms, finishUniforms)
+        shader.fragmentShader =
+          `#define ZONED_FLOOR
+uniform sampler2D floorMask, floorPattern;
+uniform vec4 floorBounds;
+uniform float carpeted, carpetRepeat;
+${crystal ? '#define CRYSTAL_GARDEN\nuniform sampler2D gardenPattern;' : ''}
+` + shader.fragmentShader
+      }
       shader.vertexShader =
         'varying vec3 tilePos;\n' +
         shader.vertexShader.replace(
@@ -155,15 +181,39 @@ function surfaces() {
           '#include <begin_vertex>\ntilePos=position;',
         )
       shader.fragmentShader =
-        'varying vec3 tilePos;\n' +
+        'uniform sampler2D stonePattern; varying vec3 tilePos;\n' +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
           `#include <color_fragment>
- vec2 uvTile=tilePos.xz*3.2;
- vec2 filterWidth=max(fwidth(uvTile),vec2(.001));
- vec2 seam=abs(fract(uvTile-.5)-.5)/filterWidth;
- float visibility=1.-smoothstep(.09,.4,max(filterWidth.x,filterWidth.y));
- if(abs(tilePos.y)<.010)diffuseColor.rgb*=1.-.14*visibility*(1.-smoothstep(0.,1.,min(seam.x,seam.y)));`,
+ // Keep the materials quiet behind signs and people. Fade detail at map scale.
+ float overview=smoothstep(.012,.065,length(fwidth(tilePos.xz)));
+ float bias=2.5*overview;
+ float detail=mix(.46,.14,overview);
+ vec3 stone=texture2D(stonePattern,tilePos.xz/1.2,bias).rgb;
+ stone=mix(vec3(.74,.70,.63),stone,detail);
+ #ifdef ZONED_FLOOR
+ vec2 zone=texture2D(floorMask,(tilePos.xz-floorBounds.xy)/floorBounds.zw).rg;
+ vec3 weave=texture2D(floorPattern,tilePos.xz/carpetRepeat,bias).rgb;
+ #ifdef CRYSTAL_GARDEN
+ vec2 garden=(tilePos.xz-vec2(-28.06,-5.43))/vec2(2.9,4.2);
+ vec3 sprays=texture2D(gardenPattern,tilePos.xz/1.8,bias).rgb;
+ weave=mix(sprays,weave,smoothstep(.87,1.,length(garden)));
+ #endif
+ // Preserve the stone inlays on both sides of passport control.
+ vec3 tint=mix(vec3(.92,.64,.39),vec3(.42,.39,.75),zone.r);
+ bool reader=abs(tilePos.y-${checkpointHeight})<.0001;
+ vec3 hardFloor=mix(stone,tint,reader ? .30 : .10);
+ if(reader)diffuseColor.rgb=hardFloor;
+ #endif
+ if(abs(tilePos.y)<.010){
+   #ifdef ZONED_FLOOR
+   vec3 fabric=mix(vec3(.54,.54,.55),weave,detail*.78);
+   fabric=mix(fabric,tint,.09);
+   diffuseColor.rgb=mix(hardFloor,fabric,carpeted*zone.r+zone.g);
+   #else
+   diffuseColor.rgb=stone;
+   #endif
+ }`,
         )
     }
     m.renderOrder = -1 // Stamp the deck before opaque furniture for tower masking.
@@ -527,7 +577,11 @@ function furnish(k, s, area, accent, anim, rows) {
           v = z + (sample() - 0.5) * d
         if (inside(area, u, v) && !area.reserved(u, v)) {
           area.trees.push({ x: u, z: v })
-          k.tree(u, 0.04, v, 0.092 + sample() * 0.109)
+          const size = 0.092 + sample() * 0.109
+          const room = area.underSkytrain
+            ? gardenHeadroom(u, heights.L2 + 0.04, v, size * 0.825)
+            : Infinity
+          k.tree(u, 0.04, v, Math.min(size, room / 2.9))
         }
       }
     }
@@ -542,7 +596,7 @@ function furnish(k, s, area, accent, anim, rows) {
     s.covering(area, 0.02, 0, 0x98a9b3)
   } else if (kind === 'wall') plate(p, 0.01, 0.27, white, 0xc1cbd2)
   else if (kind === 'security' || kind === 'immigration') {
-    s.covering(area, 0.026, 0, 0xd9d3c0)
+    s.covering(area, checkpointHeight, 0, 0xd9d3c0)
     // Lines of readers face the short dimension of each checkpoint.
     // Glazed screens sit on the pedestals, leaving the lanes open.
     const passport = kind === 'immigration'
@@ -839,6 +893,11 @@ function liftConnections() {
   return links
 }
 export const liftStops = liftConnections()
+
+// The two B1 lift symbols flank the narrow passage to Orchis.
+export const orchisLift = (p) =>
+  p.level === 't1.b1' && p.kind === 'lift' && (p.x === 4.39 || p.x === 4.97)
+
 export function stairPlan({ p, q, up }) {
   const [a, b] = up ? [p, q] : [q, p]
   return layout.banks[
@@ -1366,6 +1425,17 @@ export function interior(
     s.plate(outline, -0.104, 0.024, white, 0x8badba, holes, true)
     s.plate(outline, -0.08, 0.08 + finishHeight, 0xf7f1df, white, holes)
   }
+  // The map gives no use or access rules for these outlines.
+  for (const [i, patches] of outlines[level].entries())
+    for (const [outer, ...holes] of patches)
+      s.plate(
+        outer,
+        0.011 + i * 0.002,
+        0,
+        i ? 0xd7d3e0 : 0x9896a4,
+        undefined,
+        holes,
+      )
   if (valley) {
     overlooks(k, signs)
     for (const sign of [-1, 1]) {
@@ -1472,11 +1542,13 @@ export function interior(
               distance(p, { x, z }) <
               (p.kind === 'fun'
                 ? 1.15
-                : p.kind === 'lift'
-                  ? 0.45
-                  : p.kind === 'gate'
-                    ? 0.32
-                    : 0.8),
+                : orchisLift(p)
+                  ? 0.23
+                  : p.kind === 'lift'
+                    ? 0.45
+                    : p.kind === 'gate'
+                      ? 0.32
+                      : 0.8),
           )
         )
       }
@@ -1519,6 +1591,7 @@ export function interior(
     )
   for (const area of areas.filter((a) => a.kind === 'garden')) {
     if (valley && area.z < -60.74) continue
+    area.underSkytrain = level === 'jewel.l2'
     area.trees = trees
     area.reserved = (x, z) =>
       seatBlocked(x, z) || nearStore(x, z) || pavement(x, z) || crossing(x, z)
@@ -1661,30 +1734,35 @@ export function interior(
       k.box(white, x, 0.213, z, 0.364, 0.034, 0.295)
       k.box(glass, x - 0.103, 0.429, z, 0.118, 0.102, 0.053)
     } else if (kind === 'lift') {
-      k.box(0x59839e, x, 0.29, z, 0.46, 0.56, 0.47)
-      for (const side of [-1, 1]) {
+      const lobby = orchisLift(a)
+      const car = new Kit()
+      const width = lobby ? 0.38 : 0.46
+      const depth = lobby ? 0.31 : 0.47
+      car.box(0x59839e, 0, 0.29, 0, width, 0.56, depth)
+      for (const side of lobby ? [1] : [-1, 1]) {
         for (const door of [-1, 1])
-          k.box(
+          car.box(
             0xa7c9d7,
-            x + door * 0.09,
+            door * 0.09,
             0.245,
-            z + side * 0.238,
+            side * (depth / 2 + 0.003),
             0.17,
             0.48,
             0.018,
           )
-        k.box(dark, x, 0.524, z + side * 0.238, 0.18, 0.068, 0.018)
-        k.box(
+        car.box(dark, 0, 0.524, side * (depth / 2 + 0.003), 0.18, 0.068, 0.018)
+        car.box(
           liftStops.has(a) ? 0x73ffdf : 0x8c9eab,
-          x,
+          0,
           0.524,
-          z + side * 0.251,
+          side * (depth / 2 + 0.016),
           0.076,
           0.03,
           0.012,
         )
       }
-      k.box(white, x, 0.59, z, 0.5, 0.05, 0.51)
+      car.box(white, 0, 0.59, 0, width + 0.04, 0.05, depth + 0.04)
+      k.merge(car, x, 0, z, lobby ? (x < orchisAisle ? pi / 2 : -pi / 2) : 0)
     }
   }
 
@@ -1801,7 +1879,7 @@ export function interior(
   if (level === 't3.l1') {
     const arrow = (x, z, dx, dz) => {
       for (const side of [-1, 1])
-        k.line(
+        k.stroke(
           0x108473,
           V(
             x - 0.064 * dx + 0.06 * side * dz,
@@ -1810,7 +1888,6 @@ export function interior(
           ),
           V(x + 0.05 * dx, 0.034, z + 0.05 * dz),
           0.027,
-          0.008,
         )
     }
     for (const direction of [1, -1]) {
@@ -1915,7 +1992,7 @@ export function interior(
   function canReach(p) {
     return p.level === level && sameArea(level, world(), p, boundary, 0.027)
   }
-  const mesh = s.finish()
+  const mesh = s.finish(level, index, extent, resources)
   if (level === 't3.l2') slopeLink(mesh, k)
   k.group.add(mesh)
   const group = new T.Group(),
@@ -1924,6 +2001,7 @@ export function interior(
   k.group.position.copy(origin).negate()
   group.add(k.finish(), player)
   illuminateHall(group)
+  if (waterfall) lightValley(group, waterfall, resources, mesh)
   const local = ({ x, z }) => V(x - origin.x, 0, z - origin.z)
   const world = () => player.position.clone().add(origin)
   function clear(x, z) {
@@ -1992,11 +2070,13 @@ export function interior(
       !obstacles.some(
         (p) =>
           distance(p, { x, z }) <
-          (p.kind === 'gate' || p.kind === 'lift'
-            ? 0.298
-            : p.kind === 'fun'
-              ? 1.1
-              : 0.34),
+          (orchisLift(p)
+            ? 0.226
+            : p.kind === 'gate' || p.kind === 'lift'
+              ? 0.298
+              : p.kind === 'fun'
+                ? 1.1
+                : 0.34),
       )
     )
   }
@@ -2024,6 +2104,13 @@ export function interior(
       }
   }
   function exit(x, z, r) {
+    if (
+      level === 't1.b1' &&
+      points.some((p) => orchisLift(p) && p.x === x && p.z === z)
+    ) {
+      const lobby = { x: orchisAisle, z }
+      if (clear(lobby.x, z)) return local(lobby)
+    }
     return landing(x, z, r, true) ?? landing(x, z, r)
   }
   let cabin,

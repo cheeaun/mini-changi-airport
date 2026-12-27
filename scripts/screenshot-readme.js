@@ -36,7 +36,6 @@ try {
     .locator('.label')
     .filter({ hasText: /^Jewel$/ })
     .waitFor({ state: 'attached' })
-  await page.evaluate(() => document.querySelector('#gateDemo').click())
 
   async function capture(floor, zoom) {
     await page.evaluate(

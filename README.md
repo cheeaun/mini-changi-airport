@@ -9,7 +9,7 @@
 
 Walk through all four terminals and Jewel. Ride the Skytrain. Watch aircraft arrive as the sun sets.
 
-This model includes estimates and simulated traffic. Do not use it for navigation.
+The model simulates trains and road traffic. Aircraft positions come from live reports or gate estimates. Do not use it for navigation.
 
 ## 📦 Install
 

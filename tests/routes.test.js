@@ -1,3 +1,4 @@
+import { aircraftFixtures } from './aircraft-fixtures.js'
 import { hallLight, Illuminated } from '../src/lighting.js'
 import { drives, stops as busStops } from '../src/basement.js'
 import excavations from '../data/excavations.json' with { type: 'json' }
@@ -32,7 +33,7 @@ globalThis.document = {
     getContext: () => ({ fillRect() {}, fillText() {} }),
   }),
 }
-const world = campus()
+const world = campus(aircraftFixtures)
 for (const model of [world.avatar, world.cabin]) {
   let meshes = 0
   model.traverse((o) => {
@@ -1334,13 +1335,14 @@ console.log(piers.length, 'road piers and', spans.length, 'taxiway piers')
 const paint = world.field.group.getObjectByName('Stand paint')
 assert(paint.children.length > 0)
 for (const mesh of paint.children) {
+  assert.equal(mesh.geometry.type, 'PlaneGeometry')
+  mesh.geometry.computeBoundingBox()
+  assert(mesh.geometry.boundingBox.getSize(new T.Vector3()).y < 1e-6)
   assert(!mesh.castShadow)
   for (let i = 0; i < mesh.count; i++) {
     const mat = new T.Matrix4()
     mesh.getMatrixAt(i, mat)
-    assert(
-      Math.abs(mat.elements[13] - 0.105) < 0.006 && mat.elements[5] < 0.003,
-    )
+    assert(Math.abs(mat.elements[13] - 0.105) < 0.006)
   }
 }
 const { fleet, shadows, taxiing } = world.field.traffic
@@ -1477,6 +1479,15 @@ function simulate(models, anim, tmax, dt, speed) {
   for (let i = 0; i <= Math.ceil(tmax / dt) + 1; i++) {
     const t = i * dt
     for (const f of anim) f(t)
+    // A sphere with a radius of 0.32 encloses each scaled car.
+    if (models === cars) {
+      for (let a = 0; a < cars.length; a++)
+        for (let b = 0; b < a; b++)
+          assert(
+            cars[a].position.distanceToSquared(cars[b].position) > 0.8 ** 2,
+            `Cars ${a} and ${b} are too close at ${t} s`,
+          )
+    }
     if (models === moving && i % 10 === 0)
       assert(
         traffic.closest(true) && traffic.closest(false),
@@ -1513,7 +1524,7 @@ function simulate(models, anim, tmax, dt, speed) {
 simulate(
   cars,
   animations,
-  Math.max(...paths.map((p) => p.getLength())) / 0.92,
+  30 * Math.max(...paths.map((p) => Math.floor(p.getLength() / 25))),
   0.15,
   1,
 )
@@ -1559,7 +1570,7 @@ for (const stop of [
 assert.equal(failures.length, 0, failures.slice(0, 15).join('\n'))
 
 // Drive the actual live layer with one fixed report, then a missed update.
-// Keep the model at the last fix while its label and selectable state expire.
+// Keep the model moving after its label expires.
 const realNow = Date.now,
   realFetch = globalThis.fetch
 const epoch = Date.UTC(2026, 0, 1)
@@ -1593,12 +1604,22 @@ try {
   const e = live.update(60, 'abc123')
   assert(e && live.count === 1)
   const original = e.model.children[0].material
-  now += 46000
+  const colors = e.model.children.map((mesh) => mesh.instanceColor.array.slice())
+  live.update(500)
+  for (const [i, mesh] of e.model.children.entries())
+    assert.deepEqual(mesh.instanceColor.array, colors[i])
+  now += 30000
+  live.update(60)
+  const start = e.model.position.clone()
+  now += 15000
+  live.update(60)
+  assert(e.model.position.distanceTo(start) > 7)
+  now += 1000
   assert(!live.update(60, 'abc123') && live.count === 0 && e.label.hidden)
   const pos = e.model.position.clone()
   now += 2100
   live.update(60)
-  assert(e.model.visible && e.model.position.equals(pos))
+  assert(e.model.visible && e.model.position.distanceTo(pos) > 1)
   assert.equal(e.model.children[0].material.opacity, 0.5)
   now += 2200
   live.update(60)
@@ -1606,6 +1627,10 @@ try {
   live.set(true)
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(live.update(60, 'abc123').model.children[0].material, original)
+  e.data.alt_baro = 3000
+  e.data.gs = 150
+  live.update(500)
+  assert.equal(e.model.scale.x, 0.52)
 } finally {
   live.set(false)
   Date.now = realNow
