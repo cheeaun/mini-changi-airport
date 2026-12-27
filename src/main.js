@@ -154,7 +154,7 @@ const indoor = guide(
       // Frame the face of each exhibit, clear of nearby walls and the tower.
       const views = [
         [/Kinetic Rain/i, 0.24, 0.68, 5.8],
-        [/Heritage Zone/, -1.31, 0.52, 5.4],
+        [/Heritage Zone/, -0.08, 0.34, 5.4],
         [/Petalclouds/, 1.34, 0.57, 14],
         [/Wonderfall/, -1.29, 0.47, 4.5],
         [/Butterfly|Cactus Garden/i, 0.18, 0.92, 4.6],
@@ -166,6 +166,7 @@ const indoor = guide(
         pitch = view[2]
         zoom = outdoorSpan() / fit(view[3])
         target.y += 0.46
+        if (p.title === 'Heritage Zone') target.z = 168.31
         if (p.title === 'Petalclouds') target.z += 8.91
       }
     }

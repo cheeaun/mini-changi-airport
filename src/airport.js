@@ -684,8 +684,25 @@ function terminals(base, shells, anim, fleet, stands, fixtures) {
     lid.name = 'Roof'
     shells[i].add(lid)
   }
-  const k = base
+  // These buildings and car parks cover parts of the passenger floors.
+  // Use interior points so changes to the polygon order do not move them.
+  const annexes = new Map()
+  const lots = [...map.buildings, ...map.parking]
+  for (const [index, points] of [
+    [1, [[12, 46], [11, 63], [8, 20], [7.25, -42]]],
+    [2, [[-16, 25]]],
+    [3, [[26.5, 170.2], [22, 211], [7, 181]]],
+  ]) {
+    const kit = new Kit()
+    for (const [x, z] of points) {
+      const lot = lots.find((p) => contains(p, x, z))
+      if (lot) annexes.set(lot, kit)
+    }
+    kit.group.name = 'T' + (index + 1) + ' annex'
+    shells[index].add(kit.group)
+  }
   for (const [id, p] of map.buildings.entries()) {
+    const k = annexes.get(p) ?? base
     if (contains(p, -16.7, -48.55)) continue
     for (const [face] of frontages.buildings[id])
       polygon(k, face, 0x90aabb, 0, 1.64)
@@ -719,6 +736,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures) {
     }
   }
   for (const [id, p] of map.parking.entries()) {
+    const k = annexes.get(p) ?? base
     for (const [face] of frontages.parking[id]) polygon(k, face, glass, 0, 1.52)
     for (const [face] of frontages.parking[id])
       eachSegment([...face, face[0]], (a, b) => {
@@ -732,7 +750,13 @@ function terminals(base, shells, anim, fleet, stands, fixtures) {
       for (const h of [1.38]) k.line(0xc9d7db, at(a, h), at(b, h), 0.085, 0.075)
     })
   }
-  plant(k)
+  // Keep the roof equipment with the building below it.
+  plant(base, (x, z) => {
+    for (const [p, kit] of annexes) if (contains(p, x, z)) return kit
+    return base
+  })
+  for (const kit of new Set(annexes.values())) kit.finish()
+  const k = base
   // Jet bridges stay attached to departures when cutting the roof away.
   const connectors = map.terminals.map(() => new Kit())
   function nearestHall([x, z]) {

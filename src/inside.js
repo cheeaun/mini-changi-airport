@@ -1,3 +1,4 @@
+import { heritage } from './heritage.js'
 import outlines from '../data/outlines.json' with { type: 'json' }
 import { stone } from './stone.js'
 import { floorFinish, zones } from './carpet.js'
@@ -733,74 +734,7 @@ function landmark(k, { title, x, z }, anim, level, resources) {
       seconds.value = t
     })
   } else if (title === 'Heritage Zone') {
-    for (let i = 0; i < 5; i++) {
-      let v = z + (i - 2) * 0.89
-      k.box(
-        [0xebae92, 0xe5d683, 0x87cfc2, 0xd89586, 0xa6cae5][i],
-        x,
-        0.54,
-        v,
-        0.63,
-        1.08,
-        0.88,
-      )
-      for (let side of [-1, 1]) {
-        k.box(
-          0xb4553a,
-          x + 0.189 * side,
-          1.167,
-          v,
-          0.482,
-          0.08,
-          0.892,
-          0,
-          -0.32 * side,
-        )
-        for (let j = -5; j <= 5; j++)
-          k.box(
-            0xd77b55,
-            x + 0.189 * side,
-            1.21,
-            v + j * 0.079,
-            0.47,
-            0.023,
-            0.018,
-            0,
-            -0.32 * side,
-          )
-        k.box(white, x - 0.347, 0.55, v + side * 0.405, 0.085, 1.09, 0.071)
-      }
-      k.box(white, x - 0.372, 0.498, v, 0.23, 0.055, 0.87)
-      k.box(0x297e79, x - 0.324, 0.211, v, 0.062, 0.41, 0.516)
-      k.box(white, x - 0.363, 0.214, v, 0.048, 0.42, 0.024)
-      k.box(white, x - 0.331, 1.019, v, 0.077, 0.051, 0.857)
-      for (let b = -4; b <= 4; b++) {
-        k.box(0x855148, x - 0.441, 0.49, v + b * 0.095, 0.1, 0.063, 0.021)
-        k.box(
-          b % 2 ? 0xf0bc64 : 0x3f9ba5,
-          x - 0.383,
-          0.053,
-          v + b * 0.095,
-          0.067,
-          0.088,
-          0.082,
-        )
-      }
-      for (let j = -1; j <= 1; j++) {
-        k.box(dark, x - 0.32, 0.72, v + j * 0.245, 0.05, 0.39, 0.17)
-        for (let l = -2; l <= 2; l++)
-          k.box(
-            i % 2 ? 0x6caf9a : 0x7386ae,
-            x - 0.352,
-            0.74 + l * 0.053,
-            v + j * 0.245,
-            0.032,
-            0.029,
-            0.14,
-          )
-        k.ball(white, x - 0.32, 0.94, v + j * 0.245, 0.08, 0.13, 0.19)
-      }
-    }
+    heritage(k)
   } else if (/garden|dreamscape|valley|Canopy Park|Maze/i.test(title)) {
     // The two Butterfly Garden cuts share the same planting regardless of load order.
     const butterfly = /butterfly/i.test(title)
@@ -1552,6 +1486,8 @@ export function interior(
           )
         )
       }
+      area.heritage = level === 't4.l2' && Math.abs(area.b - 168.31) < 0.02 &&
+        area.l >= 28.09 && area.r <= 32.18
       boutique(k, s, area, shop.title, inside, obstruction, signs.sign)
     } else furnish(k, s, area, accent, anim, rows)
   }

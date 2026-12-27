@@ -179,9 +179,10 @@ export function drawTree(k, { x, z, scale: s, kind }) {
       s,
     )
 }
-export function plant(k) {
+export function plant(k, roofAt) {
   for (const tree of streetTrees()) drawTree(k, tree)
   for (const [i, [x, z, w, d]] of data.vents.entries()) {
+    const k = roofAt(x, z)
     if (i % 4 === 1) {
       cooling(k, x, 1.98, z, 0.86)
       if (w > 2.6)
@@ -206,6 +207,7 @@ export function plant(k) {
     // Roof parapets follow the real outlines. The garage row samples
     // are used solely to find room for small mechanical plant.
     if (i % 3 === 0 && w > 2.7) {
+      const k = roofAt(x, z)
       k.box(0xdde6e4, x, 1.84, z, 2.64, 0.24, 0.82)
       for (let j = -1; j <= 1; j++) cooling(k, x + 0.82 * j, 1.96, z, 0.5)
     }

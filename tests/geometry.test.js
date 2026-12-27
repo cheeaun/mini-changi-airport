@@ -1,3 +1,4 @@
+import { checkCutaways } from './cutaway.js'
 import { path as connectorPath, nearConnector } from '../src/connector.js'
 import { bikePosition, circuit } from '../src/cyclists.js'
 import { transit } from '../src/access.js'
@@ -656,9 +657,12 @@ function rideClearance(deck, bank) {
     }
   }
 }
+world.slice('Roof')
+const cutaways = checkCutaways(world)
 let passes = 0
 for (const label of cuts) {
   world.slice(label)
+  for (const deck of world.decks.slice(0, 5)) if (deck) cutaways.check(deck)
   for (const link of links) {
     const bank = world.bankFor(link)
     const deck = world.decks[link.p.index]
@@ -682,6 +686,7 @@ for (const label of cuts) {
   }
 }
 assert.equal(passes, 11)
+cutaways.finish()
 console.log(
   boxes.length,
   'escalator envelopes and',

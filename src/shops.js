@@ -279,6 +279,7 @@ export function boutique(k, s, area, title, inside, blocked, sign) {
       }
       if (i === 0) {
         const width = Math.min(0.99, w * 0.89)
+        const signY = area.heritage ? 0.343 : 0.417
         // The sign is capped for legibility. Span the full shopfront with
         // a continuous lintel so both posts support even a short nameplate.
         frame.box(trim, 0, 0.403, -0.011, w, 0.041, 0.035)
@@ -288,14 +289,14 @@ export function boutique(k, s, area, title, inside, blocked, sign) {
             title,
             trim,
             x + side * 0.022 * sin(a),
-            0.417,
+            signY,
             z + side * 0.022 * cos(a),
             side > 0 ? a : a + pi,
             width,
           )
         }
-        frame.box(trim, 0, 0.417, 0, width, 0.115, 0.04)
-        frame.box(0xffdf99, 0, 0.353, 0, width, 0.013, 0.04)
+        frame.box(trim, 0, signY, 0, width, 0.115, 0.04)
+        frame.box(0xffdf99, 0, signY - 0.064, 0, width, 0.013, 0.04)
       }
     } else {
       frame.box(wood, 0, 0.18, -0.018, w, 0.31, 0.035)

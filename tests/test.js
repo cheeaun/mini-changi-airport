@@ -1,3 +1,4 @@
+import { heritage } from '../src/heritage.js'
 import { escalatorDirection, stairPairs } from '../src/directory.js'
 import { aircraftFixtures } from './aircraft-fixtures.js'
 import {
@@ -385,6 +386,16 @@ for (let label of cuts) {
     assert(Math.abs(opacity - 0.5 * 0.52 ** (depth - 1)) < 1e-8)
   }
   let decks = world.decks.slice()
+  // Include the parapets and roof equipment in the clearance check.
+  for (const i of [1, 2, 3]) {
+    const shell = world.field.shells[i]
+    const annex = shell.getObjectByName('T' + (i + 1) + ' annex')
+    annex.updateWorldMatrix(true, true)
+    const top = new T.Box3().setFromObject(annex).max.y
+    if (!decks[i]) assert(top > 1.9, annex.name + ' missing in ' + label)
+    else if (shell.visible)
+      assert(top < decks[i].group.position.y, annex.name + ' blocks ' + label)
+  }
   for (let i = 0; i < 4; i++)
     assert.equal(
       world.field.shells[i].getObjectByName('Roof').visible,
@@ -1448,4 +1459,20 @@ console.log(
   assert(x > 0 && Math.abs(y / x + 4 / 3) < 1e-6)
   assert.deepEqual(panGlide(drag, 140), [0, 0])
   assert.deepEqual(panGlide([], 50), [0, 0])
+}
+
+// Keep the T4 shophouses above the shops and out of the concourse.
+{
+  const parts = []
+  const record = (...part) => parts.push(part)
+  heritage({ box: record, ball: record })
+  assert.equal(parts.filter(([, , , , , h]) => h === 0.7).length, 8)
+  for (const [, x, partY, z, w, , d] of parts) {
+    assert(x - w / 2 >= 28.099 && x + w / 2 <= 32.181)
+    assert(z - d / 2 >= 168 && z + d / 2 <= 168.41)
+    // Keep the two wide food shop signs clear.
+    if (partY < 0.41)
+      for (const [left, right] of [[28.17, 29.08], [29.18, 30.63]])
+        assert(x + w / 2 <= left || x - w / 2 >= right)
+  }
 }
