@@ -4,6 +4,7 @@
   "description": "Explore a 3D model of Singapore Changi Airport.",
   "scripts": {
     "dev": "vite",
+    "preview": "npm run build && vite preview --port 7878 --strictPort",
     "map:fetch": "node scripts/fetch-map.js",
     "map": "uv run --with-requirements scripts/map-requirements.txt python scripts/passenger_map.py",
     "test:map": "uv run --with-requirements scripts/map-requirements.txt python scripts/test_passenger_map.py",

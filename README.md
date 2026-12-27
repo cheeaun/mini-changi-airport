@@ -40,7 +40,9 @@ Open the local URL that Vite shows. Live aircraft positions need internet access
 | `npm run test:map` | Test the map tools with Python and uv. |
 | `npm run map -- verify` | Compare the saved map with the model. |
 
-Run `npm run build` to create `dist/`. Run `npx vite preview` to check the build.
+Run `npm run build` to create `dist/`. Run `npm run preview` to build and serve the compressed files on port 7878.
+
+To test on a phone, stop the development server. Run `npm run preview -- --host 0.0.0.0` on a trusted network. Open the network URL that Vite shows. After you edit the source, run `npm run build` again and reload the page.
 
 See the [model notes](docs/model.md) for sources, map updates and [live feed requirements](docs/model.md#flight-data).
 
