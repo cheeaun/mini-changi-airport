@@ -1,3 +1,6 @@
+import wallPlans from '../data/shared-walls.json' with { type: 'json' }
+import roomPlans from '../data/restrooms.json' with { type: 'json' }
+import { amenities } from './amenities.js'
 import { heritage } from './heritage.js'
 import outlines from '../data/outlines.json' with { type: 'json' }
 import { stone } from './stone.js'
@@ -12,7 +15,13 @@ import {
   clippedUnit,
 } from './access.js'
 import { onDrive } from './basement.js'
-import { lounges, restrooms, interchange } from './facilities.js'
+import {
+  lounges,
+  fittedRooms,
+  restrooms,
+  interchange,
+  roomEdges,
+} from './facilities.js'
 import { sites, levels, directory, levelName, stairPairs } from './directory.js'
 export { sites, levels, directory, levelName, stairPairs }
 import { outsideCar, onRoad } from './roads.js'
@@ -843,7 +852,9 @@ export function stairPlan({ p, q, up }) {
   ]
 }
 
-export function markerPosition(p) {
+export function markerPosition(p, deck) {
+  const anchor = deck?.anchors?.get(p)
+  if (anchor) return anchor
   if (p.kind !== 'stairs') return p
   const links = stairPairs.get(p)
   const link = links?.find((r) => r.up) ?? links?.[0]
@@ -925,7 +936,7 @@ function transfersFor(points, index) {
 }
 // Index the actual fixture and balustrade meshes before batching the crowd.
 // Conservative boxes also catch narrow posts between two path samples.
-function crowdSpace(...kits) {
+function crowdSpace(radius, height, kits, oriented = false) {
   const cells = new Map(),
     box = new T.Box3()
   for (const kit of kits)
@@ -933,24 +944,46 @@ function crowdSpace(...kits) {
       if (!geometry.boundingBox) geometry.computeBoundingBox()
       for (const [matrix] of parts) {
         box.copy(geometry.boundingBox).applyMatrix4(matrix)
-        if (box.min.y > 0.29 || box.max.y < 0.046) continue
+        if (box.min.y > height || box.max.y < 0.046) continue
         const l = box.min.x,
           r = box.max.x,
           t = box.min.z,
           b = box.max.z
         const obstacle = { l, r, t, b }
-        for (let a = Math.floor(l - 0.12); a <= r + 0.12; a++)
-          for (let b0 = Math.floor(t - 0.12); b0 <= b + 0.12; b0++) {
+        if (
+          oriented &&
+          matrix.elements[2] &&
+          !matrix.elements[1] &&
+          !matrix.elements[9]
+        ) {
+          const m = matrix.elements
+          obstacle.axes = [0, 8].map((i) => {
+            const size = Math.hypot(m[i], m[i + 2]),
+              dx = m[i] / size,
+              dz = m[i + 2] / size
+            return (x, z, margin) =>
+              Math.abs((x - m[12]) * dx + (z - m[14]) * dz) < size / 2 + margin
+          })
+        }
+        for (let a = Math.floor(l - radius); a <= r + radius; a++)
+          for (let b0 = Math.floor(t - radius); b0 <= b + radius; b0++) {
             const key = a * 1024 + b0
             if (!cells.has(key)) cells.set(key, [])
             cells.get(key).push(obstacle)
           }
       }
     }
-  return (x, z, r) =>
+  return (x, z, r, depth = r) =>
     !cells
       .get(Math.floor(x) * 1024 + Math.floor(z))
-      ?.some((b) => x > b.l - r && x < b.r + r && z > b.t - r && z < b.b + r)
+      ?.some(
+        (b) =>
+          x > b.l - r &&
+          x < b.r + r &&
+          z > b.t - depth &&
+          z < b.b + depth &&
+          (!b.axes || b.axes.every((test) => test(x, z, r))),
+      )
 }
 function crowds(k, points, clear, anim, level, boundary, blocks, space) {
   // Crowd placement is repeatable even if the user visits floors out of order.
@@ -1070,6 +1103,7 @@ export function interior(
     : index === 4
       ? 'jewel.l1'
       : sites[index] + '.l2',
+  fitRooms,
 ) {
   if (index === 5) return level === 'hotel.l2' ? hotelLobby() : hotel()
   const k = new Kit(),
@@ -1078,6 +1112,10 @@ export function interior(
     anim = [],
     accent = theme[index]
   const boundary = partition(level, k, resources)
+  // Reserve the reviewed walls before selecting shop entrances.
+  const markedRooms = roomPlans[level]
+    .filter((q) => q.marked && !fitRooms)
+    .map(({ p }) => ({ p, ...bounds(p) }))
   const areas = floors[level].areas.flatMap(([kind, ring], i) => {
     const unit = clippedUnit(level, i)
     const polygons =
@@ -1461,7 +1499,8 @@ export function interior(
       area.sameSide = (x, z) => transit(level, x, z) === side && !boundary(x, z)
       // Reject shopfronts facing a lift, escalator, transfer trigger or another unit.
       function obstruction(x, z, interior) {
-        if (!area.sameSide(x, z)) return true
+        if (!area.sameSide(x, z) || markedRooms.some((q) => inside(q, x, z)))
+          return true
         if (valley && z < -60.69) return true
         if (
           interior
@@ -1486,8 +1525,11 @@ export function interior(
           )
         )
       }
-      area.heritage = level === 't4.l2' && Math.abs(area.b - 168.31) < 0.02 &&
-        area.l >= 28.09 && area.r <= 32.18
+      area.heritage =
+        level === 't4.l2' &&
+        Math.abs(area.b - 168.31) < 0.02 &&
+        area.l >= 28.09 &&
+        area.r <= 32.18
       boutique(k, s, area, shop.title, inside, obstruction, signs.sign)
     } else furnish(k, s, area, accent, anim, rows)
   }
@@ -1519,6 +1561,8 @@ export function interior(
       )
     : null
   const slides = index === 2 && playArea(k, level, resources)
+  const boutiques = areas.filter((a) => ['food', 'retail'].includes(a.kind))
+  const publicFloor = (x, z) => !boutiques.some((a) => inside(a, x, z))
   const stores = areas.filter((a) => a.door)
 
   const nearStore = (x, z, r = 0.44) =>
@@ -1534,15 +1578,11 @@ export function interior(
     furnish(k, s, area, accent, anim, rows)
   }
   const waterfall = index === 4 && rainVortex(k, anim, resources, level)
-  let garden
+  const bed = new Kit()
   for (let a of points) {
     let { x, z, kind } = a
     if (kind === 'fun' && /butterfly garden/i.test(a.title)) {
-      const bed = new Kit()
       landmark(bed, a, anim, level, resources)
-      garden = bed.finish()
-      garden.name = 'Butterfly Garden'
-      k.group.add(garden)
     } else if (kind === 'fun' && a.title !== 'Forest Valley')
       landmark(k, a, anim, level, resources)
     if (transfers.some((t) => (t.sign ?? t.p) === a && !t.slide)) {
@@ -1746,7 +1786,10 @@ export function interior(
       )
     })
   let lounge,
-    rooms = []
+    rooms = [],
+    bathrooms = []
+  const sharedWalls = []
+  const fixtures = []
   const columns = []
   if (level === 't1.l1') {
     // The ceiling of the arrivals hall carries both departure lanes.
@@ -1779,13 +1822,64 @@ export function interior(
       support,
       clear,
       reservedPath,
+      fitRooms
+        ? []
+        : roomPlans[level]
+            .filter((q) => q.glass)
+            .map((q) => {
+              const edge = roomEdges(q.p, (x, z) => inside(q, x, z))[q.edge]
+              return { at: (t) => edge.at(q.u + t), yaw: edge.yaw }
+            }),
     )
+  let selected = roomPlans[level]
+  if (fitRooms) {
+    const empty = crowdSpace(0.06, 0.31, [k, s.glass, boards, bed], true)
+    const free = (x, z) =>
+      support(x, z) &&
+      !inLanding(x, z) &&
+      !stores.some(({ door: d }) => {
+        const a = x - d.x,
+          b = z - d.z,
+          c = cos(d.a),
+          s = sin(d.a)
+        return (
+          Math.abs(a * c - b * s) < 0.1 && Math.abs(a * s + b * c - 0.13) < 0.17
+        )
+      }) &&
+      !approach(x, z) &&
+      !lounge?.blocked(x, z, 0.028) &&
+      empty(x, z, 0.022) &&
+      !lounge?.doors.some((q) => distance(q, { x, z }) < 0.33) &&
+      (clear(x, z) || areas.some((a) => a.kind === 'wc' && inside(a, x, z)))
+    selected = fitRooms(
+      bounds,
+      free,
+      (x, z) => publicFloor(x, z) && free(x, z) && !reservedPath(x, z),
+      (x, z) => empty(x, z, 0.043) && clear(x, z),
+      lounge?.panels ?? [],
+    )
+  }
+  bathrooms = fittedRooms(
+    k,
+    s,
+    selected.filter((q) => q.p).map((q) => ({ ...q, ...bounds(q.p) })),
+    points,
+    inside,
+  )
+  const remaining = points.filter(
+    (p) => !bathrooms.some((r) => r.pins.includes(p)),
+  )
+  const entrySpace = crowdSpace(0.06, 0.26, [k, s.glass, boards, bed], true)
   rooms = restrooms(
     k,
-    points,
+    remaining,
+    (x, z) => publicFloor(x, z) && entrySpace(x, z, 0.05) && clear(x, z),
     (x, z) =>
       support(x, z) &&
       !approach(x, z) &&
+      !bathrooms.some(
+        (q) => q.contains(x, z) || distance(q, { x, z }) < 0.35,
+      ) &&
       !reservedPath(x, z) &&
       !lounge?.blocked(x, z, 0.127) &&
       !lounge?.doors.some((q) => Math.hypot(x - q.x, z - q.z) < 0.36) &&
@@ -1796,6 +1890,19 @@ export function interior(
           Math.hypot(x - p.x, z - p.z) < 0.394,
       ),
   )
+  for (const { p, labels } of selected) {
+    if (p) continue
+    const group = remaining.filter((q) =>
+      labels.some(([x, z]) => x === q.x && z === q.z),
+    )
+    const room = rooms.find((r) => r.pins.some((pin) => group.includes(pin)))
+    if (!room) continue
+    for (const pin of group) {
+      if (rooms.some((r) => r.pins.includes(pin))) continue
+      if (transit(level, pin.x, pin.z) === transit(level, room.x, room.z))
+        room.pins.push(pin)
+    }
+  }
   const scanners = areas.filter((a) => a.kind === 'security')
   for (const area of gateRooms) {
     area.seatBlocked = (x, z) =>
@@ -1806,6 +1913,7 @@ export function interior(
       ) ||
       lounge?.blocked(x, z, 0.285) ||
       lounge?.doors.some((q) => Math.hypot(q.x - x, q.z - z) < 0.55) ||
+      bathrooms.some((q) => q.contains(x, z) || distance(q, { x, z }) < 0.55) ||
       rooms.some((q) => Math.hypot(q.x - x, q.z - z) < 0.76)
     furnish(k, s, area, accent, anim, rows)
   }
@@ -1864,7 +1972,96 @@ export function interior(
   }
   signs.finish()
   if (level === 't3.l2') slopeParts(s.glass)
-  const space = crowdSpace(k, s.glass, boards)
+  const candidates = remaining.filter((p) => {
+    if (rooms.some((r) => r.pins.includes(p))) return false
+    if (['food', 'retail', 'lounge'].includes(p.kind))
+      return !areas.some(
+        (a) =>
+          ['food', 'retail', 'lounge'].includes(a.kind) && inside(a, p.x, p.z),
+      )
+    if (p.kind === 'wc' || /Accessible|Baby care/i.test(p.title))
+      return !rooms.some(
+        (q) =>
+          distance(q, p) < 0.55 &&
+          transit(level, p.x, p.z) === transit(level, q.x, q.z),
+      )
+    return true
+  })
+  amenities(
+    k,
+    candidates,
+    (x, z) =>
+      !reservedPath(x, z) &&
+      !approach(x, z) &&
+      !bathrooms.some((q) => distance(q, { x, z }) < 0.35) &&
+      !rooms.some((q) => Math.hypot(x - q.x, z - q.z) < 0.55 * q.scale) &&
+      !stores.some((a) => inside(a, x, z)) &&
+      !lounge?.doors.some((q) => distance(q, { x, z }) < 0.36) &&
+      clear(x, z),
+    crowdSpace(0.4, 0.4, [k, s.glass, boards, bed]),
+    fixtures,
+    support,
+    crowdSpace(0.06, 0.26, [k, s.glass, boards, bed], true),
+    (x, z) => publicFloor(x, z) && clear(x, z),
+  )
+  // Check both faces after placement. Keep the full approach to each door.
+  const entries = [...rooms, ...bathrooms, ...(lounge?.doors ?? [])]
+  for (const [kind, p] of wallPlans[level] ?? []) {
+    const obstructs = ([a, b], i) => {
+      const [u, v] = p.at(i - 1)
+      const steps = Math.ceil(Math.hypot(u - a, v - b) / 0.03)
+      for (let j = 0; j < steps; j++) {
+        const x = a + ((u - a) * j) / steps,
+          z = b + ((v - b) * j) / steps
+        if (
+          reservedPath(x, z) ||
+          boundary(x, z, 0.015) ||
+          approach(x, z) ||
+          entries.some((q) => distance(q, { x, z }) < 0.36) ||
+          fixtures.some(
+            (f) =>
+              Math.abs(x - f.x) < f.rx + 0.04 &&
+              Math.abs(z - f.z) < f.rz + 0.04,
+          )
+        )
+          return true
+      }
+      return false
+    }
+    if (p.some(obstructs)) continue
+    sharedWalls.push({ p, ...bounds(p) })
+    if (kind === 'room') s.plate(p, 0.01, 0.335, 0xe1f3f1, 0x438997)
+    else s.plate(p, 0.01, 0.34, 0xe1eaf3, 0x45647c)
+  }
+  const anchors = new Map(fixtures.map((f) => [f.p, f]))
+  for (const room of [...rooms, ...bathrooms])
+    for (const p of room.pins) anchors.set(p, room)
+  // A nearby accessible toilet or baby care label can share a vestibule.
+  const service = (p) =>
+    p.kind === 'wc' || /Accessible|Baby care/i.test(p.title)
+  const entrances = [...anchors]
+    .filter(([p]) => service(p))
+    .map(([, room]) => room)
+  for (const p of points) {
+    if (!service(p) || anchors.has(p)) continue
+    let best = 0.55
+    for (const room of entrances) {
+      const d = distance(p, room)
+      if (
+        d < best &&
+        transit(level, p.x, p.z) === transit(level, room.x, room.z)
+      ) {
+        best = d
+        anchors.set(p, room)
+      }
+    }
+  }
+  const space = crowdSpace(0.12, 0.29, [k, s.glass, boards, bed])
+  const garden = bed.parts.size ? bed.finish() : undefined
+  if (garden) {
+    garden.name = 'Butterfly Garden'
+    k.group.add(garden)
+  }
   lettering.finish()
   const overhead = boards.finish()
   if (overhead.children.length) k.group.add(overhead)
@@ -1941,8 +2138,19 @@ export function interior(
   const local = ({ x, z }) => V(x - origin.x, 0, z - origin.z)
   const world = () => player.position.clone().add(origin)
   function clear(x, z) {
+    if (sharedWalls.some((a) => inside(a, x, z))) return false
     // At T4 a sidewalk overlaps the edge of an express escalator well.
     if (boundary(x, z) || inShaft(x, z)) return false
+    if (bathrooms.some((q) => q.contains(x, z) && !q.entry(x, z))) return false
+    if (
+      fixtures.some(
+        (f) =>
+          Math.abs(f.x - x) < f.rx + 0.035 &&
+          Math.abs(f.z - z) < f.rz + 0.035 &&
+          !f.entry?.(x, z),
+      )
+    )
+      return false
     if (index < 3 && level.endsWith('.l2') && trainOpening(x, z)) return false
     if (extension(x, z) && x < -15.04) return supportedBy(joint, x, z)
     return (
@@ -1986,7 +2194,11 @@ export function interior(
         (b) =>
           inside(b, x, z) &&
           !drive(b) &&
-          !(b.kind === 'wc' && rooms.some((q) => q.entry(x, z))) &&
+          !(
+            b.kind === 'wc' &&
+            (rooms.some((q) => q.entry(x, z)) ||
+              bathrooms.some((q) => q.entry(x, z)))
+          ) &&
           !b.walkable?.(x, z) &&
           !(
             b.kind === 'void' &&
@@ -2139,10 +2351,12 @@ export function interior(
     points,
     boundary,
     people,
+    fixtures,
+    anchors,
     crowd: crowd.group,
     canReach,
     stores,
-    boutiques: areas.filter((a) => ['food', 'retail'].includes(a.kind)),
+    boutiques,
     player,
     links,
     transfers,
@@ -2161,6 +2375,8 @@ export function interior(
     edges,
     lounge,
     rooms,
+    bathrooms,
+    sharedWalls,
     garden,
     overhead,
     checkIns: rows,

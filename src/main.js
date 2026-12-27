@@ -148,7 +148,7 @@ const indoor = guide(
   (p) => {
     if (p.level === 'outdoors') return visitConnector(p)
     slice(levelName(p.level))
-    const { x, z } = markerPosition(p)
+    const { x, z } = markerPosition(p, world.decks[p.index])
     target.set(x, world.y + 0.15, z)
     zoom = outdoorSpan() / fit(p.kind === 'fun' ? 9 : 5.6)
     pitch = 0.81

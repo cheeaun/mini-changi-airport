@@ -336,7 +336,7 @@ export function campus(fixtures) {
     let options = index != null ? [decks[index]] : [...decks].reverse()
     for (let m of options) {
       if (!m || (index == null && !m.contains(p.x, p.z))) continue
-      let local = m.local(p)
+      let local = m.local(m.anchors?.get(p) ?? p)
       const door = m.stores?.find(
         (a) =>
           a.title === p.title &&

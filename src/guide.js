@@ -263,7 +263,10 @@ export function guide(locate, pan) {
           (px < 56 && rank(p) > 7))
       )
         continue
-      const anchor = markerPosition(p)
+      const anchor = markerPosition(
+        p,
+        decks.find((m) => m.level === p.level),
+      )
       let v = V(anchor.x, 0, anchor.z + (p.title === 'Petalclouds' ? 8.91 : 0))
       v.y = /Rain Vortex/i.test(p.title)
         ? vortexView(p.level).label

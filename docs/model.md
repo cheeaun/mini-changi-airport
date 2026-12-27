@@ -215,6 +215,12 @@ Run `npm run test:access` to check shop approaches, transfer landings, zone boun
 
 ## Reading the cutaways
 
+The passenger map supplies the position of each label. The size and shape of each new fixture are estimates. The model can move a fixture up to 13 m to keep a route clear. The label and search result follow the fixture. If no location fits, the label stays at the map position.
+
+- The [Free internet photo](https://skift.com/wp-content/uploads/2016/03/IMG_6552-e1458922005876.jpg) shows three computers on a curved counter.
+- The T1 transit play area uses the [Bloom and Bird design](https://playpoint.asia/projects/hospitality/changi-airport-terminal-1-transit-area/). The T3 basement play area uses the [aeroplane and cloud design](https://playpoint.asia/projects/ppe-hos/changi-airport-terminal-3-basement-level/).
+- The seats and sculptures use the airport's [rest area guide](https://nowboarding.changiairport.com/discover-changi/a-guide-to-snooze-spots-in-changi-to-get-some-shut-eye.html) and [art collection](https://www.changiairport.com/en/corporate/our-media-hub/publications/changi-journeys/2025/changi-art-collection.html) as references. Similar facilities share models.
+
 Changing floors fades the outgoing floor or roof over the live outdoor scene while the camera eases into its next position. Reduced motion skips the fade. The tower uses the selected slab’s stencil to show dots only where it hides the floor. The T1 elevated approaches use the same dotted treatment as the other departure drives over arrivals. A dark recess marks the limit of each exterior tunnel view.
 
 - [Changi’s T1 departures map, page 5](https://www.changiairport.com/content/dam/changiairport/sg/airport/evergreen/changi-terminals/special-assistance/terminal-pdf/Changi-Airport-Sensory-Map-Apr2025-T1.pdf#page=5) identifies the T2 transfer. The west boarding face at Station D is inferred from the passenger marker, rail and adjacent moving walks.
@@ -223,7 +229,34 @@ Changing floors fades the outgoing floor or roof over the live outdoor scene whi
 - The [T2 arrivals plan](https://www.changiairport.com/content/dam/changiairport/sg/airport/evergreen/changi-terminals/special-assistance/terminal-pdf/changi-airport-sensory-map-apr-2026-t2.pdf#page=2) and [T3 arrivals plan](https://www.changiairport.com/content/dam/changiairport/sg/airport/evergreen/changi-terminals/special-assistance/terminal-pdf/Changi-Airport-Sensory-Map-Apr2025-T3.pdf#page=4) place belts 36–37 and 43–44 on L1. All 33 reclaim signs and the check-in signs appear only when their floor is active.
 
 - Search for **T3 car park tunnel** on B1. The [one-way approach](https://www.openstreetmap.org/way/1188587856) from Arrival Drive feeds a [separate service tunnel](https://www.openstreetmap.org/way/1188580956) that turns east to a [parking entrance](https://www.openstreetmap.org/node/5227343919) and [surface link](https://www.openstreetmap.org/way/540298495). The neighbouring bus tunnel runs on B2. B1 is a display choice for the service tunnel. The depth, rounded bend and gradients are estimates. The tests limit longitudinal grade to 13% along the centre and both edges and check pedestrian collisions along the retaining walls.
-- The doorless privacy entrance and coloured pictograms follow [Changi’s restroom photograph on page 3](https://www.changiairport.com/content/dam/changiairport/sg/corporate/evergreen/media-hub/newsroom/2020/towards-a-safer-journey-through-changi-airport/Annex%20A.pdf#page=3). The miniature omits the fixtures behind the vestibule and covers the whole room on every floor. Individual layouts vary.
+- The doorless privacy entrance and coloured pictograms follow [Changi’s restroom photograph on page 3](https://www.changiairport.com/content/dam/changiairport/sg/corporate/evergreen/media-hub/newsroom/2020/towards-a-safer-journey-through-changi-airport/Annex%20A.pdf#page=3).
+
+### Toilets and baby care rooms
+
+The passenger map marks many rooms as `other`. The model matches labels to nearby outlines. It excludes large halls, narrow strips, shafts and other occupied areas. It tests three offsets for the outside walls. Adjacent rooms keep their shared wall. Each entrance faces open floor. The room assignments, offsets and entrances are estimates. Some facilities share an entrance. The model uses a smaller covered room if the outline does not fit.
+
+The reviewed T4 and Jewel rooms follow the floor markings. Some markings include more than one room. The Jewel L3 rooms share an estimated entrance beside the food stalls. The entrance checks exclude shop and restaurant interiors.
+
+To rebuild the estimates, save the output in temporary files. Compare the result before you replace the saved plan.
+
+```sh
+uv run --offline --with-requirements scripts/map-requirements.txt python scripts/restrooms.py > /tmp/room-candidates.json
+node scripts/restrooms.js < /tmp/room-candidates.json > /tmp/restrooms.json
+diff -u data/restrooms.json /tmp/restrooms.json
+```
+
+Run `npm run test:access` to check each label and entrance. The test checks the rendered walls, glass and furniture. It follows connected floor for at least 8 m on the same side of immigration. Run `npm run test:routes` to check roof coverage and the T1 aisle between gates D37 and D48.
+
+### Shared walls
+
+The model fills narrow gaps between shops, restaurants, lounges and fitted rooms only where the passenger map shows a shared wall. The strips are estimates. The model omits strips near entrances and walking routes.
+
+After you update the room plans, compare the new strips with the saved file.
+
+```sh
+uv run --offline --with-requirements scripts/map-requirements.txt python scripts/shared_walls.py > /tmp/shared-walls.json
+diff -u data/shared-walls.json /tmp/shared-walls.json
+```
 
 ## Aircraft markings
 

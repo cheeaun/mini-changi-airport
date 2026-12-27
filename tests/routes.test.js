@@ -608,7 +608,11 @@ for (const label of cuts) {
       for (let x = -15.4; x < -12.35; x += 0.05)
         check(!rail(x, 8.99), 'first class drive', { x, z: 8.99 })
     if (m.level === 't2.l2')
-      assert(m.rooms.some((q) => Math.hypot(q.x - 14.88, q.z - 47.47) < 0.4))
+      assert(
+        [...m.rooms, ...m.bathrooms].some((q) =>
+          q.pins.some((p) => Math.hypot(p.x - 14.88, p.z - 47.47) < 0.4),
+        ),
+      )
     // Test the rendered instances in the plan's own coordinates.
     m.group.updateWorldMatrix(true, true)
     const boxes = m.group.children[0].children.filter(
@@ -622,6 +626,161 @@ for (const label of cuts) {
         far,
       )
       return ray.intersectObjects(boxes, false)
+    }
+    if (m.level === 't1.l2') {
+      // D37 and D48 share their rooms with accessible and baby care facilities.
+      const corner = m.bathrooms.filter((q) => q.z < -120 && q.x > 18)
+      assert.equal(corner.length, 3)
+      assert(corner.some((q) => q.p.length === 8 && q.contains(19.15, -123.3)))
+      assert(corner.some((q) => q.contains(19.3, -124.1)))
+      assert(corner.every((q) => q.pins.length === 2))
+      const [left, right] = corner.filter((q) => q.z < -123)
+      const common = left.p.filter(([x, z]) =>
+        right.p.some(([a, b]) => a === x && b === z),
+      )
+      assert.equal(common.length, 2, 'D37 and D48 must share one wall')
+      assert(
+        Math.hypot(common[0][0] - common[1][0], common[0][1] - common[1][1]) >
+          1,
+      )
+      assert(m.clear(19.23, -122.53), 'D37 aisle')
+    }
+    // Check the two restaurant boundaries at Jewel and the T4 lounge.
+    if (m.level === 'jewel.l1') {
+      for (const [x, z] of [
+        [-8.718, -57.833],
+        [-8.405, -57.451],
+      ])
+        assert(
+          m.sharedWalls.some((w) => inside(w, x, z)),
+          'Jewel shop gap',
+        )
+    }
+    if (m.level === 't4.l2m') {
+      assert(m.clear(29.96, 206.55), 'Kopitiam entrance approach')
+      assert(
+        m.sharedWalls.some((w) => inside(w, 33.36, 178.41)),
+        'Cathay lounge gap',
+      )
+    }
+    for (const wall of m.sharedWalls) {
+      const { p } = wall
+      const x = p.reduce((sum, [a]) => sum + a, 0) / p.length
+      const z = p.reduce((sum, [, b]) => sum + b, 0) / p.length
+      assert(inside(wall, x, z) && !m.clear(x, z), m.level + ' open wall')
+      const ray = new T.Raycaster(
+        m.group.children[0].localToWorld(new T.Vector3(x, 0.39, z)),
+        new T.Vector3(0, -1, 0),
+      )
+      assert(
+        ray.intersectObject(m.mesh, false)[0]?.distance < 0.05,
+        m.level + ' missing shared wall',
+      )
+      for (const { door } of m.stores)
+        assert(!inside(wall, door.x, door.z), m.level + ' blocked shop')
+    }
+    if (m.level === 't4.l2') {
+      for (const [x, z] of [
+        [34.16, 194.53],
+        [33.13, 178.8],
+      ]) {
+        const owners = m.bathrooms.filter((q) => q.contains(x, z))
+        assert.equal(owners.length, 1)
+        assert(owners[0].pins.some((p) => p.title === 'Baby Care Room'))
+      }
+    }
+    // Keep the shop doors when the opposite rooms reach the marked walls.
+    const shops = {
+      't4.l2': ['CHARLES & KEITH', 'iStudio', 'Metapod'],
+      'jewel.l2': ['MUJI', 'ASICS'],
+    }
+    for (const title of shops[m.level] ?? []) {
+      const store = m.stores.find((q) => q.title === title)
+      assert(store, title + ' missing entrance')
+      const { x, z, a } = store.door
+      for (const d of [0.04, 0.12, 0.2, 0.26])
+        assert(
+          m.clear(x + d * Math.sin(a), z + d * Math.cos(a)),
+          title + ' blocked entrance',
+        )
+    }
+    // These points lie inside the marked rooms, including the old shop gaps.
+    const filled = {
+      't4.l2': [
+        [33.42, 192.99],
+        [33.99, 192.25],
+        [32.86, 178.79],
+        [32.95, 178.965],
+      ],
+      't4.l2m': [
+        [30.23, 206.21],
+        [29.91, 206.027],
+      ],
+      'jewel.l2': [
+        [-13.935, -61.253],
+        [-14.88, -59.45],
+      ],
+      'jewel.l3': [[1.53, -55.05]],
+    }
+    for (const [x, z] of filled[m.level] ?? [])
+      assert(
+        m.bathrooms.some((q) => q.contains(x, z)) && !m.clear(x, z),
+        m.level + ' unfilled room ' + [x, z],
+      )
+    if (m.level === 'jewel.l3')
+      assert(
+        m.bathrooms.some(
+          (q) =>
+            q.pins.some((p) => p.x === -0.43) &&
+            q.pins.some((p) => p.x === 0.61),
+        ),
+        'Shared Jewel entrance',
+      )
+    const walls = new Set()
+    for (const { p } of m.bathrooms)
+      for (let i = 0; i < p.length; i++)
+        walls.add([p.at(i - 1), p[i]].join('/'))
+    for (const room of m.bathrooms) {
+      const { x, z, yaw, pins, p } = room
+      assert(pins.length)
+      const dx = Math.sin(yaw),
+        dz = Math.cos(yaw)
+      for (const d of [-0.08, 0, 0.08, 0.16, 0.27]) {
+        const a = x + d * dx,
+          b = z + d * dz
+        assert(m.clear(a, b), m.level + ' blocked entrance ' + [a, b])
+      }
+      const ray = new T.Raycaster()
+      const roof = (x, z) => {
+        ray.set(
+          m.group.children[0].localToWorld(new T.Vector3(x, 0.39, z)),
+          new T.Vector3(0, -1, 0),
+        )
+        const hit = ray.intersectObject(m.mesh, false)[0]
+        assert(
+          hit && Math.abs(hit.distance - 0.045) < 0.002,
+          m.level + ' missing roof ' + [x, z],
+        )
+      }
+      roof(x - 0.1 * dx, z - 0.1 * dz)
+      // Check the roof and walking boundary on both sides of shared walls.
+      for (let i = 0; i < p.length; i++) {
+        const [a, b] = p[i],
+          [u, v] = p.at(i - 1)
+        if (!walls.has([p[i], p.at(i - 1)].join('/'))) continue
+        const r = 0.003 / Math.hypot(u - a, v - b)
+        for (const t of [0.1, 0.5, 0.9]) {
+          const px = a + (u - a) * t + (v - b) * r,
+            pz = b + (v - b) * t - (u - a) * r
+          roof(px, pz)
+          assert(!m.clear(px, pz), m.level + ' gap at shared wall')
+        }
+      }
+      for (const [a, b] of p) {
+        for (const u of [-0.012, 0.012])
+          for (const v of [-0.012, 0.012])
+            if (room.contains(a + u, b + v)) roof(a + u, b + v)
+      }
     }
     for (const room of m.rooms) {
       const { x, z, yaw, scale } = room
@@ -741,7 +900,7 @@ for (const label of cuts) {
         check(!m.clear(p.x, p.z), 'walk through bag conveyor', p)
       }
     }
-    rooms += m.rooms.length
+    rooms += m.rooms.length + m.bathrooms.length
     if (m.level === 't4.l2') assert(!m.lounge)
     if (m.lounge) {
       assert.equal(
@@ -760,7 +919,10 @@ for (const label of cuts) {
         screened++
         for (const side of [-1, 1]) {
           const normal = { x: side * d.dz, z: -side * d.dx }
-          const start = { x: d.x + normal.x * 0.105, z: d.z + normal.z * 0.105 }
+          const start = {
+            x: d.x + normal.x * 0.105,
+            z: d.z + normal.z * 0.105,
+          }
           check(
             reach(m, start, null, normal),
             m.level + ' isolated screening entrance',
@@ -1068,7 +1230,8 @@ console.log({
 assert.equal(rows, 47)
 assert.equal(ticketDesks, 1)
 assert.equal(reclaimCount, 33)
-assert.equal(rooms, 176)
+// Jewel L3 has one shared entrance. Count compact fixtures separately.
+assert.equal(rooms, 196)
 assert.equal(screened, 70)
 assert.equal(flights, 496)
 assert.equal(

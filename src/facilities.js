@@ -11,6 +11,7 @@ export function lounges(
   support,
   clear,
   reserved,
+  entrances = [],
 ) {
   const gates = areas.filter((a) => a.kind === 'gate')
   const scanners = areas.filter((a) => a.kind === 'security')
@@ -27,7 +28,39 @@ export function lounges(
         Math.abs(u * p.dz - v * p.dx) < pad
       )
     })
+  // Turn the partition into the two jambs. The room stays on the gate side.
   function panel(a, b) {
+    const length = a.distanceTo(b)
+    if (length > 0.25)
+      for (const { at, yaw } of entrances) {
+        const [x, z] = at(0),
+          dx = (b.x - a.x) / length,
+          dz = (b.z - a.z) / length
+        const along = (x - a.x) * dx + (z - a.z) * dz
+        const gap = (x - a.x) * dz - (z - a.z) * dx
+        if (
+          along < 0.125 ||
+          length - along < 0.125 ||
+          Math.abs(gap) > 0.2 ||
+          Math.abs(dx * Math.sin(yaw) + dz * Math.cos(yaw)) > 0.08
+        )
+          continue
+        const side = dx * Math.cos(yaw) - dz * Math.sin(yaw) > 0 ? 1 : -1
+        const start = a.clone().lerp(b, (along - 0.112) / length)
+        const end = a.clone().lerp(b, (along + 0.112) / length)
+        const jamb = (t) => {
+          const [u, v] = at(t)
+          return V(u, 0, v)
+        }
+        segment(a, start.clone())
+        segment(start, jamb(-side * 0.112))
+        segment(jamb(side * 0.112), end.clone())
+        segment(end, b)
+        return
+      }
+    segment(a, b)
+  }
+  function segment(a, b) {
     const d = a.distanceTo(b)
     if (d < 0.008) return
     panels.push({
@@ -167,8 +200,132 @@ export function lounges(
   return { doors, panels, blocked }
 }
 
-// Point-only facilities use a compact open cutaway with a clear front.
-export function restrooms(k, points, fits) {
+export function roomEdges(p, contains) {
+  return p.map(([x, z], i) => {
+    const [a, b] = p[(i + 1) % p.length],
+      length = Math.hypot(a - x, b - z)
+    const c = (a - x) / length,
+      d = (b - z) / length
+    const sign = contains((x + a) / 2 - d * 0.005, (z + b) / 2 + c * 0.005)
+      ? -1
+      : 1
+    return {
+      length,
+      yaw: Math.atan2(-sign * d, sign * c),
+      at: (u, v = 0) => [x + c * u - sign * d * v, z + d * u + sign * c * v],
+    }
+  })
+}
+// Several service labels can share an entrance. Keep the recess open.
+export function fittedRooms(k, s, plans, points, inside) {
+  const result = []
+  const walls = new Set()
+  for (const plan of plans) {
+    const { labels, p, u } = plan
+    const pins = points.filter((q) =>
+      labels.some(([x, z]) => q.x === x && q.z === z),
+    )
+    const contains = (x, z) => inside(plan, x, z)
+    const edges = roomEdges(p, contains)
+    const edge = edges[plan.edge],
+      { yaw } = edge,
+      [x, z] = edge.at(u)
+    const color = pins.some((q) => q.kind === 'wc')
+      ? 0x438997
+      : pins.some((q) => /baby/i.test(q.title))
+        ? 0xc97c67
+        : 0x377888
+    s.plate(p, 0.311, 0.034, 0xe1f3f1)
+    function wall([a, b], [c, d]) {
+      // Adjacent rooms use one wall.
+      const key = [
+        [a, b],
+        [c, d],
+      ]
+        .map((p) => p.map((v) => v.toFixed(4)).join(','))
+        .sort()
+        .join('/')
+      if (walls.has(key)) return
+      walls.add(key)
+      k.line(color, V(a, 0.165, b), V(c, 0.165, d), 0.023, 0.31)
+    }
+    for (const e of edges) {
+      if (e !== edge) wall(e.at(0), e.at(e.length))
+      else {
+        for (const side of [-1, 1]) {
+          const t = u + side * 0.112
+          wall(e.at(side < 0 ? 0 : e.length), e.at(t))
+          wall(e.at(t), e.at(t, -0.16))
+        }
+        wall(e.at(u - 0.112, -0.16), e.at(u + 0.112, -0.16))
+      }
+    }
+    const sign = new Kit()
+    bathroomSign(sign, pins)
+    k.merge(sign, x - 0.26 * Math.sin(yaw), 0, z - 0.26 * Math.cos(yaw), yaw)
+    const entry = (a, b) => {
+      const dx = a - x,
+        dz = b - z
+      const depth = dx * Math.sin(yaw) + dz * Math.cos(yaw)
+      return (
+        depth > -0.112 &&
+        depth < 0.32 &&
+        Math.abs(dx * Math.cos(yaw) - dz * Math.sin(yaw)) < 0.083
+      )
+    }
+    result.push({ pins, p, x, z, yaw, contains, entry })
+  }
+  return result
+}
+
+function bathroomSign(m, pins) {
+  if (!pins.some((q) => q.kind === 'wc')) {
+    const baby = pins.some((q) => /baby/i.test(q.title))
+    m.box(baby ? 0xc97c67 : blue, 0, 0.368, 0.303, 0.156, 0.12, 0.032)
+    for (const side of [-1, 1]) {
+      const z = 0.303 + side * 0.018
+      m.ball(white, 0, 0.397, z, 0.028, 0.028, 0.009)
+      m.box(white, 0, 0.36, z, 0.027, 0.042, 0.006)
+      if (baby)
+        for (const dx of [-1, 1])
+          m.box(white, 0.022 * dx, 0.364, z, 0.014, 0.053, 0.006, 0, dx * 0.65)
+      else {
+        m.box(white, 0.023, 0.353, z, 0.062, 0.013, 0.006)
+        m.cyl(white, -0.015, 0.345, z, 0.05, 0.008, 0.05, 0, 0, pi / 2)
+      }
+    }
+    return
+  }
+  // Paired illuminated pictograms over a doorless vestibule. The
+  // symbols are raised on both faces, independent of font support.
+  for (const side of [-1, 1]) {
+    const cx = side * 0.059
+    m.box(side === 1 ? 0xd64177 : blue, cx, 0.368, 0.304, 0.116, 0.121, 0.032)
+    for (const face of [-1, 1]) {
+      const z = 0.304 + face * 0.018
+      m.ball(white, cx, 0.403, z, 0.021, 0.021, 0.009)
+      m.box(white, cx, 0.371, z, 0.022, 0.036, 0.005)
+      for (const sign of [-1, 1]) {
+        m.box(white, cx + sign * 0.008, 0.34, z, 0.009, 0.032, 0.005)
+        m.box(
+          white,
+          cx + sign * 0.017,
+          0.375,
+          z,
+          0.008,
+          0.029,
+          0.005,
+          0,
+          0,
+          sign * (side === 1 ? 0.34 : 0.05),
+        )
+      }
+      if (side === 1) m.cyl(white, cx, 0.361, z, 0.025, 0.031, 0.006)
+      if (side === 1) m.box(white, cx, 0.352, z, 0.041, 0.012, 0.006)
+    }
+  }
+}
+export function restrooms(k, points, open, fits) {
   const rooms = []
   for (const p of points.filter((p) => p.kind === 'wc')) {
     if (rooms.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.55)) continue
@@ -199,7 +356,19 @@ export function restrooms(k, points, fits) {
             ) ||
             !ok(0, 0.45) ||
             !ok(0, 0.31) ||
-            !ok(0, 0.2)
+            !ok(0, 0.2) ||
+            !Array.from(
+              { length: 14 },
+              (_, j) => 0.274 * scale + j * 0.02,
+            ).every(
+              (t) =>
+                open(x + t * s, z + t * c) &&
+                !rooms.some(
+                  (r) =>
+                    Math.abs(r.x - x - t * s) < r.rx + 0.05 &&
+                    Math.abs(r.z - z - t * c) < r.rz + 0.05,
+                ),
+            )
           )
             continue
           if (rooms.some((r) => Math.hypot(r.x - x, r.z - z) < 0.83 * scale))
@@ -209,6 +378,7 @@ export function restrooms(k, points, fits) {
             z,
             yaw,
             scale,
+            pins: [p],
             entry(px, pz) {
               const u = ((px - x) * c - (pz - z) * s) / scale
               const v = ((px - x) * s + (pz - z) * c) / scale
@@ -239,34 +409,7 @@ export function restrooms(k, points, fits) {
     }
     m.box(teal, 0, 0.164, 0.085, 0.334, 0.285, 0.024)
     m.box(white, 0, 0.311, 0.085, 0.344, 0.014, 0.03)
-    // Paired illuminated pictograms over a doorless vestibule. The
-    // symbols are raised on both faces, independent of font support.
-    for (const side of [-1, 1]) {
-      const cx = side * 0.059
-      m.box(side === 1 ? 0xd64177 : blue, cx, 0.368, 0.304, 0.116, 0.121, 0.032)
-      for (const face of [-1, 1]) {
-        const z = 0.304 + face * 0.018
-        m.ball(white, cx, 0.403, z, 0.021, 0.021, 0.009)
-        m.box(white, cx, 0.371, z, 0.022, 0.036, 0.005)
-        for (const sign of [-1, 1]) {
-          m.box(white, cx + sign * 0.008, 0.34, z, 0.009, 0.032, 0.005)
-          m.box(
-            white,
-            cx + sign * 0.017,
-            0.375,
-            z,
-            0.008,
-            0.029,
-            0.005,
-            0,
-            0,
-            sign * (side === 1 ? 0.34 : 0.05),
-          )
-        }
-        if (side === 1) m.cyl(white, cx, 0.361, z, 0.025, 0.031, 0.006)
-        if (side === 1) m.box(white, cx, 0.352, z, 0.041, 0.012, 0.006)
-      }
-    }
+    bathroomSign(m, [p])
     const resize = new T.Matrix4().makeScale(scale, 1, scale)
     for (const pieces of m.parts.values())
       for (const [mat] of pieces) mat.premultiply(resize)
