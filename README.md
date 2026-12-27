@@ -1,4 +1,4 @@
-# <img src="public/icon.svg" width="36" align="left" alt=""> Mini Changi Airport
+# <img src="public/icon.png" width="36" align="left" alt=""> Mini Changi Airport
 
 > Explore Singapore Changi Airport in 3D.
 
