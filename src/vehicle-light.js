@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { night } from './lighting.js'
+import { lampGrid, night } from './lighting.js'
 
 // Project the roof away from the closest lamp on this deck. Fade the
 // shadow at the edge of the same 3-unit pool used by lightPavement.
@@ -26,6 +26,7 @@ const size = 128,
   pitch = 6
 const cell = (x) => Math.floor(x / pitch) + size / 2
 export function vehicleLights(vehicles, lamps, aircraft = false) {
+  const posts = lampGrid(lamps)
   // Each beam spans at most 4x4 cells including the penumbra.
   const data = new Float32Array(
     (cells + size * Math.ceil((vehicles.length * 19) / size)) * 4,
@@ -61,7 +62,7 @@ export function vehicleLights(vehicles, lamps, aircraft = false) {
       const width = roll ? 1.85 : aircraft ? 1.17 : 0.36
       const shadow = aircraft
         ? [0, 0, 0]
-        : lampShadow(x, y, z, 0.18 * scale, lamps)
+        : lampShadow(x, y, z, 0.18 * scale, posts.at(x, z))
       const yaw = Math.atan2(direction.x, direction.z)
       const grade = aircraft
         ? 0

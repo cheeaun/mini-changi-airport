@@ -131,8 +131,8 @@ function shuttle() {
       k.cyl(dark, x, 0.09, z, 0.18, 0.06, 0.18, 0, pi / 2)
   return k.finish(false)
 }
-export function campus(fixtures) {
-  const field = airport(fixtures),
+export function campus(fixtures, prepareRoads, prepareShaders) {
+  const field = airport(fixtures, prepareRoads, prepareShaders),
     group = new T.Group(),
     cache = new Map()
   const bus = shuttle()

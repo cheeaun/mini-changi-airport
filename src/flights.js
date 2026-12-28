@@ -175,14 +175,18 @@ function shadowMask() {
           alpha[j * n + k] = 1 - alpha[j * n + k]
     }
   }
+  // Apply the same weights in two passes. Each row sum is at most 25.
+  const rows = new Uint8Array(n * n)
+  for (let j = 0; j < n; j++)
+    for (let i = 4; i < n - 4; i++)
+      for (let b = -4; b <= 4; b++)
+        rows[j * n + i] += alpha[j * n + i + b] * (5 - Math.abs(b))
   const data = new Uint8Array(n * n * 4)
   for (let j = 4; j < n - 4; j++)
     for (let i = 4; i < n - 4; i++) {
       let sum = 0
       for (let a = -4; a <= 4; a++)
-        for (let b = -4; b <= 4; b++)
-          sum +=
-            alpha[(j + a) * n + i + b] * (5 - Math.abs(a)) * (5 - Math.abs(b))
+        sum += rows[(j + a) * n + i] * (5 - Math.abs(a))
       data.set([255, 255, 255, Math.round((sum * 255) / 625)], (j * n + i) * 4)
     }
   const map = new T.DataTexture(data, n, n)
@@ -192,13 +196,13 @@ function shadowMask() {
   map.needsUpdate = true
   return map
 }
-const penumbra = shadowMask()
+let penumbra
 function aircraftShadow(group, plane) {
   const shadow = new T.Mesh(
     silhouette,
     new T.MeshBasicMaterial({
       color: 0x243549,
-      map: penumbra,
+      map: (penumbra ??= shadowMask()),
       transparent: true,
       depthWrite: false,
       side: T.DoubleSide,

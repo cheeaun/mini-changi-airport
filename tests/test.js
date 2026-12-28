@@ -11,7 +11,7 @@ import {
   skyPalette,
 } from '../src/lighting.js'
 import { mapLabels, panGlide, placeLabels, tapZoom } from '../src/map-input.js'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import carriers from '../data/airlines.json' with { type: 'json' }
 import { airline } from '../src/livery.js'
 import { levelFade, smooth, drawOutgoingLevel } from '../src/transition.js'
@@ -34,6 +34,8 @@ import {
   roads,
 } from '../src/roads.js'
 import assert from 'node:assert/strict'
+import { pack } from '../scripts/pack-paths.js'
+import { unpack, unpackPlans } from '../src/unpack-paths.js'
 import { T, V, Kit, jet, airframe, fitAirframe } from '../src/kit.js'
 import { campus, cuts } from '../src/campus.js'
 import {
@@ -45,6 +47,49 @@ import {
 } from '../src/inside.js'
 import map from '../data/geography.json' with { type: 'json' }
 import { airport, places, landmark } from '../src/airport.js'
+
+// The build packs every data file that gets smaller. Check the same
+// round trip here so a future file cannot change shape between builds.
+{
+  let source = 0,
+    packed = 0
+  const dir = new URL('../data/', import.meta.url)
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.json')) continue
+    const text = readFileSync(new URL(name, dir), 'utf8')
+    const value = JSON.parse(text)
+    const encoded = JSON.stringify(pack(value))
+    assert.deepEqual(unpack(JSON.parse(encoded)), value, name)
+    source += text.length
+    packed += encoded.length
+  }
+  assert(packed < source * 0.6, 'Packed data is not small enough')
+}
+
+// Search must work before the first visit to a floor. Keep its decoded
+// geometry for later visits, including exact coordinates and signed zero.
+{
+  const points = [
+    [-1.32, 0.0345],
+    [2.04, -5.6],
+  ]
+  const source = {
+    't1.l2': {
+      places: [['retail', '~Shop', -0, 1]],
+      areas: [['base', points]],
+    },
+    't2.l2': [[points]],
+  }
+  const plans = unpackPlans(JSON.parse(JSON.stringify(pack(source))))
+  const floor = plans['t1.l2']
+  assert.deepEqual(floor.places, source['t1.l2'].places)
+  assert(Object.getOwnPropertyDescriptor(floor, 'areas').get)
+  const areas = floor.areas
+  assert.equal(floor.areas, areas)
+  assert(Object.getOwnPropertyDescriptor(plans, 't2.l2').get)
+  assert.deepEqual(plans, source)
+  assert.deepEqual(Object.keys(plans), Object.keys(source))
+}
 
 // Labels use canvas textures. Navigation and geometry tests need no GPU.
 globalThis.document = {
@@ -1141,7 +1186,10 @@ console.log(
   // Equal-height anchors must keep their order through projection noise.
   for (const dy of [-1e-12, 0, 1e-12]) {
     const row = [0, 30, 60].map((x) => ({
-      x, y: 100 + (x === 30 ? dy : 0), half: 20, h: 24,
+      x,
+      y: 100 + (x === 30 ? dy : 0),
+      half: 20,
+      h: 24,
     }))
     placeLabels(row)
     assert.equal(row[1].x, 30)
@@ -1502,19 +1550,39 @@ console.log(
     assert(z - d / 2 >= 168 && z + d / 2 <= 168.41)
     // Keep the two wide food shop signs clear.
     if (partY < 0.41)
-      for (const [left, right] of [[28.17, 29.08], [29.18, 30.63]])
+      for (const [left, right] of [
+        [28.17, 29.08],
+        [29.18, 30.63],
+      ])
         assert(x + w / 2 <= left || x - w / 2 >= right)
   }
 }
 
-for (const level of ['Roof', 'L1', 'L2', 'L3', 'L4', 'L5', 'L1M', 'L2M', 'L3M', 'B1', 'B2', 'B3']) {
+for (const level of [
+  'Roof',
+  'L1',
+  'L2',
+  'L3',
+  'L4',
+  'L5',
+  'L1M',
+  'L2M',
+  'L3M',
+  'B1',
+  'B2',
+  'B3',
+]) {
   const id = level === 'Roof' ? '' : level.toLowerCase()
   const focus = { x: -36.736, y: -0.81, z: 100.1 }
   const hash = mapHash(focus, 101.25, -1.2, 0.7, level)
   const view = readHash(hash)
   assert.equal(view.level, level)
   assert.equal(view.span, 101.25)
-  for (const [key, value] of Object.entries({ ...focus, yaw: -1.2, pitch: 0.7 }))
+  for (const [key, value] of Object.entries({
+    ...focus,
+    yaw: -1.2,
+    pitch: 0.7,
+  }))
     assert.ok(Math.abs(view[key] - value) < 0.0001)
   assert.equal(mapHash(view, view.span, view.yaw, view.pitch, level), hash)
   const params = new URLSearchParams(hash.slice(1))
@@ -1525,7 +1593,10 @@ for (const level of ['Roof', 'L1', 'L2', 'L3', 'L4', 'L5', 'L1M', 'L2M', 'L3M', 
   assert.deepEqual(readHash(hash.toUpperCase()), view)
   const extra = `#mode=Test&level=${id}&view=${code}`
   assert.deepEqual(readHash(extra), view)
-  assert.equal(mapHash(focus, 101.25, -1.2, 0.7, level, extra), hash + '&mode=Test')
+  assert.equal(
+    mapHash(focus, 101.25, -1.2, 0.7, level, extra),
+    hash + '&mode=Test',
+  )
   assert.equal(readHash(`#view=${code}&level=99`), undefined)
   assert.equal(readHash(`#view=${code.slice(1)}`), undefined)
 }

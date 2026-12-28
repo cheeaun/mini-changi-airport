@@ -37,6 +37,8 @@ Open the local URL that Vite shows. Live aircraft positions need internet access
 | `npm test` | Check the model and test the flight feed offline. |
 | `npm run test:live` | Request one live aircraft report from adsb.lol. |
 | `npm run test:night:render` | Check WebGL output and controls in Chrome. |
+| `node tests/startup.js` | Build first. Measure five cold loads in Chrome at desktop and phone widths. Add `--night` for 9 pm, `--no-worker` to test the fallback, and `--budget=900` to fail above 900 ms. Add a previous build directory to compare results and screenshots. |
+| `node tests/runtime.js` | Build first. Measure idle, drag and first floor open work in Chrome. Add a previous build directory to compare results. |
 | `npm run test:map` | Test the map tools with Python and uv. |
 | `npm run map -- verify` | Compare the saved map with the model. |
 

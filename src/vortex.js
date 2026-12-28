@@ -266,6 +266,11 @@ export function rainVortex(kit, anim, resources, level, exterior = false) {
       a = (2 * pi * (i + (j % 2) * 0.5)) / vortexRim.segments
     return V(cos(a) * r, y, sin(a) * r)
   }
+  const paneColors = (
+    exterior
+      ? [0x4587aa, 0x5e9fbc, 0x6094b7, 0x77afc3]
+      : [0x73cde0, 0x5aa7ce, 0xb8e9f1, 0x88d3eb]
+  ).map((tint) => new T.Color(tint))
   for (let j = 0; j < rows.length - 1; j++)
     for (let i = 0; i < vortexRim.segments; i++) {
       const a = pane(i, j),
@@ -273,16 +278,10 @@ export function rainVortex(kit, anim, resources, level, exterior = false) {
         c = pane(i, j + 1),
         d = pane(i + 1, j + 1)
       const tri = j % 2 ? [a, b, d, a, d, c] : [a, b, c, b, d, c]
-      const col = new T.Color(
-        pick(
-          exterior
-            ? [0x4587aa, 0x5e9fbc, 0x6094b7, 0x77afc3]
-            : [0x73cde0, 0x5aa7ce, 0xb8e9f1, 0x88d3eb],
-        ),
-      )
+      const col = pick(paneColors)
       tri.forEach((v) => {
         pos.push(...v)
-        colors.push(...col.toArray())
+        colors.push(col.r, col.g, col.b)
       })
       for (const [u, v] of [[a, b], [a, c], j % 2 ? [a, d] : [b, c]])
         k.line(0xe4faff, u, v, 0.021)

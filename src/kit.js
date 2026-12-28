@@ -1,4 +1,9 @@
-import { castContrast, Illuminated, hallLight, gardenLight } from './lighting.js'
+import {
+  castContrast,
+  Illuminated,
+  hallLight,
+  gardenLight,
+} from './lighting.js'
 import { painted } from './livery.js'
 import { schemes } from './paint.js'
 import * as T from 'three'
@@ -64,6 +69,13 @@ function glowing(g, emission) {
 }
 const surface = new T.PlaneGeometry().rotateX(-Math.PI / 2)
 const dummy = new T.Object3D()
+const palette = new Map()
+function paintColor(c) {
+  if (c?.isColor) return c
+  if (typeof c !== 'number') return new T.Color(c)
+  if (!palette.has(c)) palette.set(c, new T.Color(c))
+  return palette.get(c)
+}
 export class Kit {
   constructor() {
     this.parts = new Map()
@@ -74,11 +86,13 @@ export class Kit {
     dummy.position.set(x, y, z)
     dummy.rotation.set(rx, ry, rz, 'YXZ')
     dummy.scale.set(w, h, d)
-    dummy.updateMatrix()
+    const matrix = new T.Matrix4().compose(
+      dummy.position,
+      dummy.quaternion,
+      dummy.scale,
+    )
     if (!this.parts.has(g)) this.parts.set(g, [])
-    this.parts
-      .get(g)
-      .push([dummy.matrix.clone(), c?.isColor ? c : new T.Color(c)])
+    this.parts.get(g).push([matrix, paintColor(c)])
   }
   box(...a) {
     this.put(cube, ...a)
@@ -144,16 +158,15 @@ export class Kit {
       // A single airport-wide instance buffer stays in the frustum even at
       // traveller scale. Bin dense meshes so Three can cull distant halls.
       const cells = new Map()
-      for (const part of parts) {
-        const m = part[0].elements
-        const size = parts.length > 12000 ? 26 : 14
-        const key =
-          parts.length < 480
-            ? 0
-            : Math.floor(m[12] / size) * 1024 + Math.floor(m[14] / size)
-        if (!cells.has(key)) cells.set(key, [])
-        cells.get(key).push(part)
-      }
+      if (parts.length < 480) cells.set(0, parts)
+      else
+        for (const part of parts) {
+          const m = part[0].elements
+          const size = parts.length > 12000 ? 26 : 14
+          const key = Math.floor(m[12] / size) * 1024 + Math.floor(m[14] / size)
+          if (!cells.has(key)) cells.set(key, [])
+          cells.get(key).push(part)
+        }
       for (const parts of cells.values()) {
         let mesh = new T.InstancedMesh(
           geo,

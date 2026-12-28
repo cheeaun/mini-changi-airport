@@ -2,7 +2,13 @@ import { wallpaper, mapImage } from './share-image.js'
 import { mapHash, readHash } from './map-hash.js'
 import { exhibits } from './connector.js'
 import { feedback } from './feedback.js'
-import { sunlight, setSun, skyPalette } from './lighting.js'
+import {
+  lightMaterials,
+  night,
+  sunlight,
+  setSun,
+  skyPalette,
+} from './lighting.js'
 import {
   mapLabels,
   panGlide,
@@ -20,8 +26,9 @@ import { cutaway } from './xray.js'
 import { T, V, pi, cos, sin } from './kit.js'
 import { places, floorContext, landmark, bearing } from './airport.js'
 import { guide } from './guide.js'
-import { campus, cuts } from './campus.js'
-import { levels, levelName, markerPosition } from './inside.js'
+import { buildCampus } from './build-campus.js'
+import { cuts } from './campus.js'
+import { levels, levelName, markerPosition, loadFloorData } from './inside.js'
 const $ = (id) => document.getElementById(id)
 const icons = {
   share: 'M12 15V2m-5 5 5-5 5 5M6 10H4v11h16V10h-2',
@@ -59,6 +66,8 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
 renderer.shadowMap.autoUpdate = false
+// Skip shader log reads on the first use in the production build.
+renderer.debug.checkShaderErrors = import.meta.env.DEV
 let scene = new T.Scene(),
   camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 900)
 const sky = new T.HemisphereLight()
@@ -80,8 +89,42 @@ sun.shadow.normalBias = 0.075
 sun.shadow.radius = 3.5
 let xray = true
 const drawLower = cutaway(renderer)
-const world = campus()
+const prepared = new WeakSet()
+const warmups = []
+const initialLight = sunlight(Date.now(), bearing)
+setSun(initialLight)
+sun.shadow.autoUpdate = initialLight.direct > 0
+// Start shader compilation once for each visible material.
+// Leave the meshes in their original groups.
+function prepareShaders(...groups) {
+  const samples = new T.Group()
+  for (const group of groups)
+    group.traverseVisible((object) => {
+      if (!object.material || !object.material.visible) return
+      if (prepared.has(object.material)) return
+      // Give the worker time to supply the real pavement normals.
+      if (object.isMesh && !object.geometry.attributes.normal) return
+      if (initialLight.night === 0 && object.material.uniforms?.night === night)
+        return
+      prepared.add(object.material)
+      samples.children.push(object)
+    })
+  if (!samples.children.length) return
+  try {
+    if (renderer.compileAsync) {
+      warmups.push(
+        renderer.compileAsync(samples, camera, scene).catch(() => {}),
+      )
+    } else renderer.compile(samples, camera, scene)
+  } catch {}
+}
+const building = buildCampus(prepareShaders)
+const world = await building
+renderer.setSize(innerWidth, innerHeight)
 scene.add(world.group, sun.target)
+// Keep each field's own floor and show settings when daylight hides its glow.
+for (const material of lightMaterials) material.visible = initialLight.night > 0
+if (!world.group.userData.shadersPrepared) prepareShaders(world.group)
 const target = V(),
   focus = V(),
   shadowAt = V()
@@ -145,9 +188,9 @@ function visitConnector(p) {
   zoom = outdoorSpan() / fit(p.span)
 }
 const indoor = guide(
-  (p) => {
+  async (p) => {
     if (p.level === 'outdoors') return visitConnector(p)
-    slice(levelName(p.level))
+    await slice(levelName(p.level))
     const { x, z } = markerPosition(p, world.decks[p.index])
     target.set(x, world.y + 0.15, z)
     zoom = outdoorSpan() / fit(p.kind === 'fun' ? 9 : 5.6)
@@ -202,8 +245,25 @@ function refresh() {
     b.setAttribute('aria-pressed', String(current))
   }
 }
-function slice(label) {
+let floorLoad
+function preloadFloors() {
+  if (!floorLoad)
+    floorLoad = loadFloorData().catch((error) => {
+      floorLoad = null
+      throw error
+    })
+  return floorLoad
+}
+async function slice(label) {
   if (!$('airpanel').hidden) closeTracking()
+  if (label !== 'Roof') {
+    try {
+      await preloadFloors()
+    } catch {
+      toast('Floor plans did not load')
+      return
+    }
+  }
   if (!reduced && !walking && span && world.cut !== label)
     fade.capture(
       () => drawOutgoingLevel(scene, world, renderer, camera),
@@ -217,9 +277,9 @@ function slice(label) {
   target.y += world.y - lastHeight
   refresh()
 }
-function visit(i) {
+async function visit(i) {
   if (drop) return
-  if (!world.decks[i]) slice(i === 4 ? 'L1' : i === 5 ? 'L3' : 'L2')
+  if (!world.decks[i]) await slice(i === 4 ? 'L1' : i === 5 ? 'L3' : 'L2')
   else indoor.clear()
   const [, x, , z] = places[i]
   const m = world.decks[i]
@@ -249,7 +309,7 @@ for (const l of cuts) {
     .filter((f) => levelName(f) === l)
     .map((f) => f.split('.')[0].toUpperCase())
   b.title = l === 'Roof' ? 'Show roofs' : l + ' · ' + sites.join(', ')
-  b.onclick = () => {
+  b.onclick = async () => {
     if (walking) {
       if (l === world.cut) return
       const r = world.rides().find((r) => levelName(r.q.level) === l)
@@ -261,7 +321,7 @@ for (const l of cuts) {
       stop()
     }
     if (l === 'Roof' && drop) stop()
-    slice(l)
+    await slice(l)
     toast(l === 'Roof' ? 'Roofs shown' : 'Viewing ' + l)
     if (l !== 'Roof' && span > 200) {
       // Keep the current heading. Frame the relevant hall for one-site levels.
@@ -814,7 +874,12 @@ function stop() {
   target.y = world.y
   renderer.shadowMap.needsUpdate = true
 }
-$('person').onclick = () => {
+$('levels').addEventListener(
+  'pointerenter',
+  () => preloadFloors().catch(() => {}),
+  { once: true },
+)
+$('person').onclick = async () => {
   closeTracking()
   if (walking || drop) {
     stop()
@@ -826,7 +891,7 @@ $('person').onclick = () => {
   )
     return
   if (world.cut === 'Roof') {
-    slice('L2')
+    await slice('L2')
     if (span > 160) {
       target.set(-4, world.y, -49)
       zoom = outdoorSpan() / fit(95)
@@ -893,11 +958,15 @@ window.onkeydown = (e) => {
 }
 window.onkeyup = (e) => keys.delete(e.key.toLowerCase())
 window.onblur = () => keys.clear()
+let resizing = 0
 window.onresize = () => {
   fade.finish()
-  renderer.setSize(innerWidth, innerHeight)
+  if (resizing) return
+  resizing = requestAnimationFrame(() => {
+    resizing = 0
+    renderer.setSize(innerWidth, innerHeight)
+  })
 }
-window.onresize()
 
 let before = performance.now(),
   time = 0,
@@ -971,9 +1040,10 @@ function drawScene(clock, paused, dt, speed) {
     renderer.autoClear = true
   }
 }
-let lastBuilding, lastCut
+let lastBuilding, lastCut, pausedAt, pausedRevision
 function render(now) {
   if (
+    lastMinute !== -1 &&
     now - before < 1000 / 45 &&
     !walking &&
     !fade.active &&
@@ -983,17 +1053,21 @@ function render(now) {
     requestAnimationFrame(render)
     return
   }
-  let dt = Math.min(0.1, (now - before) * 0.001)
+  let dt = T.MathUtils.clamp((now - before) * 0.001, 0, 0.1)
   viewInput = false
   before = now
   const { paused, speed, timestamp } = simulation
   const clock = singaporeMinutes(timestamp)
   if (!paused) time += dt * speed
   let minute = Math.floor(timestamp / 60000)
-  if (minute !== lastMinute) {
+  const newMinute = minute !== lastMinute
+  if (newMinute) {
     lastMinute = minute
     const light = sunlight(timestamp, bearing)
     setSun(light)
+    // With no direct sunlight, the shadow map has no effect on the scene.
+    sun.shadow.autoUpdate = light.direct > 0
+    for (const material of lightMaterials) material.visible = light.night > 0
     const palette = skyPalette(light)
     sky.color.copy(palette.sky)
     sky.groundColor.copy(palette.ground)
@@ -1013,6 +1087,45 @@ function render(now) {
       ':' +
       String(Math.floor(clock) % 60).padStart(2, '0') +
       ' <b>SGT</b>'
+  }
+  // A paused, static view needs no more work. Keep only a cheap RAF check
+  // so a later input, floor change or live report can wake the scene.
+  const idleState = [
+    revision,
+    live.count,
+    fade.active,
+    span,
+    walking,
+    drop,
+    world.avatar.rotation.y,
+    viewYaw,
+    viewPitch,
+    zoom,
+    innerWidth,
+    innerHeight,
+    labels,
+    ...focus,
+  ].join('/')
+  if (
+    paused &&
+    !newMinute &&
+    !walking &&
+    !drop &&
+    !fade.active &&
+    !viewInput &&
+    !zooming &&
+    !mode &&
+    !selected &&
+    $('airpanel').hidden &&
+    live.count === 0 &&
+    !capture &&
+    !renderer.shadowMap.needsUpdate &&
+    revision === pausedRevision &&
+    focus.equals(target) &&
+    lastView === idleState
+  ) {
+    requestAnimationFrame(render)
+    return
   }
   const here = !walking && span < 72 ? floorContext(focus) : -1
   if (here !== lastBuilding || world.cut !== lastCut) {
@@ -1126,15 +1239,27 @@ function render(now) {
     showLive && !walking && !drop,
     world.field.group.position.y,
   )
-  world.update(
-    time,
-    clock,
-    paused ? 0 : dt,
-    focus,
-    span,
-    speed,
-    timestamp / 1000,
-  )
+  // Keep live reports and camera controls active when the clock stops.
+  // Update the model again when the time, floor or traveller changes.
+  if (
+    !paused ||
+    walking ||
+    fade.active ||
+    timestamp !== pausedAt ||
+    revision !== pausedRevision
+  ) {
+    world.update(
+      time,
+      clock,
+      paused ? 0 : dt,
+      focus,
+      span,
+      speed,
+      timestamp / 1000,
+    )
+    pausedAt = paused && !walking ? timestamp : undefined
+    pausedRevision = revision
+  }
   let aspect = innerWidth / innerHeight
   airView(e)
   let dest = outdoorSpan() / zoom
@@ -1288,14 +1413,14 @@ function render(now) {
   requestAnimationFrame(render)
 }
 
-function restoreView() {
+async function restoreView() {
   const view = readHash(location.hash)
   if (!view && location.hash) return
   closeTracking()
   if (!view) reset()
   else {
     if (walking || drop) stop()
-    if (world.cut !== view.level) slice(view.level)
+    if (world.cut !== view.level) await slice(view.level)
     target.set(view.x, view.y, view.z)
     yaw = view.yaw
     pitch = view.pitch
@@ -1429,6 +1554,13 @@ function syncHash(now) {
   const hash = currentHash()
   if (location.hash !== hash) history.replaceState(history.state, '', hash)
 }
-if (location.hash) restoreView()
+// Wait for the links started during model assembly. Do not hold the page
+// forever when a driver never reports a program as ready.
+await Promise.race([
+  Promise.all(warmups),
+  new Promise((resolve) => setTimeout(resolve, 3000)),
+])
+if (location.hash) await restoreView()
 window.addEventListener('hashchange', restoreView)
 requestAnimationFrame(render)
+setTimeout(() => preloadFloors().catch(() => {}), 1200)

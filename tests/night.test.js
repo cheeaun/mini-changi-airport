@@ -1,11 +1,18 @@
 import { aircraftFixtures } from './aircraft-fixtures.js'
 import assert from 'node:assert/strict'
 import { T } from '../src/kit.js'
-import { night, Illuminated, setSun, sunlight } from '../src/lighting.js'
+import {
+  night,
+  Illuminated,
+  setSun,
+  sunlight,
+  lampGrid,
+} from '../src/lighting.js'
 import { runwayDistance } from '../src/roads.js'
 import { nearTaxiway } from '../src/landscape.js'
 import map from '../data/geography.json' with { type: 'json' }
 import { airport } from '../src/airport.js'
+import { sheltered } from '../src/pavement.js'
 
 globalThis.document = {
   createElement: () => ({
@@ -264,6 +271,10 @@ assert(beamCount(indoor) > 500 && beamCount(named('Skytrain')) > 100)
 for (const pavement of surfaces) {
   const a = pavement.geometry.attributes.canopy
   assert(a.array.includes(1) && a.array.includes(0))
+  // Check the cached canopy cells against independent lookups.
+  const p = pavement.geometry.attributes.position
+  for (let i = 0; i < p.count; i++)
+    assert.equal(a.getX(i), Number(sheltered(p.getX(i), p.getY(i), p.getZ(i))))
 }
 const { lampShadow } = await import('../src/vehicle-light.js')
 const post = [1, 1.42, 0],
@@ -272,6 +283,26 @@ const [dx, dz, opacity] = lampShadow(0, 0.23, 0, 0.18, [post, upper])
 assert(Math.abs(dx + 0.18 / 1.01) < 1e-6 && dz === 0 && opacity > 0.5)
 assert.deepEqual(lampShadow(0, 0.23, 0, 0.18, [upper]), [0, 0, 0])
 assert.deepEqual(lampShadow(4, 0.23, 0, 0.18, [post]), [0, 0, 0])
+// Compare the grid with a full search on both sides of each cell boundary.
+const posts = root
+  .getObjectsByProperty('name', 'Street lighting')
+  .flatMap((o) => {
+    const p = o.geometry.attributes.position
+    return Array.from({ length: p.count }, (_, i) => [
+      p.getX(i),
+      p.getY(i),
+      p.getZ(i),
+    ])
+  })
+const nearby = lampGrid(posts)
+for (const [x, h, z] of posts) {
+  const edge = Math.round(x / 3) * 3
+  for (const u of [edge - 0.001, edge, edge + 0.001])
+    assert.deepEqual(
+      lampShadow(u, h - 1.19, z, 0.18, nearby.at(u, z)),
+      lampShadow(u, h - 1.19, z, 0.18, posts),
+    )
+}
 const grid = (mesh) => {
   const { uniforms, fragmentShader } = compile(mesh)
   assert.equal(uniforms.beamNight, night)

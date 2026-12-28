@@ -1,3 +1,5 @@
+import { vergeMesh } from './verges.js'
+import { faceNormals } from './pavement.js'
 import { path as connector, pathWidth } from './connector.js'
 import { t2Walk } from './frontage.js'
 import { castContrast } from './lighting.js'
@@ -71,21 +73,21 @@ function pathVerge(positions, line, width) {
 // Exclude the verges from basement views using the road stencil.
 function roadside() {
   const positions = []
-  for (const rings of verges) {
-    const path = rings.map((r) => r.map(([x, z]) => new T.Vector2(x, z)))
-    const flat = rings.flat()
-    for (const face of T.ShapeUtils.triangulateShape(path[0], path.slice(1))) {
-      for (const i of face.reverse()) {
-        const [x, z, weight] = flat[i]
-        positions.push(x, (heights.L1 - 0.013) * weight - 0.005, z)
-      }
+  const { points, indices } = vergeMesh(verges)
+  for (let i = 0; i < indices.length; i += 3) {
+    for (let j = i + 2; j >= i; j--) {
+      const [x, z, weight] = points[indices[j]]
+      positions.push(x, (heights.L1 - 0.013) * weight - 0.005, z)
     }
   }
   pathVerge(positions, connector.slice(0, -2), pathWidth)
   pathVerge(positions, t2Walk, () => 0.22)
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-  g.computeVertexNormals()
+  g.setAttribute(
+    'normal',
+    new T.BufferAttribute(faceNormals(g.attributes.position.array), 3),
+  )
   const mesh = new T.Mesh(
     g,
     new T.MeshStandardMaterial({ color: 0x95cc78, roughness: 1 }),

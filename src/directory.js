@@ -24,6 +24,11 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 function pairedStairs() {
   const stops = directory.filter((p) => p.kind === 'stairs')
   const links = new Map(stops.map((p) => [p, []]))
+  const byLevel = new Map()
+  for (const p of stops) {
+    if (!byLevel.has(p.level)) byLevel.set(p.level, [])
+    byLevel.get(p.level).push(p)
+  }
   function connect(p, q) {
     for (const [a, b] of [
       [p, q],
@@ -45,10 +50,16 @@ function pairedStairs() {
     const adjacent = [deck[i - 1], deck[i + 1]].filter(Boolean)
     if (p.level === 't4.l1') adjacent.push('t4.l2')
     for (const dest of adjacent) {
-      const q = stops
-        .filter((q) => q.level === dest)
-        .sort((a, b) => distance(a, p) - distance(b, p))[0]
-      if (q && distance(p, q) < (p.index === 0 ? 2.82 : 2.05)) connect(p, q)
+      let nearest,
+        best = p.index === 0 ? 2.82 : 2.05
+      for (const q of byLevel.get(dest) ?? []) {
+        const d = distance(p, q)
+        if (d < best) {
+          best = d
+          nearest = q
+        }
+      }
+      if (nearest) connect(p, nearest)
     }
   }
   for (const p of stops) {

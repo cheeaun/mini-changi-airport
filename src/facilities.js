@@ -1,4 +1,5 @@
 import { T, Kit, white, dark, blue, gold, pi, V, vehicle } from './kit.js'
+import { spatialGrid } from './spatial.js'
 
 // A gate polygon can include the checkpoint or end at its entrance.
 // Look for a stretch with clear floor on both sides, nearest the scanners.
@@ -17,8 +18,9 @@ export function lounges(
   const scanners = areas.filter((a) => a.kind === 'security')
   const doors = [],
     panels = []
+  const panelGrid = spatialGrid(2)
   const blocked = (x, z, pad = 0.036) =>
-    panels.some((p) => {
+    panelGrid.at(x, z).some((p) => {
       const u = x - p.x,
         v = z - p.z
       return (
@@ -63,13 +65,15 @@ export function lounges(
   function segment(a, b) {
     const d = a.distanceTo(b)
     if (d < 0.008) return
-    panels.push({
+    const panel = {
       x: (a.x + b.x) / 2,
       z: (a.z + b.z) / 2,
       r: d / 2,
       dx: (a.x - b.x) / d,
       dz: (a.z - b.z) / d,
-    })
+    }
+    panels.push(panel)
+    panelGrid.around(panel, panel.x, panel.z, panel.r + 0.3)
     glass.line(0x75bed0, a.setY(0.169), b.setY(0.169), 0.014, 0.31)
     for (const [y, h, tint] of [
       [0.025, 0.028, 0x648797],

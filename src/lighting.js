@@ -1,3 +1,4 @@
+export { lampGrid } from './pavement.js'
 import SunCalc from 'suncalc'
 import * as T from 'three'
 
@@ -40,39 +41,48 @@ export class Illuminated extends T.MeshStandardMaterial {
   }
 }
 
+// Many fields share the same small set of lamp colors.
+const tints = new Map()
+// A field is visible only when its glow can be seen. Track every field so
+// a change of daylight does not need a full scene traversal.
+export const lightMaterials = new Set()
+function tint(value) {
+  if (typeof value !== 'number' && typeof value !== 'string')
+    return new T.Color(value)
+  let color = tints.get(value)
+  if (!color) tints.set(value, (color = new T.Color(value)))
+  return color
+}
+
 // Batch the soft light around fixtures without a scene light per bulb.
 // World-space diameters shrink with zoom, leaving a small core at map scale.
 export function lightField(points, name, directional = false, diffuse = false) {
   const g = new T.BufferGeometry()
-  g.setAttribute(
-    'position',
-    new T.Float32BufferAttribute(
-      points.flatMap(([x, y, z]) => [x, y, z]),
-      3,
-    ),
-  )
-  g.setAttribute(
-    'color',
-    new T.Float32BufferAttribute(
-      points.flatMap((p) => new T.Color(p[3]).toArray()),
-      3,
-    ),
-  )
-  g.setAttribute(
-    'diameter',
-    new T.Float32BufferAttribute(
-      points.map((p) => p[4]),
-      1,
-    ),
-  )
-  if (directional)
-    g.setAttribute(
-      'reverseTint',
-      new T.Float32BufferAttribute(
-        points.flatMap((p) => new T.Color(p[5]).toArray()),
-        3,
-      ),
-    )
+  const positions = new Float32Array(points.length * 3)
+  const colors = new Float32Array(positions.length)
+  const diameters = new Float32Array(points.length)
+  const reverse = directional ? new Float32Array(positions.length) : null
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]
+    positions[i * 3] = p[0]
+    positions[i * 3 + 1] = p[1]
+    positions[i * 3 + 2] = p[2]
+    const color = tint(p[3])
+    colors[i * 3] = color.r
+    colors[i * 3 + 1] = color.g
+    colors[i * 3 + 2] = color.b
+    diameters[i] = p[4]
+    if (reverse) {
+      const back = tint(p[5])
+      reverse[i * 3] = back.r
+      reverse[i * 3 + 1] = back.g
+      reverse[i * 3 + 2] = back.b
+    }
+  }
+  g.setAttribute('position', new T.BufferAttribute(positions, 3))
+  g.setAttribute('color', new T.BufferAttribute(colors, 3))
+  g.setAttribute('diameter', new T.BufferAttribute(diameters, 1))
+  if (reverse) g.setAttribute('reverseTint', new T.BufferAttribute(reverse, 3))
   const viewport = new T.Vector4()
   const material = new T.ShaderMaterial({
     defines: directional
@@ -121,6 +131,7 @@ export function lightField(points, name, directional = false, diffuse = false) {
       #include <colorspace_fragment>
     }`,
   })
+  lightMaterials.add(material)
   const field = new T.Points(g, material)
   field.name = name
   field.onBeforeRender = (renderer) => {
@@ -160,6 +171,7 @@ export function setSun(light) {
   golden.value = light.warmth ?? 0
   shade.value = Math.sqrt(light.direct) * (0.16 + 0.38 * golden.value)
   night.value = light.night
+  for (const material of lightMaterials) material.visible = night.value > 0
   solar.direction.copy(light.direction)
   solar.direct = light.direct
 }
@@ -170,39 +182,12 @@ export function shadowOffset(h) {
     .setY(0)
 }
 
-// Bake lamp falloff onto the existing road vertices. Index by deck and
-// local cell so an overpass cannot light the carriageway beneath it.
-export function lightPavement(mesh, lamps, sheltered) {
-  const grid = new Map()
-  for (const p of lamps) {
-    const i = Math.floor(p[0] / 3),
-      j = Math.floor(p[2] / 3)
-    for (let x = i - 1; x <= i + 1; x++)
-      for (let z = j - 1; z <= j + 1; z++) {
-        const key = x * 1024 + z
-        if (!grid.has(key)) grid.set(key, [])
-        grid.get(key).push(p)
-      }
-  }
-  const pos = mesh.geometry.attributes.position
-  const pool = new Float32Array(pos.count),
-    cover = new Float32Array(pos.count)
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i),
-      y = pos.getY(i),
-      z = pos.getZ(i)
-    if (sheltered(x, y, z)) cover[i] = 1
-    const nearby = grid.get(Math.floor(x / 3) * 1024 + Math.floor(z / 3))
-    if (!nearby) continue
-    for (const [u, h, v] of nearby) {
-      const d2 = (x - u) ** 2 + (z - v) ** 2
-      if (d2 < 9 && Math.abs(h - y - 1.19) < 0.32)
-        pool[i] = Math.max(pool[i], (1 - d2 / 9) ** 3)
-    }
-  }
-  mesh.geometry.setAttribute('canopy', new T.BufferAttribute(cover, 1))
-  mesh.geometry.setAttribute('lampPool', new T.BufferAttribute(pool, 1))
+export function lightPavement(mesh) {
+  const applyColors = mesh.material.onBeforeCompile
+  const key = mesh.material.customProgramCacheKey()
+  mesh.material.customProgramCacheKey = () => 'lit/' + key
   mesh.material.onBeforeCompile = (s) => {
+    applyColors(s)
     castContrast(s)
     s.uniforms.night = night
     s.vertexShader =

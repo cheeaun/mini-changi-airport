@@ -1,3 +1,4 @@
+import { packedPaths } from './scripts/pack-paths.js'
 import { gateCache } from './src/gate-cache.js'
 import { airspaceRelay } from './src/airspace-relay.js'
 
@@ -30,19 +31,27 @@ export default {
           groups: [
             { name: 'three-core', test: /\/three\/build\/three\.core\.js$/ },
             { name: 'webgl', test: /\/three\/build\/three\.module\.js$/ },
-            { name: 'outlines', test: /\/data\/outlines\.json$/ },
+            {
+              name: 'outlines',
+              test: /\/data\/(outlines|slabs)\.json$/,
+            },
             { name: 'floors', test: /\/data\/floors\.json$/ },
+            { name: 'floor-areas', test: /changi-floor-areas/ },
             {
               name: 'terrain',
               test: /\/data\/(geography|verges|details)\.json$/,
             },
-            { name: 'model', test: /\/data\/.*\.json$/ },
+            {
+              name: 'model',
+              test: /\/(data\/.*\.json|src\/unpack-paths\.js)$/,
+            },
           ],
         },
       },
     },
   },
   plugins: [
+    packedPaths(),
     {
       name: 'changi-airspace',
       configureServer: install,

@@ -1,9 +1,20 @@
+import { spatialGrid } from './spatial.js'
 import survey from '../data/lamps.json' with { type: 'json' }
 import { lightField, lightPavement } from './lighting.js'
-import { porticos, alongKerb, jewelCrossings } from './frontage.js'
+import { faceNormals, sheltered, pavement } from './pavement.js'
+import { jewelCrossings } from './frontage.js'
 import { shopSigns } from './shops.js'
 import { parking } from './t3.js'
 import { boundary } from './edges.js'
+import {
+  clipEdges,
+  edgeTints,
+  finishDecks,
+  roadIndex,
+  drawEdges,
+  recordFaces,
+  triangles,
+} from './road-edges.js'
 import { heights } from './grade.js'
 import { lit, vehicle, T, V, Kit, white, dark, blue, gold } from './kit.js'
 import map from '../data/geography.json' with { type: 'json' }
@@ -234,11 +245,57 @@ function profile(l, d) {
       ? -Math.min(1.42, d * 0.19)
       : 0
 }
+// Clamp path parameters. A distance computed from a rounded length can
+// be one ULP past the end of the path.
+class RoadPath extends T.CurvePath {
+  getPoint(t, target) {
+    return super.getPoint(T.MathUtils.clamp(t, 0, 1), target)
+  }
+}
+// A straight segment needs no distance table. The direct distance differs
+// from the old sample sum only in the last bits, below the road tolerances.
+class RoadLine extends T.LineCurve3 {
+  getLength() {
+    if (this.length === undefined || this.needsUpdate) {
+      this.length = this.v1.distanceTo(this.v2)
+      this.needsUpdate = false
+    }
+    return this.length
+  }
+  // A line is already uniform in arc length. Do not build a table for
+  // each straight segment when CurvePath samples the road.
+  getPointAt(t, target) {
+    return this.getPoint(t, target)
+  }
+  getTangentAt(t, target = new T.Vector3()) {
+    return target.subVectors(this.v2, this.v1).normalize()
+  }
+}
+// Reuse the sample points while building the distance table for a bend.
+class RoadBend extends T.QuadraticBezierCurve3 {
+  getLengths(divisions = this.arcLengthDivisions) {
+    if (this.cacheArcLengths?.length === divisions + 1 && !this.needsUpdate)
+      return this.cacheArcLengths
+    const previous = this.getPoint(0),
+      current = V()
+    const lengths = [0]
+    let length = 0
+    for (let i = 1; i <= divisions; i++) {
+      this.getPoint(i / divisions, current)
+      length += current.distanceTo(previous)
+      lengths.push(length)
+      previous.copy(current)
+    }
+    this.needsUpdate = false
+    this.cacheArcLengths = lengths
+    return lengths
+  }
+}
 // Incoming and outgoing tangent points lie on the same elevation profile
 // as the straight run. Interpolating only between waypoint heights introduces
 // a kink on long bridge ramps where the deck levels off before the bend.
 export function roadCurve(pts, layer, base = heights.L1, rounding = 0.43) {
-  const path = new T.CurvePath()
+  const path = new RoadPath()
   const corner = pts.map((q, i) =>
     i && i < pts.length - 1
       ? Math.min(
@@ -271,12 +328,12 @@ export function roadCurve(pts, layer, base = heights.L1, rounding = 0.43) {
       end = length - corner[i]
     const first = sample(start)
     if (prev && first.distanceTo(prev) > 1e-7)
-      path.add(new T.QuadraticBezierCurve3(prev, sample(0), first))
+      path.add(new RoadBend(prev, sample(0), first))
     prev = first
     const n = Math.ceil((end - start) / 2)
     for (let j = 1; j <= n; j++) {
       const v = sample(start + ((end - start) * j) / n)
-      path.add(new T.LineCurve3(prev, v))
+      path.add(new RoadLine(prev, v))
       prev = v
     }
   }
@@ -285,8 +342,9 @@ export function roadCurve(pts, layer, base = heights.L1, rounding = 0.43) {
 
 // Index the *curved* decks, including the middle of long OSM ways. Test
 // markings and piers against neighbouring surfaces at the same elevation.
-const grid = new Map()
-const cell = (x, z) => Math.floor(x / 3) + Math.floor(z / 3) * 512
+const roadGrid = roadIndex()
+export const onRoad = roadGrid.onRoad
+export const roadSpans = roadGrid.data
 // Two service outlines trace the same T1 departure loop without a
 // bridge tag. They are not ground streets through the baggage hall.
 export const ways = streets
@@ -297,16 +355,11 @@ export const ways = streets
   .map(([pts, l, w]) => {
     const path = roadCurve(pts, l)
     const count = Math.ceil(path.getLength() / 0.44)
+    let a = path.getPoint(0)
     for (let i = 0; i < count; i++) {
-      const a = path.getPoint(i / count),
-        b = path.getPoint((i + 1) / count)
-      const span = { a, b, path, r: w / 2 }
-      for (let x = -1; x <= 1; x++)
-        for (let z = -1; z <= 1; z++) {
-          const id = cell(a.x + x * 3, a.z + z * 3)
-          if (!grid.has(id)) grid.set(id, [])
-          grid.get(id).push(span)
-        }
+      const b = path.getPoint((i + 1) / count)
+      roadGrid.add(a, b.x - a.x, b.z - a.z, w / 2, path)
+      a = b
     }
     return { path, pts, l, w }
   })
@@ -347,24 +400,6 @@ for (const [id, pair] of joins) {
   ;(b.path.continuation ??= new Set()).add(a.path)
   seam.set(id, { tangent, width: (a.w + b.w) / 2, a: a.path, b: b.path })
 }
-export function onRoad(x, z, except, y, margin = 0.13) {
-  return (
-    grid.get(cell(x, z))?.some(({ a, b, path, r }) => {
-      if (
-        except === path ||
-        except?.continuation?.has(path) ||
-        (y !== undefined && Math.abs(a.y - y) > 0.225)
-      )
-        return false
-      const u = b.x - a.x,
-        v = b.z - a.z
-      const f = ((x - a.x) * u + (z - a.z) * v) / (u * u + v * v)
-      if (except && margin < 0 && (f < 0 || f > 1)) return false
-      const t = Math.max(0, Math.min(1, f))
-      return (x - a.x - t * u) ** 2 + (z - a.z - t * v) ** 2 < (r + margin) ** 2
-    }) ?? false
-  )
-}
 // Distance to the finite runway segment, including the thresholds.
 export function runwayDistance(x, z) {
   let d = Infinity
@@ -402,23 +437,23 @@ export function loops() {
     (a, b) => b.path.getLength() - a.path.getLength(),
   )) {
     if (used.has(first) || first.w < 1 || first.path.getLength() < 4) continue
-    const pending = [[first]],
-      seen = new Set()
-    for (const list of pending) {
-      const current = list.at(-1)
+    // Keep one predecessor per junction. Build the route only when it closes.
+    const reached = new Map([[first.end, first]])
+    for (const current of reached.values()) {
       if (current.end === first.start) {
-        const path = new T.CurvePath()
-        for (const r of list) path.add(r.path)
+        const list = [current]
+        while (list.at(-1) !== first) list.push(reached.get(list.at(-1).start))
+        const path = new RoadPath()
+        for (const r of list.reverse()) path.add(r.path)
         if (path.getLength() < 16) break
-        list.forEach((r) => used.add(r))
+        for (const r of list) used.add(r)
         paths.push(path)
         break
       }
-      if (seen.has(current.end)) continue
-      seen.add(current.end)
       for (const next of from.get(current.end) || []) {
-        if (next.end === current.start || next.w < 0.7) continue
-        pending.push([...list, next])
+        if (next.end === current.start || next.w < 0.7 || reached.has(next.end))
+          continue
+        reached.set(next.end, next)
       }
     }
   }
@@ -454,18 +489,15 @@ function circuits(k, anim, traffic) {
 }
 // Shared cross-sections keep the pavement, kerbs and lane markings tangent
 // around every bend, including where the road rises over another carriageway.
-export function ribbons() {
-  const positions = [],
-    colors = []
-  function tri(a, b, c, tint) {
-    positions.push(...a, ...b, ...c)
-    const rgb = new T.Color(tint).toArray()
-    colors.push(...rgb, ...rgb, ...rgb)
-  }
-  function quad(a, b, c, d, tint) {
-    tri(a, b, c, tint)
-    tri(a, c, d, tint)
-  }
+export function ribbons(palette) {
+  // Keep full RGB values for tunnel mouths. They change color after assembly.
+  const { tri, quad, data } = triangles((tint) => {
+    if (!palette) return new T.Color(tint)
+    const index = palette.indexOf(tint)
+    if (index >= 0) return index
+    if (palette.length >= 256) throw new Error('Too many pavement colors')
+    return palette.push(tint) - 1
+  }, !!palette)
   function add(
     path,
     w,
@@ -493,14 +525,17 @@ export function ribbons() {
     const firstLink = clip && linkAt(path.getPoint(0)),
       endLink = clip && linkAt(path.getPoint(1))
     const taper = Math.min(1.6, length * 0.5)
-    let last
+    const ahead = V(),
+      behind = V(),
+      radius = w / 2
+    let last, left, right, lowerLeft, lowerRight
     for (let i = 0; i <= n; i++) {
       const u = i / n,
         p = path.getPoint(u)
       if (elevate) p.y = elevate(p.x, p.z)
       const tangent = path
-        .getPoint(Math.min(1, u + 0.48 / n))
-        .sub(path.getPoint(Math.max(0, u - 0.48 / n)))
+        .getPoint(Math.min(1, u + 0.48 / n), ahead)
+        .sub(path.getPoint(Math.max(0, u - 0.48 / n), behind))
       if (clip && (i === 0 || i === n)) {
         const link = i === 0 ? firstLink : endLink
         if (link) {
@@ -527,80 +562,44 @@ export function ribbons() {
             : p.y + h,
           p.z + (side.z * s * breadth) / w,
         )
+      // Adjacent panels share the four corners of each cross-section.
+      const a = left,
+        d = right,
+        b = section(-radius, 0),
+        c = section(radius, 0)
+      const lowB = depth && section(-radius, -depth),
+        lowC = depth && section(radius, -depth)
       if (last) {
         const panel = (a, b, c, d, t) =>
           quad(last(a, b), section(a, b), section(c, d), last(c, d), t)
-        panel(-w / 2, 0, w / 2, 0, tint)
-        if (depth)
-          for (const s of [-1, 1])
-            panel((s * w) / 2, 0, (s * w) / 2, -depth, 0x82949e)
+        quad(a, b, c, d, tint)
+        if (depth) {
+          quad(a, b, lowB, lowerLeft, 0x82949e)
+          quad(d, c, lowC, lowerRight, 0x82949e)
+        }
         const clear = (s) => {
           if (!clip) return true
           const q = section(s, 0).lerp(last(s, 0), 0.5)
           return !onRoad(q.x, q.z, path, q.y, -0.005)
         }
-        if (outline) {
-          const radius = w / 2
-          outline.insert(
-            [
-              last(-radius, 0),
-              section(-radius, 0),
-              section(radius, 0),
-              last(radius, 0),
-            ],
-            path,
-            [0, 2],
-            barrier,
-          )
-        } else if (kerbs)
+        if (outline) outline.insert([a, b, c, d], path, [0, 2], barrier)
+        else if (kerbs)
           for (const s of [-1, 1])
             if (clear(s * w * 0.45))
               panel(s * w * 0.438, 0.012, s * w * 0.467, 0.012, stripe)
         if (
           lines &&
-          clear(0) &&
-          (!dashes || (((i - 0.5) * length) / n) % 1.8 < 0.88)
+          (!dashes || (((i - 0.5) * length) / n) % 1.8 < 0.88) &&
+          clear(0)
         )
           panel(-0.029, 0.005, 0.029, 0.005, stripe)
       }
+      left = b
+      right = c
+      lowerLeft = lowB
+      lowerRight = lowC
       last = section
     }
-  }
-  function edge(a, b) {
-    const d = b.clone().sub(a),
-      length = Math.hypot(d.x, d.z)
-    if (length < 1e-8) return
-    const nx = d.z / length,
-      nz = -d.x / length
-    // Stroke on the exposed perimeter. A small overlap closes the bevel
-    // between adjacent strokes without extending across a slip lane.
-    function strip(u, y, v, h, tint, pad = 0.004) {
-      const pt = (p, x, dy, e) =>
-        V(p.x + nx * x - nz * e, p.y + dy, p.z + nz * x + nx * e)
-      quad(
-        pt(a, u, y, -pad),
-        pt(b, u, y, pad),
-        pt(b, v, h, pad),
-        pt(a, v, h, -pad),
-        tint,
-      )
-    }
-    const x = (a.x + b.x) / 2,
-      z = (a.z + b.z) / 2
-    const guard =
-      Math.min(a.y, b.y) > heights.L1 + 0.12 &&
-      !alongKerb(x, z) &&
-      !onRoad(x, z, undefined, (a.y + b.y) / 2, -0.234) &&
-      !onRoad(a.x, a.z, undefined, a.y, -0.234) &&
-      !onRoad(b.x, b.z, undefined, b.y, -0.234)
-    if (guard) {
-      strip(0.022, -0.01, 0.022, 0.087, 0xbac8c9)
-      strip(0.022, 0.087, -0.031, 0.087, white, 0.009)
-      strip(-0.031, 0.087, -0.031, -0.03, 0xd5deda)
-    } else {
-      strip(0.006, 0.004, 0.035, 0.004, white, 0.008)
-    }
-    return guard
   }
   function hub(p, y, r, outline, raised) {
     const center = V(p[0], y, p[1])
@@ -616,11 +615,16 @@ export function ribbons() {
     }
     outline.insert(rim, center, sides, raised)
   }
-  function finish() {
+  function finish(deferNormals = false) {
     const geo = new T.BufferGeometry()
-    geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-    geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-    geo.computeVertexNormals()
+    const { position, color } = data()
+    geo.setAttribute('position', new T.BufferAttribute(position, 3))
+    geo.setAttribute('color', new T.BufferAttribute(color, palette ? 1 : 3))
+    if (!deferNormals)
+      geo.setAttribute(
+        'normal',
+        new T.BufferAttribute(faceNormals(position), 3),
+      )
     const mesh = new T.Mesh(
       geo,
       new T.MeshStandardMaterial({
@@ -629,10 +633,24 @@ export function ribbons() {
         roughness: 0.88,
       }),
     )
+    // Send each linear RGB value once. Each vertex only needs its index.
+    if (palette) {
+      const colors = palette.map((tint) => new T.Color(tint))
+      mesh.material.customProgramCacheKey = () => 'pavement/' + colors.length
+      mesh.material.onBeforeCompile = (shader) => {
+        shader.uniforms.pavementColors = { value: colors }
+        shader.vertexShader =
+          `uniform vec3 pavementColors[${colors.length}];\n` +
+          shader.vertexShader.replace(
+            '#include <color_vertex>',
+            'vColor = vec4(pavementColors[int(color.r)], 1.0);',
+          )
+      }
+    }
     mesh.receiveShadow = true
     return mesh
   }
-  return { add, finish, edge, hub }
+  return { add, finish, quad, hub }
 }
 function hubAndSpoke() {
   const lot = new Kit(),
@@ -970,6 +988,10 @@ function addPortal(k, kit, p, height, yaw) {
 // Where the survey ends, continue at the local approach spacing. Prefer
 // the other shoulder when a merge or building occupies the first one.
 function streetLighting(k, viaduct, lamps, sheltered, blocked) {
+  const posts = spatialGrid(4),
+    nearby = spatialGrid(4)
+  const reach = 1 + Math.max(...ways.map((way) => way.w)) / 2
+  for (const post of survey) posts.around(post, post[0], post[1], reach)
   const candidates = [],
     matches = new Map(),
     placed = []
@@ -997,7 +1019,7 @@ function streetLighting(k, viaduct, lamps, sheltered, blocked) {
       const b = path.getPoint(i / n),
         dx = b.x - a.x,
         dz = b.z - a.z
-      for (const [x, z, id] of survey) {
+      for (const [x, z, id] of posts.at(a.x, a.z)) {
         if (Math.abs(x - a.x) > w / 2 + 1 || Math.abs(z - a.z) > w / 2 + 1)
           continue
         const f = T.MathUtils.clamp(
@@ -1019,11 +1041,13 @@ function streetLighting(k, viaduct, lamps, sheltered, blocked) {
   function add({ foot, side, deck, id }) {
     const { x, y, z } = foot
     if (
-      placed.some(
-        (p) =>
-          Math.abs(p.x - x) < 2.45 &&
-          Math.hypot(p.x - x, p.z - z) < (id ? 1.2 : 2.45),
-      )
+      nearby
+        .at(x, z)
+        .some(
+          (p) =>
+            Math.abs(p.x - x) < 2.45 &&
+            Math.hypot(p.x - x, p.z - z) < (id ? 1.2 : 2.45),
+        )
     )
       return false
     if (
@@ -1055,7 +1079,9 @@ function streetLighting(k, viaduct, lamps, sheltered, blocked) {
     deck.line(0x597885, foot.clone().setY(y + 1.13), lamp, 0.04)
     deck.ball(lit(0xfff4d8), lamp.x, lamp.y, lamp.z, 0.116, 0.066, 0.18)
     lamps.get(deck).push([lamp.x, lamp.y, lamp.z, 0xffefcf, 1.36])
-    placed.push({ x, y, z, id })
+    const post = { x, y, z, id }
+    nearby.around(post, x, z, 2.45)
+    placed.push(post)
     return true
   }
   for (const match of matches.values()) add(match)
@@ -1063,11 +1089,35 @@ function streetLighting(k, viaduct, lamps, sheltered, blocked) {
   k.group.userData.streetPosts = placed
 }
 
-export function roads(k, anim, observeEdge, blocked = () => false) {
+function preparePavement(meshes, lamps, result) {
+  meshes.forEach(({ geometry }, i) => {
+    const { position, edgeColor, normal, canopy, lampPool, bounds } =
+      result?.[i] ?? pavement(geometry.attributes.position.array, lamps[i])
+    if (position) {
+      // Keep deck colors on this thread. The worker only needs the positions.
+      const base = geometry.attributes.color.array
+      const color = new Uint8Array(position.length / 3)
+      color.set(base)
+      color.set(edgeColor, base.length)
+      geometry.setAttribute('position', new T.BufferAttribute(position, 3))
+      geometry.setAttribute('color', new T.BufferAttribute(color, 1))
+    }
+    geometry.setAttribute('normal', new T.BufferAttribute(normal, 3))
+    if (bounds) {
+      const [x, y, z, radius] = bounds
+      geometry.boundingSphere = new T.Sphere(V(x, y, z), radius)
+    }
+    geometry.setAttribute('canopy', new T.BufferAttribute(canopy, 1))
+    geometry.setAttribute('lampPool', new T.BufferAttribute(lampPool, 1))
+  })
+}
+
+export function roads(k, anim, observeEdge, blocked = () => false, prepare) {
   k.group.add(outdoorLot.g.clone())
-  const surface = ribbons(),
-    elevated = ribbons(),
-    outline = boundary()
+  const palette = [white, ...edgeTints]
+  const surface = ribbons(palette),
+    elevated = ribbons(palette),
+    outline = prepare ? recordFaces() : boundary()
   const hubs = new Map(),
     piers = new Kit()
   const supports = (k.group.userData.roadPiers = [])
@@ -1229,55 +1279,62 @@ export function roads(k, anim, observeEdge, blocked = () => false) {
         outline,
         y > 0.35,
       )
-  function stroke(a, b, raised) {
-    // Clip only the corner entering the turning lane. A rejected endpoint
-    // must not erase the exposed remainder of a guardrail.
-    if (
-      Math.min(a.y, b.y) > 0.35 &&
-      a.distanceTo(b) > 0.023 &&
-      [a, b].some((p) => onRoad(p.x, p.z, undefined, p.y, -0.234))
-    ) {
-      const mid = a.clone().lerp(b, 0.5)
-      stroke(a, mid, raised)
-      stroke(mid, b, raised)
-      return
-    }
-    const guard = (raised ? elevated : surface).edge(a, b)
-    observeEdge?.(a, b, raised, guard)
+  let edges
+  if (prepare) {
+    // Clip the boundaries while we place the lamps.
+    const colors = {}
+    for (const [index, tint] of palette.entries()) colors[tint] = index
+    edges = { faces: outline.data(), white, colors }
+    prepare.edges(edges)
+  } else {
+    drawEdges(
+      outline,
+      elevated.quad,
+      surface.quad,
+      onRoad,
+      white,
+      observeEdge &&
+        ((a, b, raised, guard) =>
+          observeEdge(V().copy(a), V().copy(b), raised, guard)),
+    )
   }
-  outline.draw(stroke)
-  const canopies = porticos
-    .filter((p) => !p.basement)
-    .map((p) => ({
-      ...p,
-      c: Math.cos(p.a),
-      s: Math.sin(p.a),
-      y: p.level.endsWith('l1') ? heights.L1 : heights.L2,
-    }))
-  const sheltered = (x, y, z) =>
-    (Math.abs(x + 4.8) < 6.55 && Math.abs(z + 70.99) < 2.46) ||
-    canopies.some((p) => {
-      if (Math.abs(y - p.y) > 0.12) return false
-      const dx = x - p.x,
-        dz = z - p.z,
-        v = dx * p.s + dz * p.c
-      return (
-        Math.abs(dx * p.c - dz * p.s) < p.w / 2 &&
-        v >= 0 &&
-        v < p.curb + p.width + 0.6
-      )
-    })
   streetLighting(k, viaduct, lamps, sheltered, blocked)
   for (const [deck, points] of lamps)
     if (points.length) deck.group.add(lightField(points, 'Street lighting'))
   const columns = piers.finish()
   for (const mesh of columns.children) mesh.userData.roadPier = true
   viaduct.group.name = 'Departure viaducts'
-  const upper = elevated.finish()
+  const upper = elevated.finish(true)
   viaduct.group.add(upper, columns)
-  const pavement = surface.finish()
-  lightPavement(upper, lamps.get(viaduct), sheltered)
-  lightPavement(pavement, lamps.get(k), sheltered)
+  const pavement = surface.finish(true)
+  const meshes = [upper, pavement],
+    lights = [lamps.get(viaduct), lamps.get(k)]
+  // Give the shader compiler the normal attribute while the worker
+  // computes the real pavement. The worker replaces it before first use.
+  if (prepare)
+    for (const { geometry } of meshes)
+      geometry.setAttribute(
+        'normal',
+        new T.BufferAttribute(
+          new Float32Array(geometry.attributes.position.count * 3),
+          3,
+        ),
+      )
+  if (prepare) {
+    const decks = meshes.map(({ geometry }, i) => ({
+      position: geometry.attributes.position.array,
+      lamps: lights[i],
+    }))
+    prepare.decks(decks, (result) =>
+      preparePavement(
+        meshes,
+        lights,
+        result ?? finishDecks(clipEdges(edges, onRoad), decks),
+      ),
+    )
+  } else preparePavement(meshes, lights)
+  lightPavement(upper)
+  lightPavement(pavement)
   pavement.name = 'Surface pavement'
   k.group.add(pavement, viaduct.finish())
   // At arrivals cut only the portion directly over the doorways. Keep

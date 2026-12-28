@@ -2,7 +2,6 @@ import wallPlans from '../data/shared-walls.json' with { type: 'json' }
 import roomPlans from '../data/restrooms.json' with { type: 'json' }
 import { amenities } from './amenities.js'
 import { heritage } from './heritage.js'
-import outlines from '../data/outlines.json' with { type: 'json' }
 import { stone } from './stone.js'
 import { floorFinish, zones } from './carpet.js'
 import { butterflies } from './butterflies.js'
@@ -35,8 +34,8 @@ import {
 import { sidewalk, jewelCrossings } from './frontage.js'
 import layout from '../data/layout.json' with { type: 'json' }
 import { heights } from './grade.js'
-import slabs from '../data/slabs.json' with { type: 'json' }
 import { carousel } from './carousel.js'
+import { spatialGrid } from './spatial.js'
 import { installation } from './installations.js'
 import { parking, playArea, slidePoint, shortSlide } from './t3.js'
 import { boutique, shopSigns, orchisAisle } from './shops.js'
@@ -59,8 +58,33 @@ import {
   pick,
 } from './kit.js'
 import { hotel, hotelLobby, traveller, cabinModel } from './hotel.js'
+import * as floorData from '../data/floors.json' with { type: 'json' }
 
-import floors from '../data/floors.json' with { type: 'json' }
+// The interior data is a separate chunk in production. The directory needs
+// only the places at startup, so the rings and outlines load on demand.
+let floors = floorData.default,
+  outlines,
+  slabs,
+  floorLoad
+if (typeof window === 'undefined') {
+  outlines = (await import('../data/outlines.json', { with: { type: 'json' } }))
+    .default
+  slabs = (await import('../data/slabs.json', { with: { type: 'json' } }))
+    .default
+}
+export function loadFloorData() {
+  return (floorLoad ??= (async () => {
+    if (!floors['t1.l2']?.areas) floors = (await floorData.loadAreas()).default
+    if (!outlines) {
+      const [o, s] = await Promise.all([
+        import('../data/outlines.json'),
+        import('../data/slabs.json'),
+      ])
+      outlines = o.default
+      slabs = s.default
+    }
+  })())
+}
 
 // The west link belongs to T3 L2 in the passenger map, including the
 // landing shared with Jewel L3. Raise the entire span only once.
@@ -98,25 +122,40 @@ const theme = [0x2989c9, 0xe45459, 0x0c9f87, 0xad61aa, 0x15a1ba]
 const along = (p, f) => p.forEach((a, i) => f(a, p[(i + 1) % p.length]))
 const vec = ([x, z], y) => V(x, y, z)
 function bounds(p) {
-  const x = p.map((a) => a[0]),
-    z = p.map((a) => a[1])
-  let l = Math.min(...x),
-    r = Math.max(...x),
-    t = Math.min(...z),
-    b = Math.max(...z)
+  let l = Infinity,
+    r = -Infinity,
+    t = Infinity,
+    b = -Infinity
+  for (const [x, z] of p) {
+    if (x < l) l = x
+    if (x > r) r = x
+    if (z < t) t = z
+    if (z > b) b = z
+  }
   return { l, r, t, b, x: (l + r) / 2, z: (t + b) / 2, w: r - l, d: b - t }
 }
 export function inside({ p, l, r, t, b }, x, z) {
   if (x < l || x > r || z < t || z > b) return false
   let ok = false
   for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
-    let [u, v] = p[i],
-      [a, h] = p[j]
-    if (v > z != h > z && x < ((a - u) * (z - v)) / (h - v) + u) ok = !ok
+    const a = p[i][0],
+      v = p[i][1],
+      u = p[j][0],
+      h = p[j][1]
+    if (v > z != h > z && x < ((u - a) * (z - v)) / (h - v) + a) ok = !ok
   }
   return ok
 }
 const checkpointHeight = 0.026
+
+const tintCache = new Map()
+function tintColor(tint) {
+  if (typeof tint !== 'number' && typeof tint !== 'string')
+    return new T.Color(tint)
+  let color = tintCache.get(tint)
+  if (!color) tintCache.set(tint, (color = new T.Color(tint)))
+  return color
+}
 
 // Collect the floor, wall panels and counter tops in one mesh per storey.
 function surfaces() {
@@ -125,8 +164,18 @@ function surfaces() {
     colors = []
   function tri(a, b, c, tint) {
     positions.push(...a, ...b, ...c)
-    let rgb = new T.Color(tint).toArray()
-    colors.push(...rgb, ...rgb, ...rgb)
+    const color = tintColor(tint)
+    colors.push(
+      color.r,
+      color.g,
+      color.b,
+      color.r,
+      color.g,
+      color.b,
+      color.r,
+      color.g,
+      color.b,
+    )
   }
   function plate(p, y, h, top, side = top, holes = [], structural = false) {
     let pts = p.map(([x, z]) => new T.Vector2(x, z))
@@ -1202,6 +1251,12 @@ export function interior(
       'lounge',
     ].includes(a.kind),
   )
+  // Most placement probes ask if a point is inside any room. Index the
+  // bounding boxes so the exact polygon test only runs for nearby rooms.
+  const blockGrid = spatialGrid(4),
+    baseGrid = spatialGrid(4)
+  for (const b of blocks) blockGrid.add(b, b.l, b.t, b.r, b.b)
+  for (const b of bases) baseGrid.add(b, b.l, b.t, b.r, b.b)
   const extent = bounds(bases.flatMap((a) => a.p))
   const rows = areas.filter((a) => a.kind === 'row')
   const points = directory.filter((a) => a.level === level)
@@ -1247,12 +1302,16 @@ export function interior(
       },
     }
   })
+  const landingGrid = spatialGrid(1)
+  for (const p of landings) landingGrid.around(p, p.x, p.z, 0.7)
   const inLanding = (x, z) =>
-    landings.some(
-      (p) =>
-        Math.abs(p.x - x) < 0.56 &&
-        Math.hypot(p.x - x, p.z - z) < p.radius + 0.09,
-    )
+    landingGrid
+      .at(x, z)
+      .some(
+        (p) =>
+          Math.abs(p.x - x) < 0.56 &&
+          Math.hypot(p.x - x, p.z - z) < p.radius + 0.09,
+      )
   const transfers = transfersFor(points, index)
   // The two labels at the Jewel end mark the same door. Stay in the
   // L3 cut all the way across. Only cross levels at the T3 concourse.
@@ -1325,7 +1384,8 @@ export function interior(
     (/\.l[12]$/.test(level) &&
       onRoad(x, z, undefined, heights[levelName(level)], -0.055))
   const blocked = (x, z) =>
-    blocks.some((a) => inside(a, x, z)) || !bases.some((a) => inside(a, x, z))
+    blockGrid.at(x, z).some((a) => inside(a, x, z)) ||
+    !baseGrid.at(x, z).some((a) => inside(a, x, z))
   const pavement = sidewalk(level)
   const checkpoints = [],
     arrivalsBanks = []
@@ -1380,17 +1440,33 @@ export function interior(
     p,
     ...bounds(p),
   }))
-  const apron = (x, z) => extensions.some((a) => inside(a, x, z))
-  const supportedBy = (parts, x, z) =>
-    parts.some(
-      ([outer, ...holes]) =>
-        inside(outer, x, z) && !holes.some((h) => inside(h, x, z)),
-    )
-  const support = (x, z) => supportedBy(faces, x, z)
+  const extensionGrid = spatialGrid(4)
+  for (const a of extensions) extensionGrid.add(a, a.l, a.t, a.r, a.b)
+  const apron = (x, z) => extensionGrid.at(x, z).some((a) => inside(a, x, z))
+  // A slab may cover a large floor with holes. Index the outer ring, then
+  // run the exact outer and hole tests only in nearby cells.
+  const faceGrid = spatialGrid(4),
+    jointGrid = spatialGrid(4)
+  for (const rings of faces) {
+    const outer = rings[0]
+    faceGrid.add(rings, outer.l, outer.t, outer.r, outer.b)
+  }
+  for (const rings of joint) {
+    const outer = rings[0]
+    jointGrid.add(rings, outer.l, outer.t, outer.r, outer.b)
+  }
+  const supportedBy = (grid, x, z) =>
+    grid
+      .at(x, z)
+      .some(
+        ([outer, ...holes]) =>
+          inside(outer, x, z) && !holes.some((h) => inside(h, x, z)),
+      )
+  const support = (x, z) => supportedBy(faceGrid, x, z)
   const sharedFloor = (x, z) =>
     joint.length > 0 &&
-    (extension(x, z) || bases.some((b) => inside(b, x, z))) &&
-    supportedBy(joint, x, z)
+    (extension(x, z) || baseGrid.at(x, z).some((b) => inside(b, x, z))) &&
+    supportedBy(jointGrid, x, z)
   // A shallow kerb separates the tiled finish from asphalt at the L1 datum.
   const finishHeight = level.endsWith('.l1') ? 0.009 : 0
   for (const [outline, ...holes] of slabs[level]) {
@@ -1504,7 +1580,7 @@ export function interior(
         if (valley && z < -60.69) return true
         if (
           interior
-            ? blocks.some((b) => b !== area && inside(b, x, z))
+            ? blockGrid.at(x, z).some((b) => b !== area && inside(b, x, z))
             : blocked(x, z)
         )
           return true
@@ -1562,13 +1638,25 @@ export function interior(
     : null
   const slides = index === 2 && playArea(k, level, resources)
   const boutiques = areas.filter((a) => ['food', 'retail'].includes(a.kind))
-  const publicFloor = (x, z) => !boutiques.some((a) => inside(a, x, z))
+  const boutiqueGrid = spatialGrid(4)
+  for (const b of boutiques) boutiqueGrid.add(b, b.l, b.t, b.r, b.b)
+  const publicFloor = (x, z) =>
+    !boutiqueGrid.at(x, z).some((a) => inside(a, x, z))
   const stores = areas.filter((a) => a.door)
+  const storeGrid = spatialGrid(4),
+    doorGrid = spatialGrid(1)
+  for (const b of stores) {
+    storeGrid.add(b, b.l, b.t, b.r, b.b)
+    doorGrid.around(b, b.door.x, b.door.z, 0.44)
+  }
 
-  const nearStore = (x, z, r = 0.44) =>
-    stores.some(
-      ({ door }) => Math.abs(x - door.x) < r && Math.abs(z - door.z) < r,
-    )
+  const nearStore = (x, z) =>
+    doorGrid
+      .at(x, z)
+      .some(
+        ({ door }) =>
+          Math.abs(x - door.x) < 0.44 && Math.abs(z - door.z) < 0.44,
+      )
   for (const area of areas.filter((a) => a.kind === 'garden')) {
     if (valley && area.z < -60.74) continue
     area.underSkytrain = level === 'jewel.l2'
@@ -1587,7 +1675,7 @@ export function interior(
       landmark(k, a, anim, level, resources)
     if (transfers.some((t) => (t.sign ?? t.p) === a && !t.slide)) {
       if (a.title.startsWith('Skytrain')) continue
-      if (!bases.some((b) => inside(b, x, z))) {
+      if (!baseGrid.at(x, z).some((b) => inside(b, x, z))) {
         k.box(white, x, -0.085, z, 1.18, 0.16, 1.54)
       }
 
@@ -1995,7 +2083,7 @@ export function interior(
       !approach(x, z) &&
       !bathrooms.some((q) => distance(q, { x, z }) < 0.35) &&
       !rooms.some((q) => Math.hypot(x - q.x, z - q.z) < 0.55 * q.scale) &&
-      !stores.some((a) => inside(a, x, z)) &&
+      !storeGrid.at(x, z).some((a) => inside(a, x, z)) &&
       !lounge?.doors.some((q) => distance(q, { x, z }) < 0.36) &&
       clear(x, z),
     crowdSpace(0.4, 0.4, [k, s.glass, boards, bed]),
@@ -2152,7 +2240,7 @@ export function interior(
     )
       return false
     if (index < 3 && level.endsWith('.l2') && trainOpening(x, z)) return false
-    if (extension(x, z) && x < -15.04) return supportedBy(joint, x, z)
+    if (extension(x, z) && x < -15.04) return supportedBy(jointGrid, x, z)
     return (
       !columns.some((q) => Math.hypot(q.x - x, q.z - z) < 0.118) &&
       !lounge?.blocked(x, z) &&
@@ -2190,23 +2278,28 @@ export function interior(
         crossing(x, z) ||
         support(x, z) ||
         sharedFloor(x, z)) &&
-      !blocks.some(
-        (b) =>
-          inside(b, x, z) &&
-          !drive(b) &&
-          !(
-            b.kind === 'wc' &&
-            (rooms.some((q) => q.entry(x, z)) ||
-              bathrooms.some((q) => q.entry(x, z)))
-          ) &&
-          !b.walkable?.(x, z) &&
-          !(
-            b.kind === 'void' &&
-            (approach(x, z) || pavement(x, z) || crossing(x, z))
-          ) &&
-          !(b.kind === 'wall' && pavement.door(x, z)) &&
-          !(b.kind === 'void' && (apron(x, z) || pads.some((fn) => fn(x, z)))),
-      ) &&
+      !blockGrid
+        .at(x, z)
+        .some(
+          (b) =>
+            inside(b, x, z) &&
+            !drive(b) &&
+            !(
+              b.kind === 'wc' &&
+              (rooms.some((q) => q.entry(x, z)) ||
+                bathrooms.some((q) => q.entry(x, z)))
+            ) &&
+            !b.walkable?.(x, z) &&
+            !(
+              b.kind === 'void' &&
+              (approach(x, z) || pavement(x, z) || crossing(x, z))
+            ) &&
+            !(b.kind === 'wall' && pavement.door(x, z)) &&
+            !(
+              b.kind === 'void' &&
+              (apron(x, z) || pads.some((fn) => fn(x, z)))
+            ),
+        ) &&
       !parked?.(x, z) &&
       !(level === 't2.l1' && outsideCar(x, z)) &&
       !(
@@ -2237,7 +2330,7 @@ export function interior(
           v = z + i * 0.1 * sin(a)
         if (transit(level, u, v) !== side || !clear(u, v)) continue
         if (aisle) {
-          if (stores.some((a) => inside(a, u, v))) continue
+          if (storeGrid.at(u, v).some((a) => inside(a, u, v))) continue
           // Prefer an exit in the open hall, with enough space to walk away.
           const lanes = [
             [0.16, 0],
@@ -2387,7 +2480,7 @@ export function interior(
     landing,
     exit,
     contains(x, z) {
-      return extension(x, z) || bases.some((b) => inside(b, x, z))
+      return extension(x, z) || baseGrid.at(x, z).some((b) => inside(b, x, z))
     },
     clear,
     board,

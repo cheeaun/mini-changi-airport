@@ -1,3 +1,4 @@
+import { spatialGrid } from './spatial.js'
 import { shopSigns } from './shops.js'
 import { cyclists } from './cyclists.js'
 import { connector, nearConnector } from './connector.js'
@@ -129,7 +130,7 @@ const at = ([x, z], y) => V(x, y, z)
 const paint = 0xf6c355
 function airfield(k, anim, fixtures) {
   for (let p of map.aprons) polygon(k, p, 0xc1ccd0, 0, 0.101)
-  const taxi = ribbons(),
+  const taxi = ribbons([]),
     lights = []
   for (const p of map.taxi) {
     const path = roadCurve(p, 0, 0.103)
@@ -335,15 +336,24 @@ const linkDoors = linkSections.map(([[a, b]], i) =>
     a.map((x, j) => (x + b[j]) / 2),
   ]),
 )
-function transport(k, anim, trains) {
-  const crowns = streetTrees()
-  const lots = [...map.buildings, ...map.parking].map((poly) => ({
-    poly,
-    bounds: new T.Box2().setFromPoints(
-      poly.map(([x, z]) => new T.Vector2(x, z)),
-    ),
-  }))
-  const roadScene = roads(k, anim, undefined, (p) => {
+function transport(k, anim, trains, crowns, prepareRoads) {
+  const lots = [...map.buildings, ...map.parking].map((poly) => {
+    let minX = Infinity,
+      maxX = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity
+    for (const [x, z] of poly) {
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (z < minZ) minZ = z
+      if (z > maxZ) maxZ = z
+    }
+    return { poly, bounds: { minX, maxX, minZ, maxZ } }
+  })
+  const trees = spatialGrid(4)
+  for (const tree of crowns)
+    trees.around(tree, tree.x, tree.z, tree.radius + 0.06)
+  const blocked = (p) => {
     const { x, z } = p
     return (
       Math.hypot(x + 4.5, z + 48.5) < 3.41 ||
@@ -353,19 +363,22 @@ function transport(k, anim, trains) {
       onGuideway(x, z) ||
       lots.some(
         ({ poly, bounds }) =>
-          x >= bounds.min.x &&
-          x <= bounds.max.x &&
-          z >= bounds.min.y &&
-          z <= bounds.max.y &&
+          x >= bounds.minX &&
+          x <= bounds.maxX &&
+          z >= bounds.minZ &&
+          z <= bounds.maxZ &&
           contains(poly, x, z),
       ) ||
-      crowns.some(
-        (q) =>
-          Math.abs(x - q.x) < q.radius + 0.06 &&
-          Math.hypot(x - q.x, z - q.z) < q.radius + 0.06,
-      )
+      trees
+        .at(x, z)
+        .some(
+          (q) =>
+            Math.abs(x - q.x) < q.radius + 0.06 &&
+            Math.hypot(x - q.x, z - q.z) < q.radius + 0.06,
+        )
     )
-  })
+  }
+  const roadScene = roads(k, anim, undefined, blocked, prepareRoads)
   const walks = new Kit()
   for (const [index, pairs] of linkSections.entries()) {
     const { inside, center, axis } = linkDoors[index]
@@ -408,6 +421,18 @@ function transport(k, anim, trains) {
       for (let i = 0; i < 9; i++) walks.line(color, edge[i], edge[i + 1], w)
       walks.line(color, edge[0], edge.at(-1), w)
     }
+    const tints = profile.map(
+      (_, i) =>
+        new T.Color(
+          i >= 9 && i <= 11
+            ? 0x527083
+            : i === 8 || i === 12
+              ? 0x619db8
+              : i < 2 || i > 5
+                ? 0x88becf
+                : 0xbed7dc,
+        ),
+    )
     let prev = section(0)
     for (const { start, run } of spans) {
       const count = Math.ceil(run / 0.16)
@@ -415,15 +440,7 @@ function transport(k, anim, trains) {
         const next = section(start + (run * j) / count)
         for (let i = 0; i < profile.length; i++) {
           const n = (i + 1) % profile.length
-          const tint = new T.Color(
-            i >= 9 && i <= 11
-              ? 0x527083
-              : i === 8 || i === 12
-                ? 0x619db8
-                : i < 2 || i > 5
-                  ? 0x88becf
-                  : 0xbed7dc,
-          )
+          const tint = tints[i]
           for (const p of [
             prev[i],
             next[i],
@@ -433,7 +450,7 @@ function transport(k, anim, trains) {
             prev[n],
           ]) {
             pos.push(...p)
-            colors.push(...tint.toArray())
+            colors.push(tint.r, tint.g, tint.b)
             // The enclosed links have a bright window band below a dark arch.
             if (i === 8 || i === 12) glow.push(0.78, 0.73, 0.57)
             else glow.push(0, 0, 0)
@@ -630,7 +647,7 @@ function t2Entrances(k) {
   labels.finish()
 }
 
-function terminals(base, shells, anim, fleet, stands, fixtures) {
+function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
   for (let [i, p] of map.terminals.entries()) {
     const k = new Kit()
     if (!i) p = outlines.t1
@@ -689,9 +706,24 @@ function terminals(base, shells, anim, fleet, stands, fixtures) {
   const annexes = new Map()
   const lots = [...map.buildings, ...map.parking]
   for (const [index, points] of [
-    [1, [[12, 46], [11, 63], [8, 20], [7.25, -42]]],
+    [
+      1,
+      [
+        [12, 46],
+        [11, 63],
+        [8, 20],
+        [7.25, -42],
+      ],
+    ],
     [2, [[-16, 25]]],
-    [3, [[26.5, 170.2], [22, 211], [7, 181]]],
+    [
+      3,
+      [
+        [26.5, 170.2],
+        [22, 211],
+        [7, 181],
+      ],
+    ],
   ]) {
     const kit = new Kit()
     for (const [x, z] of points) {
@@ -751,7 +783,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures) {
     })
   }
   // Keep the roof equipment with the building below it.
-  plant(base, (x, z) => {
+  plant(base, crowns, (x, z) => {
     for (const [p, kit] of annexes) if (contains(p, x, z)) return kit
     return base
   })
@@ -949,11 +981,12 @@ function terminals(base, shells, anim, fleet, stands, fixtures) {
   base.group.add(ink.finish(false))
   return connectors.map((k) => k.finish())
 }
-export function airport(fixtures) {
+export function airport(fixtures, prepareRoads, prepareShaders) {
   let k = new Kit(),
     anim = [],
     trains = []
   const traffic = airfield(k, anim, fixtures)
+  const crowns = streetTrees()
   const {
     network,
     piers,
@@ -963,7 +996,7 @@ export function airport(fixtures) {
     roadLighting,
     cut: roadCut,
     viaduct,
-  } = transport(k, anim, trains)
+  } = transport(k, anim, trains, crowns, prepareRoads)
   const shells = []
   traffic.fleet = []
   traffic.stands = new Map()
@@ -974,7 +1007,10 @@ export function airport(fixtures) {
     traffic.fleet,
     traffic.stands,
     fixtures,
+    crowns,
   )
+  // Compile the first materials while we build Jewel and the control tower.
+  prepareShaders?.(k.group, network, walks, ...connectors, ...shells)
   for (const p of traffic.fleet) traffic.trackShadow(p)
   function detail(fn, x, z, sx, sy, sz, ox, oz) {
     const kit = new Kit()
@@ -1043,13 +1079,15 @@ export function airport(fixtures) {
         })
       })
       const verts = [],
-        colors = []
+        colors = [],
+        paneTints = [0x4587aa, 0x5e9fbc, 0x6094b7, 0x77afc3].map(
+          (tint) => new T.Color(tint),
+        )
       const glow = []
-      function triangle(a, b, c, tint) {
-        const color = new T.Color(tint)
+      function triangle(a, b, c, color) {
         for (const v of [a, b, c]) {
           verts.push(...v)
-          colors.push(...color.toArray())
+          colors.push(color.r, color.g, color.b)
           // A dark crown, patches of violet and teal around the oculus,
           // and a brighter band of reflected light at the lower eave.
           const angle = Math.atan2(v.z + 14, v.x)
@@ -1076,9 +1114,7 @@ export function airport(fixtures) {
           const first = i * ratio + ratio - 1
           const c = outer[first],
             d = outer[(first + 1) % outer.length]
-          const tint = [0x4587aa, 0x5e9fbc, 0x6094b7, 0x77afc3][
-            (i * 7 + j * 3) % 4
-          ]
+          const tint = paneTints[(i * 7 + j * 3) % 4]
           const rib = (p, q) => k.line(lit(0xd6eef4, 0x456078), p, q, 0.033)
           rib(c, d)
           rib(a, c)

@@ -1,3 +1,4 @@
+import { spatialGrid } from './spatial.js'
 import { nearConnector } from './connector.js'
 import { heights } from './grade.js'
 import { onDrive } from './basement.js'
@@ -327,12 +328,24 @@ function station(k, labels, path, id, last) {
 const lowerRails = tracks
   .slice(0, 4)
   .flatMap((path) => path.getSpacedPoints(Math.ceil(path.getLength() / 0.15)))
+function obstacles(points = []) {
+  const grid = spatialGrid(1)
+  function add(p) {
+    grid.around(p, p.x, p.z, 0.4)
+  }
+  for (const p of points) add(p)
+  function near(x, z, radius) {
+    return grid.at(x, z).some((q) => Math.hypot(x - q.x, z - q.z) < radius)
+  }
+  return { add, near }
+}
+const lowerTrack = obstacles(lowerRails)
 function supports(piers, cutPiers, roadPiers, covers) {
-  const placed = [],
-    arms = []
+  const placed = obstacles(),
+    arms = obstacles(),
+    pillars = obstacles(roadPiers)
   const crowded = ({ x, z }, radius) =>
-    placed.some((q) => Math.hypot(x - q.x, z - q.z) < radius + 0.134) ||
-    arms.some((q) => Math.hypot(x - q.x, z - q.z) < radius + 0.12)
+    placed.near(x, z, radius + 0.134) || arms.near(x, z, radius + 0.12)
   const overCover = ({ x, z }, bottom) =>
     covers.some(
       ({ min, max }) =>
@@ -344,18 +357,14 @@ function supports(piers, cutPiers, roadPiers, covers) {
     !onRoad(x, z, undefined, undefined, 0.17) &&
     !onDrive('B1', x, z, undefined, false, 0.16) &&
     !onDrive('B2', x, z, undefined, false, 0.16) &&
-    !roadPiers.some((q) => Math.hypot(x - q.x, z - q.z) < 0.38) &&
+    !pillars.near(x, z, 0.38) &&
     !crowded({ x, z }, 0.18)
   return (p, next) => {
     const station = !next
     if (crowded(p, 0.13)) return false
     const rise = p.y - roofRail
     if (overCover(p, floorRail + rise - 0.13)) return false
-    if (
-      rise > 0 &&
-      lowerRails.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.36)
-    )
-      return false
+    if (rise > 0 && lowerTrack.near(p.x, p.z, 0.36)) return false
     let foot = p
     if (!clear(p)) {
       if (station) return false
@@ -374,8 +383,7 @@ function supports(piers, cutPiers, roadPiers, covers) {
             (q.x > 2 && q.x < 9.2 && q.z < -34.5 && q.z > -57.6) ||
             overCover(q, floorRail + rise - 0.13) ||
             onRoad(q.x, q.z, undefined, 0.63, 0.2) ||
-            (rise > 0 &&
-              lowerRails.some((v) => Math.hypot(q.x - v.x, q.z - v.z) < 0.36))
+            (rise > 0 && lowerTrack.near(q.x, q.z, 0.36))
           ) {
             blocked.add(side)
             continue
@@ -388,10 +396,10 @@ function supports(piers, cutPiers, roadPiers, covers) {
       if (!foot) return false
     }
     const { x, z } = foot
-    placed.push(foot)
+    placed.add(foot)
     if (foot !== p) {
       const n = Math.ceil(p.distanceTo(foot) / 0.1)
-      for (let i = 0; i <= n; i++) arms.push(p.clone().lerp(foot, i / n))
+      for (let i = 0; i <= n; i++) arms.add(p.clone().lerp(foot, i / n))
     }
     for (const [kit, base] of [
       [piers, roofRail],

@@ -1,3 +1,4 @@
+import { spatialGrid } from './spatial.js'
 import { drives } from './basement.js'
 import { nearKerb } from './frontage.js'
 import { nearConnector } from './connector.js'
@@ -77,8 +78,21 @@ const taxiSegments = map.taxi.flatMap((points) =>
     return { a, b, dx, dz, length2: dx * dx + dz * dz || 1 }
   }),
 )
+const taxiGrid = spatialGrid(10)
+const clearance = 6
+for (const segment of taxiSegments) {
+  const { a, b, dx, dz } = segment
+  taxiGrid.add(
+    segment,
+    Math.min(a, a + dx) - clearance,
+    Math.min(b, b + dz) - clearance,
+    Math.max(a, a + dx) + clearance,
+    Math.max(b, b + dz) + clearance,
+  )
+}
 export function nearTaxiway(x, z, radius) {
-  return taxiSegments.some(({ a, b, dx, dz, length2 }) => {
+  const nearby = radius <= clearance ? taxiGrid.at(x, z) : taxiSegments
+  return nearby.some(({ a, b, dx, dz, length2 }) => {
     const t = Math.max(0, Math.min(1, ((x - a) * dx + (z - b) * dz) / length2))
     return (x - a - t * dx) ** 2 + (z - b - t * dz) ** 2 < radius ** 2
   })
@@ -125,12 +139,23 @@ const walls = [...map.terminals, ...map.buildings, ...map.parking].flatMap(
 // place and shrink the crowns to fit close rows. Cull duplicate locations.
 export function streetTrees() {
   const accepted = []
+  const wallGrid = spatialGrid(5)
+  const trees = spatialGrid(5)
+  const reach = Math.max(1, ...data.trees.map((p) => p[2] * 1.32))
+  for (const wall of walls)
+    wallGrid.add(
+      wall,
+      wall.left - reach,
+      wall.top - reach,
+      wall.right + reach,
+      wall.bottom + reach,
+    )
   function add(x, z, scale, kind) {
     // Palm fronds extend .11 + .38 + .51 from the trunk. The second
     // cluster on a broadleaf is offset by .18, .21 times its scale.
     const extent = kind === 'palm' ? 1 : 0.825
     let radius = scale * extent
-    for (const wall of walls) {
+    for (const wall of wallGrid.at(x, z)) {
       if (
         x + radius < wall.left ||
         x - radius > wall.right ||
@@ -149,14 +174,16 @@ export function streetTrees() {
         Math.hypot(u - f * wall.dx, v - f * wall.dz) - 0.01,
       )
     }
-    for (const tree of accepted) {
+    for (const tree of trees.at(x, z)) {
       const dx = tree.x - x,
         dz = tree.z - z
       if (Math.abs(dx) < radius + tree.radius)
         radius = Math.min(radius, Math.hypot(dx, dz) - tree.radius - 0.01)
     }
     if (radius < 0.18 || !clearForTree(x, z, radius)) return
-    accepted.push({ x, z, radius, scale: radius / extent, kind })
+    const tree = { x, z, radius, scale: radius / extent, kind }
+    accepted.push(tree)
+    trees.around(tree, x, z, reach + radius + 0.01)
   }
   for (const [i, [x, z, s]] of data.trees.entries())
     if (i % 5 === 0) add(x, z, s * 1.32, 'palm')
@@ -179,8 +206,8 @@ export function drawTree(k, { x, z, scale: s, kind }) {
       s,
     )
 }
-export function plant(k, roofAt) {
-  for (const tree of streetTrees()) drawTree(k, tree)
+export function plant(k, crowns, roofAt) {
+  for (const tree of crowns) drawTree(k, tree)
   for (const [i, [x, z, w, d]] of data.vents.entries()) {
     const k = roofAt(x, z)
     if (i % 4 === 1) {

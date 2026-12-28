@@ -1,3 +1,16 @@
+export function lerp(a, b, t) {
+  return {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    z: a.z + (b.z - a.z) * t,
+  }
+}
+export function distance(a, b) {
+  const x = a.x - b.x,
+    y = a.y - b.y,
+    z = a.z - b.z
+  return Math.sqrt(x * x + y * y + z * z)
+}
 // Compute the exposed boundary of the road deck. Clip each longitudinal
 // edge against the actual neighbouring quads, preserving the intersection
 // point instead of dropping a whole length of paint at the first overlap.
@@ -6,25 +19,40 @@ export function boundary() {
     faces = []
   const cell = (x, z) => Math.floor(x) * 4096 + Math.floor(z)
   function insert(vertices, path, sides, raised) {
-    const x = vertices.map((p) => p.x),
-      z = vertices.map((p) => p.z)
+    let l = Infinity,
+      r = -Infinity,
+      t = Infinity,
+      b = -Infinity,
+      y = 0
+    for (const p of vertices) {
+      l = Math.min(l, p.x)
+      r = Math.max(r, p.x)
+      t = Math.min(t, p.z)
+      b = Math.max(b, p.z)
+      y += p.y
+    }
     const face = {
+      seen: 0,
       vertices,
       path,
       sides,
       raised,
-      y: vertices.reduce((n, p) => n + p.y, 0) / vertices.length,
-      l: Math.min(...x),
-      r: Math.max(...x),
-      t: Math.min(...z),
-      b: Math.max(...z),
+      y: y / vertices.length,
+      l,
+      r,
+      t,
+      b,
     }
     faces.push(face)
     for (let i = Math.floor(face.l); i <= face.r; i++)
       for (let j = Math.floor(face.t); j <= face.b; j++) {
         const id = cell(i, j)
-        if (!grid.has(id)) grid.set(id, [])
-        grid.get(id).push(face)
+        let bucket = grid.get(id)
+        if (!bucket) {
+          bucket = { path, faces: [] }
+          grid.set(id, bucket)
+        } else if (bucket.path !== path) bucket.path = null
+        bucket.faces.push(face)
       }
   }
   // Vertices wind clockwise in XZ. Intersect a parametric segment with
@@ -48,7 +76,10 @@ export function boundary() {
   }
   function draw(stroke) {
     const loose = new Map()
-    const key = (p) => Math.round(p.x * 1e5) + ',' + Math.round(p.z * 1e5)
+    let edge = 0
+    for (const face of faces) face.seen = 0
+    // Reserve 27 bits for the signed Z coordinate on this map.
+    const key = (p) => Math.round(p.x * 1e5) * 2 ** 27 + Math.round(p.z * 1e5)
     function mark(a, b, raised) {
       for (const p of [a, b]) {
         const id = key(p)
@@ -66,35 +97,38 @@ export function boundary() {
           t = Math.min(a.z, b.z),
           h = Math.max(a.z, b.z)
         const spans = []
-        const candidates = grid.get(cell((a.x + b.x) / 2, (a.z + b.z) / 2))
-        // All longitudinal samples and junction chords are shorter than
-        // one grid cell. Include any additional cells crossed by the edge.
-        const near =
-          Math.floor(l) === Math.floor(r) && Math.floor(t) === Math.floor(h)
-            ? candidates
-            : new Set(
-                [cell(l, t), cell(l, h), cell(r, t), cell(r, h)].flatMap(
-                  (id) => grid.get(id) ?? [],
-                ),
+        // Check each face once, even if it covers several cells.
+        edge++
+        for (let x = Math.floor(l); x <= r; x++)
+          for (let z = Math.floor(t); z <= h; z++) {
+            // Only another road can cover this edge.
+            const bucket = grid.get(cell(x, z))
+            if (!bucket || bucket.path === f.path) continue
+            for (const other of bucket.faces) {
+              if (other.seen === edge) continue
+              other.seen = edge
+              if (
+                f.path === other.path ||
+                other.l > r ||
+                other.r < l ||
+                other.t > h ||
+                other.b < t ||
+                Math.abs(f.y - other.y) > 0.13
               )
-        for (const other of near) {
-          if (
-            f.path === other.path ||
-            other.l > r ||
-            other.r < l ||
-            other.t > h ||
-            other.b < t ||
-            Math.abs(f.y - other.y) > 0.13
-          )
-            continue
-          const span = clip(a, b, other)
-          if (span) spans.push(span)
+                continue
+              const span = clip(a, b, other)
+              if (span) spans.push(span)
+            }
+          }
+        if (!spans.length) {
+          mark(a, b, f.raised)
+          continue
         }
         spans.sort((a, b) => a[0] - b[0])
         let start = 0
         const emit = (end) => {
           if (end > start + 1e-5)
-            mark(a.clone().lerp(b, start), a.clone().lerp(b, end), f.raised)
+            mark(lerp(a, b, start), lerp(a, b, end), f.raised)
         }
         for (const [lo, hi] of spans) {
           emit(lo)
@@ -112,7 +146,7 @@ export function boundary() {
       for (let j = 0; j < i; j++) {
         const b = ends[j]
         if (Math.abs(a.p.y - b.p.y) > 0.045) continue
-        const d = a.p.distanceTo(b.p)
+        const d = distance(a.p, b.p)
         if (d < 0.27) pairs.push({ a, b, d })
       }
     }

@@ -1,24 +1,50 @@
 import plans from '../data/access.json' with { type: 'json' }
 import { T, Kit, V, dark, white } from './kit.js'
+import { spatialGrid } from './spatial.js'
 
 // Use the entire zone for addresses and the clipped segments for collisions.
 // Immigration lanes are openings in the partition, not changes in shop zone.
 function contains(ring, x, z) {
   let result = false
   for (let i = 1; i < ring.length; i++) {
-    const [a, b] = ring[i - 1],
-      [c, d] = ring[i]
+    const a = ring[i - 1][0],
+      b = ring[i - 1][1],
+      c = ring[i][0],
+      d = ring[i][1]
     if (b > z !== d > z && x < a + ((c - a) * (z - b)) / (d - b))
       result = !result
   }
   return result
 }
+const zoneGrids = new Map()
+function zoneGrid(level) {
+  if (!zoneGrids.has(level)) {
+    const grid = spatialGrid(4)
+    for (const [outer, ...holes] of plans[level]?.zones ?? []) {
+      let l = Infinity,
+        r = -Infinity,
+        t = Infinity,
+        b = -Infinity
+      for (const [x, z] of outer) {
+        if (x < l) l = x
+        if (x > r) r = x
+        if (z < t) t = z
+        if (z > b) b = z
+      }
+      grid.add({ outer, holes }, l, t, r, b)
+    }
+    zoneGrids.set(level, grid)
+  }
+  return zoneGrids.get(level)
+}
 export function transit(level, x, z) {
   return (
-    plans[level]?.zones.some(
-      ([outer, ...holes]) =>
-        contains(outer, x, z) && !holes.some((h) => contains(h, x, z)),
-    ) ?? false
+    zoneGrid(level)
+      .at(x, z)
+      .some(
+        ({ outer, holes }) =>
+          contains(outer, x, z) && !holes.some((h) => contains(h, x, z)),
+      ) ?? false
   )
 }
 export function address(level, x, z) {

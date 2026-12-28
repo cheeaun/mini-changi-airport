@@ -17,7 +17,7 @@ import {
 import { kerbs } from '../src/kerbs.js'
 import map from '../data/geography.json' with { type: 'json' }
 import frontages from '../data/frontages.json' with { type: 'json' }
-import { ways, cargoWays, roads, onRoad, loops } from '../src/roads.js'
+import { ways, cargoWays, roads, onRoad, loops, ribbons } from '../src/roads.js'
 import { Kit, T } from '../src/kit.js'
 import { heights } from '../src/grade.js'
 import {
@@ -34,6 +34,29 @@ globalThis.document = {
   }),
 }
 const world = campus(aircraftFixtures)
+// Compare the shader palette with the original linear RGB buffers.
+{
+  const direct = ribbons()
+  const indexed = ribbons([0xffffff])
+  const corners = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+  ].map(([x, z]) => new T.Vector3(x, 0, z))
+  for (const color of [0x667788, 0xf6c355, 0xffffff, 0x667788]) {
+    direct.quad(...corners, color)
+    indexed.quad(...corners, color)
+  }
+  const mesh = indexed.finish()
+  const shader = { uniforms: {}, vertexShader: '#include <color_vertex>' }
+  mesh.material.onBeforeCompile(shader)
+  const palette = shader.uniforms.pavementColors.value
+  const indices = mesh.geometry.attributes.color.array
+  const rgb = new Float32Array(indices.length * 3)
+  indices.forEach((index, i) => palette[index].toArray(rgb, i * 3))
+  assert.deepEqual(rgb, direct.finish().geometry.attributes.color.array)
+}
 for (const model of [world.avatar, world.cabin]) {
   let meshes = 0
   model.traverse((o) => {
@@ -185,6 +208,15 @@ function check(ok, what, p) {
 const surfaceVertices =
   world.field.group.getObjectByName('Surface pavement').geometry.attributes
     .position
+// Keep the same rounding as Three.js on flat and sloping triangles.
+const reference = new T.BufferGeometry()
+reference.setAttribute('position', surfaceVertices)
+reference.computeVertexNormals()
+assert.deepEqual(
+  world.field.group.getObjectByName('Surface pavement').geometry.attributes
+    .normal.array,
+  reference.attributes.normal.array,
+)
 function pavedEdge([a, b], name) {
   for (const q of [a, b]) {
     let found = false
@@ -1534,6 +1566,16 @@ for (const way of [...ways, ...cargoWays]) {
       )
     }
   for (const c of path.curves) {
+    if (c.isLineCurve3)
+      assert(
+        Math.abs(c.getLength() - new T.LineCurve3(c.v1, c.v2).getLength()) <
+          1e-9,
+      )
+    if (c.isQuadraticBezierCurve3)
+      assert.deepEqual(
+        c.getLengths(),
+        new T.QuadraticBezierCurve3(c.v0, c.v1, c.v2).getLengths(),
+      )
     const n = Math.ceil(c.getLength() / 0.06)
     for (let j = 0; j <= n; j++) {
       const p = c.getPoint(j / n),

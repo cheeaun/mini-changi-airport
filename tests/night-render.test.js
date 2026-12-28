@@ -30,6 +30,91 @@ try {
     }),
   )
   await page.goto(server.resolvedUrls.local[0] + 'probe.html')
+  // Compare every road attribute with the result when workers are unavailable.
+  await page.evaluate(async () => {
+    const { buildCampus } = await import('/src/build-campus.js')
+    const NativeWorker = window.Worker
+    const NativeChannel = window.MessageChannel
+    function buffers(world, checkBounds = false) {
+      const arrays = []
+      world.group.traverse((object) => {
+        const attrs = object.geometry?.attributes
+        if (!attrs?.lampPool) return
+        const sphere = object.geometry.boundingSphere?.clone()
+        object.geometry.computeBoundingSphere()
+        if (checkBounds && !object.geometry.boundingSphere.equals(sphere))
+          throw Error('Road bounds differ from Three.js')
+        for (const key of ['position', 'color', 'normal', 'canopy', 'lampPool'])
+          arrays.push(new Uint8Array(attrs[key].array.buffer))
+      })
+      return arrays
+    }
+    try {
+      let received = false
+      window.MessageChannel = class extends NativeChannel {
+        constructor() {
+          super()
+          this.port1.addEventListener('message', ({ data }) => {
+            if (Array.isArray(data)) received = true
+          })
+        }
+      }
+      const parallel = buffers(await buildCampus(), true)
+      if (!received) throw Error('No road data from worker')
+      function compare(local) {
+        if (parallel.length !== 10 || local.length !== 10)
+          throw Error('Missing road attributes')
+        parallel.forEach((bytes, index) => {
+          const other = local[index]
+          if (
+            bytes.length !== other.length ||
+            bytes.some((b, i) => b !== other[i])
+          )
+            throw Error('Road attribute differs at index ' + index)
+        })
+      }
+      // Fail each transfer in turn. Keep all markings and guardrails.
+      for (const failAt of [1, 2]) {
+        let attempts = 0
+        window.MessageChannel = class extends NativeChannel {
+          constructor() {
+            super()
+            const send = this.port1.postMessage.bind(this.port1)
+            this.port1.postMessage = (input) => {
+              if (++attempts === failAt)
+                throw new DOMException(
+                  'Test transfer failure',
+                  'DataCloneError',
+                )
+              send(input)
+            }
+          }
+        }
+        compare(buffers(await buildCampus()))
+        if (attempts !== failAt) throw Error('Unexpected road transfer count')
+      }
+      window.MessageChannel = NativeChannel
+      window.Worker = class {
+        constructor() {
+          setTimeout(() => this.onerror?.({ preventDefault() {} }), 0)
+        }
+        addEventListener() {}
+        removeEventListener() {}
+        postMessage() {}
+        terminate() {}
+      }
+      const started = performance.now()
+      compare(buffers(await buildCampus()))
+      if (performance.now() - started > 2000)
+        throw Error('Slow fallback after a worker error')
+      window.Worker = NativeWorker
+      window.Worker = undefined
+      compare(buffers(await buildCampus()))
+    } finally {
+      window.Worker = NativeWorker
+      window.MessageChannel = NativeChannel
+    }
+  })
   // Sample both sides of each departure hall in the texture used by the floor.
   const patterns = await page.evaluate(async () => {
     const { floorFinish } = await import('/src/carpet.js')
@@ -59,7 +144,7 @@ try {
         const dx = p.index ? sign * 2.1 : 0
         const dz = p.index ? 0 : sign * 2.1
         const red = c.getImageData(40 + dx * 10, 40 + dz * 10, 1, 1).data[0]
-        if ((red > 127) !== transit(p.level, p.x + dx, p.z + dz))
+        if (red > 127 !== transit(p.level, p.x + dx, p.z + dz))
           throw Error('Incorrect floor zone at ' + p.level)
         sides.add(red)
       }
@@ -279,7 +364,12 @@ try {
     lane.material = lane.material.clone()
     lane.material.onBeforeCompile = castContrast
     const compare = (warmth, direct) => {
-      setSun({ direction: sun.position.clone().normalize(), warmth, direct, night: 0 })
+      setSun({
+        direction: sun.position.clone().normalize(),
+        warmth,
+        direct,
+        night: 0,
+      })
       return pavement()
     }
     const contrast = {
@@ -319,7 +409,10 @@ try {
   assert.deepEqual(off, baseline)
   assert.equal(low[0], baseline[0])
   assert.equal(midday[0], baseline[0])
-  assert(low[1] < midday[1] && midday[1] < baseline[1], JSON.stringify(results.contrast))
+  assert(
+    low[1] < midday[1] && midday[1] < baseline[1],
+    JSON.stringify(results.contrast),
+  )
   assert.deepEqual(results.noon, [0, 0, 0])
   assert.deepEqual(results.occluded, [0, 0, 0])
   const [core, mid, edge] = results.evening
@@ -366,7 +459,9 @@ try {
       json: {
         now: Date.now(),
         ac: [],
-        flights: [{ gate: 'A20', flight: 'SQ100', to: 'Test', status: 'Boarding' }],
+        flights: [
+          { gate: 'A20', flight: 'SQ100', to: 'Test', status: 'Boarding' },
+        ],
       },
     }),
   )
@@ -380,8 +475,20 @@ try {
     const body = await response.text()
     await route.fulfill({
       response,
-      body: body + '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]' +
+      body:
+        body +
+        '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]' +
         `
+window.lightState = () => [
+  sun.shadow.autoUpdate,
+  world.field.group.getObjectByName('Runway lighting').material.visible,
+]
+window.modelUpdates = 0
+const updateModel = world.update
+world.update = (...args) => {
+  window.modelUpdates++
+  return updateModel.apply(world, args)
+}
 window.panPins = (dx) => {
           const shifted = camera.clone()
           shifted.projectionMatrix.elements[12] += 2 * dx / innerWidth
@@ -446,12 +553,21 @@ window.panPins = (dx) => {
   await page.evaluate(() => {
     const canvas = document.querySelector('body > canvas')
     const startTouch = new Event('touchstart', { cancelable: true })
-    if (canvas.dispatchEvent(startTouch) || getComputedStyle(canvas).userSelect !== 'none')
+    if (
+      canvas.dispatchEvent(startTouch) ||
+      getComputedStyle(canvas).userSelect !== 'none'
+    )
       throw Error('A long touch can start selection on the map')
     const wheel = (deltaY, deltaMode = 0) =>
-      canvas.dispatchEvent(new WheelEvent('wheel', {
-        deltaY, deltaMode, clientX: 310, clientY: 260, cancelable: true,
-      }))
+      canvas.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY,
+          deltaMode,
+          clientX: 310,
+          clientY: 260,
+          cancelable: true,
+        }),
+      )
     const start = window.mapView()
     wheel(-5, 1)
     wheel(-80)
@@ -552,6 +668,34 @@ window.panPins = (dx) => {
     await page.click('#flight')
     await page.waitForSelector('#gateFlight:disabled')
     assert(await page.isDisabled('#live'))
+    // Pausing stops the model. Selecting a new hour must update it once.
+    const updates = await page.evaluate(async () => {
+      const settle = async () => {
+        for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame)
+        return window.modelUpdates
+      }
+      const start = await settle()
+      const idle = await settle()
+      const hour = parseInt(document.querySelector('#time').textContent)
+      document.querySelectorAll('#hourGrid button')[(hour + 1) % 24].click()
+      return [idle - start, (await settle()) - idle]
+    })
+    assert.deepEqual(updates, [0, 1])
+    // The sun and lamps must switch back on after a change of hour.
+    for (const hour of [21, 13, 21]) {
+      await page
+        .locator('#hourGrid button')
+        .nth(hour)
+        .evaluate((b) => b.click())
+      await page.waitForFunction(
+        (h) => parseInt(document.querySelector('#time').textContent) === h,
+        hour,
+      )
+      assert.deepEqual(await page.evaluate(() => window.lightState()), [
+        hour === 13,
+        hour === 21,
+      ])
+    }
     await page.click('#speed')
     await page.click('#airNow')
     await page.waitForSelector('#gateFlight:enabled')
@@ -569,24 +713,32 @@ window.panPins = (dx) => {
     }
     await page.click('#home')
   }
-  await page.locator('.label').filter({ hasText: /^T2$/ }).evaluate(b => b.click())
+  await page
+    .locator('.label')
+    .filter({ hasText: /^T2$/ })
+    .evaluate((b) => b.click())
   await page.waitForFunction(() => Math.abs(window.mapView()[0] - 34) < 0.01)
   const [before, after] = await page.evaluate(() => [
     window.panPins(0),
     window.panPins(0.35),
   ])
   assert(before.length >= 3)
-  assert.deepEqual(before.map(([name]) => name), after.map(([name]) => name))
+  assert.deepEqual(
+    before.map(([name]) => name),
+    after.map(([name]) => name),
+  )
   for (const [i, [, x]] of before.entries())
     assert(Math.abs(after[i][1] - x - 0.35) < 0.01)
   const hash = mapHash({ x: 0, y: 2, z: 0 }, 158, 0.2, Math.PI / 4, 'Roof')
   await page.evaluate((hash) => {
     location.hash = hash
     Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async url => {
-        if (window.blockCopy) throw new Error('Clipboard blocked')
-        window.copiedLink = url
-      } },
+      value: {
+        writeText: async (url) => {
+          if (window.blockCopy) throw new Error('Clipboard blocked')
+          window.copiedLink = url
+        },
+      },
     })
     Object.defineProperty(navigator, 'share', {
       value: async ({ url, files }) => {
@@ -605,11 +757,11 @@ window.panPins = (dx) => {
     const start = window.mapView()[0]
     document.querySelector('#plus').click()
     while (window.mapView()[0] === start)
-      await new Promise(resolve => requestAnimationFrame(resolve))
+      await new Promise((resolve) => requestAnimationFrame(resolve))
     return location.hash
   })
   assert.equal(duringZoom, beforeZoom)
-  await page.waitForFunction(start => location.hash !== start, beforeZoom)
+  await page.waitForFunction((start) => location.hash !== start, beforeZoom)
   assert.equal(await page.evaluate(() => history.length), count)
   const wheelStart = page.url()
   const restored = readHash(new URL(wheelStart).hash)
@@ -619,22 +771,29 @@ window.panPins = (dx) => {
     const canvas = document.querySelector('body > canvas')
     const samples = []
     for (let i = 0; i < 5; i++) {
-      canvas.dispatchEvent(new WheelEvent('wheel', {
-        deltaY: -20, clientX: innerWidth / 2, clientY: innerHeight / 2,
-      }))
-      await new Promise(resolve => requestAnimationFrame(resolve))
+      canvas.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -20,
+          clientX: innerWidth / 2,
+          clientY: innerHeight / 2,
+        }),
+      )
+      await new Promise((resolve) => requestAnimationFrame(resolve))
       samples.push(location.href)
     }
     return samples
   })
   assert.deepEqual(hashes, Array(5).fill(wheelStart))
-  await page.waitForFunction(start => location.href !== start, wheelStart)
+  await page.waitForFunction((start) => location.href !== start, wheelStart)
   assert.equal(await page.evaluate(() => history.length), count)
   for (const id of ['shareSite', 'shareView']) {
     await page.click('#share')
     await page.click('#' + id)
     const url = await page.evaluate(() => window.copiedLink)
-    assert.equal(url, id === 'shareSite' ? page.url().split('#')[0] : page.url())
+    assert.equal(
+      url,
+      id === 'shareSite' ? page.url().split('#')[0] : page.url(),
+    )
   }
   assert.equal(await page.evaluate(() => window.sharedLink), undefined)
   await page.evaluate(() => (window.blockCopy = true))
@@ -644,15 +803,24 @@ window.panPins = (dx) => {
   await page.locator('#levels button').getByText('L2', { exact: true }).click()
   await page.waitForFunction(() => location.hash.endsWith('&level=l2'))
   const floorHash = await page.evaluate(() => location.hash)
-  await page.locator('#levels button').getByText('Roof', { exact: true }).click()
+  await page
+    .locator('#levels button')
+    .getByText('Roof', { exact: true })
+    .click()
   await page.waitForFunction(() => /^#view=[a-z0-9]{31}$/.test(location.hash))
   const roofHash = await page.evaluate(() => location.hash)
-  await page.evaluate(hash => location.hash = hash, floorHash)
-  await page.waitForFunction(() => document.querySelector('#levels .active').textContent === 'L2')
-  await page.evaluate(hash => location.hash = hash, roofHash)
-  await page.waitForFunction(() => document.querySelector('#levels .active').textContent === 'Roof')
-  await page.evaluate(hash => location.hash = hash, floorHash)
-  await page.waitForFunction(() => document.querySelector('#levels .active').textContent === 'L2')
+  await page.evaluate((hash) => (location.hash = hash), floorHash)
+  await page.waitForFunction(
+    () => document.querySelector('#levels .active').textContent === 'L2',
+  )
+  await page.evaluate((hash) => (location.hash = hash), roofHash)
+  await page.waitForFunction(
+    () => document.querySelector('#levels .active').textContent === 'Roof',
+  )
+  await page.evaluate((hash) => (location.hash = hash), floorHash)
+  await page.waitForFunction(
+    () => document.querySelector('#levels .active').textContent === 'L2',
+  )
   // All output frames must contain the original frame at the same scale on both axes.
   await page.evaluate(async () => {
     const { wallpaper } = await import('/src/share-image.js')
@@ -665,13 +833,28 @@ window.panPins = (dx) => {
       for (const { value } of document.querySelector('#imageSize').options) {
         if (!value || value === 'screen') continue
         const [w, h] = value.split('x').map(Number)
-        wallpaper(renderer, camera, Math.PI / 4, value, () => {
-          if (camera.right < right || camera.top < 8 ||
-              Math.abs(camera.right / camera.top - w / h) > 1e-8)
-            throw Error('Incorrect frame for ' + value)
-        }, () => {})
-        if (camera.right !== right || camera.top !== 8 || camera.position.z !== 50 ||
-            camera.far !== 500) throw Error('Camera changed after export')
+        wallpaper(
+          renderer,
+          camera,
+          Math.PI / 4,
+          value,
+          () => {
+            if (
+              camera.right < right ||
+              camera.top < 8 ||
+              Math.abs(camera.right / camera.top - w / h) > 1e-8
+            )
+              throw Error('Incorrect frame for ' + value)
+          },
+          () => {},
+        )
+        if (
+          camera.right !== right ||
+          camera.top !== 8 ||
+          camera.position.z !== 50 ||
+          camera.far !== 500
+        )
+          throw Error('Camera changed after export')
       }
     }
   })
@@ -688,19 +871,25 @@ window.panPins = (dx) => {
         width: { configurable: true, value: innerWidth < 720 ? 390 : 1152 },
         height: { configurable: true, value: innerWidth < 720 ? 844 : 768 },
       })
-      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 })
+      Object.defineProperty(window, 'devicePixelRatio', {
+        configurable: true,
+        value: 2,
+      })
     })
     if (width === 375)
       await page.evaluate(() => delete HTMLAnchorElement.prototype.download)
     await page.click('#share')
     await page.waitForSelector('#preview')
-    await page.locator('#preview').evaluate(img => img.decode())
+    await page.locator('#preview').evaluate((img) => img.decode())
     assert.equal(await page.inputValue('#siteURL'), page.url().split('#')[0])
     const sharedView = await page.inputValue('#viewURL')
     assert.ok(sharedView.startsWith(page.url().split('#')[0] + '#view='))
     assert.ok(sharedView.endsWith('&level=l2'))
     const pixels = width === 1000 ? [2304, 1536] : [780, 1688]
-    assert.equal(await page.textContent('#screenSize'), 'Current screen · ' + pixels.join(' × '))
+    assert.equal(
+      await page.textContent('#screenSize'),
+      'Current screen · ' + pixels.join(' × '),
+    )
     await page.selectOption('#imageSize', 'screen')
     await page.waitForFunction(([w, h]) => {
       const img = document.querySelector('#preview')
@@ -715,7 +904,7 @@ window.panPins = (dx) => {
     }
     const size = width === 1000 ? '1920x1080' : '1080x1920'
     await page.selectOption('#imageSize', size)
-    await page.waitForFunction(size => {
+    await page.waitForFunction((size) => {
       const img = document.querySelector('#preview')
       return img.naturalWidth + 'x' + img.naturalHeight === size
     }, size)
@@ -724,13 +913,19 @@ window.panPins = (dx) => {
     if (width === 1000) {
       const download = page.waitForEvent('download')
       await page.click('#shareImage')
-      assert.equal((await download).suggestedFilename(), 'mini-changi-airport.png')
+      assert.equal(
+        (await download).suggestedFilename(),
+        'mini-changi-airport.png',
+      )
     } else {
       await page.click('#shareImage')
-      assert.deepEqual(await page.evaluate(async () => {
-        const image = await createImageBitmap(window.sharedImage)
-        return [window.sharedImage.type, image.width, image.height]
-      }), ['image/png', 1080, 1920])
+      assert.deepEqual(
+        await page.evaluate(async () => {
+          const image = await createImageBitmap(window.sharedImage)
+          return [window.sharedImage.type, image.width, image.height]
+        }),
+        ['image/png', 1080, 1920],
+      )
     }
     await page.keyboard.press('Escape')
   }
