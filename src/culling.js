@@ -4,7 +4,7 @@ import * as T from 'three'
 // orthographic span can be hidden. This is the same distance LOD that
 // slop-newyork applies to its city props, expressed for an orthographic map.
 const SAMPLE = 512
-const THRESHOLD = 2
+const THRESHOLD = 1.25
 
 function instanceSize(mesh) {
   const geometry = mesh.geometry
@@ -31,11 +31,17 @@ function instanceSize(mesh) {
   return sizes[Math.floor(sizes.length * 0.9)] ?? 0
 }
 
+function noCull(object) {
+  for (let node = object; node; node = node.parent)
+    if (node.userData.noCull) return true
+  return false
+}
+
 export function setupStaticCulling(root) {
   const culled = []
   root.traverse((object) => {
     if (!object.isInstancedMesh || !object.geometry) return
-    if (object.count < 2 || object.userData.noCull) return
+    if (object.count < 2 || noCull(object)) return
     const size = instanceSize(object)
     if (!(size > 0)) return
     culled.push({ object, size })

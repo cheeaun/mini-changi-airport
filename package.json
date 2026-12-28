@@ -15,6 +15,7 @@
     "test:startup": "node tests/startup.js",
     "test:culling": "node tests/culling.test.js",
     "test:runtime": "node tests/runtime.js",
+    "test:interactions": "node tests/interactions.js",
     "test:night": "node tests/night.test.js",
     "test:stack": "node tests/stack.test.js",
     "test:geometry": "node tests/geometry.test.js && npm run test:stack && npm run test:skytrain && npm run test:access",

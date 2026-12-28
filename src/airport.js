@@ -699,6 +699,8 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
     terminalPortals(shells[i], i)
     const lid = top.finish()
     lid.name = 'Roof'
+    // Roof equipment is visible at the overview even when small.
+    lid.userData.noCull = true
     shells[i].add(lid)
   }
   // These buildings and car parks cover parts of the passenger floors.
