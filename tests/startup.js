@@ -161,7 +161,9 @@ try {
           },
           { hour, noWorker },
         )
-        await page.goto(servers.get(name).resolvedUrls.local[0])
+        await page.goto(
+          servers.get(name).resolvedUrls.local[0] + (i === 0 ? '?nocull' : ''),
+        )
         await page.waitForFunction(
           () => performance.getEntriesByName('next-frame').length,
         )
@@ -190,6 +192,7 @@ try {
           )
           // Load the same hash view in both builds. This removes camera
           // easing and search timing from the visual diff.
+          await page.waitForFunction(() => location.hash.includes('view='))
           await page.reload()
           await page.waitForFunction(
             () => !document.documentElement.classList.contains('loading'),

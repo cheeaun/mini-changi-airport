@@ -27,6 +27,7 @@ import { T, V, pi, cos, sin } from './kit.js'
 import { places, floorContext, landmark, bearing } from './airport.js'
 import { guide } from './guide.js'
 import { buildCampus } from './build-campus.js'
+import { setupStaticCulling, updateStaticCulling } from './culling.js'
 import { cuts } from './campus.js'
 import { levels, levelName, markerPosition, loadFloorData } from './inside.js'
 const $ = (id) => document.getElementById(id)
@@ -122,6 +123,10 @@ const building = buildCampus(prepareShaders)
 const world = await building
 renderer.setSize(innerWidth, innerHeight)
 scene.add(world.group, sun.target)
+const flags = new URLSearchParams(location.search)
+const culling = flags.has('nocull')
+  ? null
+  : setupStaticCulling(world.field.group)
 // Keep each field's own floor and show settings when daylight hides its glow.
 for (const material of lightMaterials) material.visible = initialLight.night > 0
 if (!world.group.userData.shadersPrepared) prepareShaders(world.group)
@@ -1352,6 +1357,7 @@ function render(now) {
   ].join('/')
   let changed = lastView !== view
   lastView = view
+  updateStaticCulling(culling, span, innerHeight)
   if (
     fade.active ||
     !paused ||
