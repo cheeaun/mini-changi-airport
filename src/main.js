@@ -429,6 +429,7 @@ for (let h = 0; h < 24; h++) {
   b.textContent = (h % 12 || 12) + (h < 12 ? 'am' : 'pm')
   b.onclick = () => {
     simulation.setHour(h)
+    lastShadowMinute = -1
     toast(b.textContent + ' SGT')
     hours.hidePopover()
     play()
@@ -1045,7 +1046,11 @@ function drawScene(clock, paused, dt, speed) {
     renderer.autoClear = true
   }
 }
-let lastBuilding, lastCut, pausedAt, pausedRevision
+let lastBuilding,
+  lastCut,
+  pausedAt,
+  pausedRevision,
+  lastShadowMinute = -1
 function render(now) {
   if (
     lastMinute !== -1 &&
@@ -1083,7 +1088,14 @@ function render(now) {
     document.body.classList.toggle('dark', light.daylight < 0.5)
     document.body.style.setProperty('--golden', light.warmth)
     sunOffset.copy(light.direction).multiplyScalar(390)
-    renderer.shadowMap.needsUpdate = true
+    // A 20x clock crosses a simulated minute every 3 seconds. Rebuild
+    // the 2048px shadow map less often so time-lapse does not cost 20
+    // shadow passes per real minute.
+    const stride = speed > 5 ? Math.max(1, Math.round(speed / 5)) : 1
+    if (minute < lastShadowMinute || minute - lastShadowMinute >= stride) {
+      renderer.shadowMap.needsUpdate = true
+      lastShadowMinute = minute
+    }
     document.body.style.setProperty('--night', 1 - light.daylight)
     document.documentElement.classList.remove('loading')
     if (hours.matches(':popover-open')) markHour()
