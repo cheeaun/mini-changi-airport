@@ -200,7 +200,13 @@ export function traceZone(c, rings) {
 }
 
 // Red marks restricted areas. Green marks estimated public carpet areas.
-export function floorFinish(level, index, extent, resources, checkpointRings = []) {
+export function floorFinish(
+  level,
+  index,
+  extent,
+  resources,
+  checkpointRings = [],
+) {
   const areas = zones(level)
   if (!areas.length && !checkpointRings.length) return
   const { l, t, w, d } = extent

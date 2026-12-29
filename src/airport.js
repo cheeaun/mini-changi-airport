@@ -140,11 +140,7 @@ function clipTaxiways(geometry) {
   const sampleColor = (t) =>
     indexedColor
       ? [colorAttr.getX(t * 3)]
-      : [
-          colorAttr.getX(t * 3),
-          colorAttr.getY(t * 3),
-          colorAttr.getZ(t * 3),
-        ]
+      : [colorAttr.getX(t * 3), colorAttr.getY(t * 3), colorAttr.getZ(t * 3)]
   const outPos = []
   const outCol = []
   const halfWidth = 3
@@ -156,11 +152,9 @@ function clipTaxiways(geometry) {
       const va = value(a),
         vb = value(b)
       if (va >= 0) out.push(a)
-      if ((va >= 0) !== (vb >= 0)) {
+      if (va >= 0 !== vb >= 0) {
         const t = va / (va - vb)
-        out.push(
-          a.map((v, k) => v + (b[k] - v) * t),
-        )
+        out.push(a.map((v, k) => v + (b[k] - v) * t))
       }
     }
     return out
@@ -245,10 +239,7 @@ function clipTaxiways(geometry) {
   geometry.setAttribute('position', new T.BufferAttribute(position, 3))
   geometry.setAttribute(
     'color',
-    new T.BufferAttribute(
-      new colorAttr.array.constructor(outCol),
-      colorSize,
-    ),
+    new T.BufferAttribute(new colorAttr.array.constructor(outCol), colorSize),
   )
   geometry.setAttribute(
     'normal',
@@ -1516,12 +1507,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
     const h = shadowCut
     const kx = x / Math.max(0.01, y)
     const kz = z / Math.max(0.01, y)
-    plate.set(
-      1, -kx, 0, kx * h,
-      0, 0, 0, h,
-      0, -kz, 1, kz * h,
-      0, 0, 0, 1,
-    )
+    plate.set(1, -kx, 0, kx * h, 0, 0, 0, h, 0, -kz, 1, kz * h, 0, 0, 0, 1)
     // Keep the world-space projection correct under any parent transform.
     const parent = shadowCasters.parent
     if (parent) {

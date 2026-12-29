@@ -229,7 +229,13 @@ export function hotel() {
     block(x, z, 4, 2)
   }
   // Keep the palm islands inside the existing pool boundary.
-  for (const [x, z] of [[-9, 0], [-5, 2], [-1, 0], [3, 2], [6, 0]]) {
+  for (const [x, z] of [
+    [-9, 0],
+    [-5, 2],
+    [-1, 0],
+    [3, 2],
+    [6, 0],
+  ]) {
     box(white, x, 0.48, z, 2.4, 0.35, 2.4)
     box(green, x, 0.68, z, 2.1, 0.1, 2.1)
     palm(k, x, 0.73, z, 3.4)

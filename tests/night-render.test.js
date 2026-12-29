@@ -1292,19 +1292,16 @@ window.panPins = (dx) => {
   await page.click('#north')
   const northView = await readControlState()
   await page.click('#overview')
-  await page.waitForFunction(
-    (expected) => {
-      const [pitch, yaw] = window.cameraAngles()
-      return (
-        Math.abs(pitch - expected.angles[0]) < 1e-6 &&
-        Math.abs(yaw - expected.angles[1]) < 1e-6 &&
-        window
-          .mapTarget()
-          .every((v, i) => Math.abs(v - expected.target[i]) < 1e-6)
-      )
-    },
-    overviewView,
-  )
+  await page.waitForFunction((expected) => {
+    const [pitch, yaw] = window.cameraAngles()
+    return (
+      Math.abs(pitch - expected.angles[0]) < 1e-6 &&
+      Math.abs(yaw - expected.angles[1]) < 1e-6 &&
+      window
+        .mapTarget()
+        .every((v, i) => Math.abs(v - expected.target[i]) < 1e-6)
+    )
+  }, overviewView)
   await page.click('#overview')
   await page.waitForFunction(
     (expected) =>

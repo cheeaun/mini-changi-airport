@@ -1668,7 +1668,10 @@ for (const level of [
   const timed = mapHash(focus, 101.25, -1.2, 0.7, level, '', timestamp)
   assert.equal(new URLSearchParams(timed.slice(1)).get('t'), String(timestamp))
   assert.equal(readHash(timed).timestamp, timestamp)
-  assert.equal(mapHash(view, view.span, view.yaw, view.pitch, level, timed), hash)
+  assert.equal(
+    mapHash(view, view.span, view.yaw, view.pitch, level, timed),
+    hash,
+  )
   assert.equal(
     mapHash(view, view.span, view.yaw, view.pitch, level, timed, timestamp),
     timed,

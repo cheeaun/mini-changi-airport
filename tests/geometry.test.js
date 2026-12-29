@@ -30,7 +30,11 @@ const tires = []
 for (let i = 0; i < wheels.count; i++) {
   const matrix = new T.Matrix4()
   wheels.getMatrixAt(i, matrix)
-  tires.push(new T.Box3().setFromBufferAttribute(wheels.geometry.attributes.position).applyMatrix4(matrix))
+  tires.push(
+    new T.Box3()
+      .setFromBufferAttribute(wheels.geometry.attributes.position)
+      .applyMatrix4(matrix),
+  )
 }
 for (const f of [0, 0.5, 1]) {
   bus.open(f)

@@ -785,7 +785,12 @@ function furnish(k, s, area, accent, anim, rows) {
       }
   } else if (kind === 'garden' || kind === 'water') {
     // Keep pooled water above the planting bed where the map polygons overlap.
-    plate(p, 0.01, kind === 'garden' ? 0.07 : 0.09, kind === 'garden' ? 0x80c561 : 0x40c0df)
+    plate(
+      p,
+      0.01,
+      kind === 'garden' ? 0.07 : 0.09,
+      kind === 'garden' ? 0x80c561 : 0x40c0df,
+    )
     if (kind === 'garden') {
       // Walking collisions must not depend on the order of floor visits.
       let seed = Math.abs(Math.round(x * 1000 + z * 90000)) + 1

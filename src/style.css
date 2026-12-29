@@ -1267,9 +1267,17 @@ body.dark header.overview {
   justify-content: space-between;
   gap: 8px;
 }
-#links strong { font-size: 19px; }
-#links div:first-child button { font-size: 24px; margin-right: -10px; }
-#links label { display: block; margin: 10px 0 6px; }
+#links strong {
+  font-size: 19px;
+}
+#links div:first-child button {
+  font-size: 24px;
+  margin-right: -10px;
+}
+#links label {
+  display: block;
+  margin: 10px 0 6px;
+}
 #links label.check {
   display: flex;
   align-items: center;
@@ -1283,14 +1291,20 @@ body.dark header.overview {
   padding: 0;
   accent-color: var(--accent);
 }
-#imageSize { width: 100%; }
-#imageSize, #links input, #links textarea {
+#imageSize {
+  width: 100%;
+}
+#imageSize,
+#links input,
+#links textarea {
   flex: 1;
   min-width: 0;
   resize: none;
   background: var(--subtle);
   color: inherit;
-  font: 400 14px/18px Lato, sans-serif;
+  font:
+    400 14px/18px Lato,
+    sans-serif;
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 9px;
@@ -1298,7 +1312,10 @@ body.dark header.overview {
   user-select: text;
   overflow-wrap: anywhere;
 }
-#links button[id] { background: var(--tint); color: var(--accent); }
+#links button[id] {
+  background: var(--tint);
+  color: var(--accent);
+}
 #previewFrame {
   display: flex;
   align-items: center;

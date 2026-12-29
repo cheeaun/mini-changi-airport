@@ -188,7 +188,8 @@ export function shadowOffset(h) {
 export function lightPavement(mesh, lamp = null) {
   const applyColors = mesh.material.onBeforeCompile
   const key = mesh.material.customProgramCacheKey()
-  mesh.material.customProgramCacheKey = () => 'lit/' + key + (lamp ? '/map' : '')
+  mesh.material.customProgramCacheKey = () =>
+    'lit/' + key + (lamp ? '/map' : '')
   mesh.material.onBeforeCompile = (s) => {
     applyColors(s)
     castContrast(s)
@@ -297,22 +298,10 @@ export function setStreetLamps(lamps) {
     if (Math.abs(surfaceY - heights.L1) < 0.32) layers.push(0)
     if (Math.abs(surfaceY - heights.L2) < 0.32) layers.push(1)
     if (!layers.length) continue
-    const loX = Math.max(
-        0,
-        Math.floor((x - 3 - minX) / streetCell - 0.5),
-      ),
-      hiX = Math.min(
-        width - 1,
-        Math.ceil((x + 3 - minX) / streetCell - 0.5),
-      ),
-      loZ = Math.max(
-        0,
-        Math.floor((z - 3 - minZ) / streetCell - 0.5),
-      ),
-      hiZ = Math.min(
-        height - 1,
-        Math.ceil((z + 3 - minZ) / streetCell - 0.5),
-      )
+    const loX = Math.max(0, Math.floor((x - 3 - minX) / streetCell - 0.5)),
+      hiX = Math.min(width - 1, Math.ceil((x + 3 - minX) / streetCell - 0.5)),
+      loZ = Math.max(0, Math.floor((z - 3 - minZ) / streetCell - 0.5)),
+      hiZ = Math.min(height - 1, Math.ceil((z + 3 - minZ) / streetCell - 0.5))
     for (let iz = loZ; iz <= hiZ; iz++) {
       const pz = minZ + (iz + 0.5) * streetCell
       for (let ix = loX; ix <= hiX; ix++) {
@@ -343,15 +332,9 @@ export function setStreetLamps(lamps) {
         far = Math.max(far, z + 2)
       }
     const loX = Math.max(0, Math.floor((left - minX) / streetCell - 0.5)),
-      hiX = Math.min(
-        width - 1,
-        Math.ceil((right - minX) / streetCell - 0.5),
-      ),
+      hiX = Math.min(width - 1, Math.ceil((right - minX) / streetCell - 0.5)),
       loZ = Math.max(0, Math.floor((near - minZ) / streetCell - 0.5)),
-      hiZ = Math.min(
-        height - 1,
-        Math.ceil((far - minZ) / streetCell - 0.5),
-      )
+      hiZ = Math.min(height - 1, Math.ceil((far - minZ) / streetCell - 0.5))
     for (let iz = loZ; iz <= hiZ; iz++) {
       const pz = minZ + (iz + 0.5) * streetCell
       for (let ix = loX; ix <= hiX; ix++) {

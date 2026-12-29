@@ -684,7 +684,10 @@ export function ribbons(palette) {
     if (painted.position.length) {
       const mg = new T.BufferGeometry()
       mg.setAttribute('position', new T.BufferAttribute(painted.position, 3))
-      mg.setAttribute('color', new T.BufferAttribute(painted.color, palette ? 1 : 3))
+      mg.setAttribute(
+        'color',
+        new T.BufferAttribute(painted.color, palette ? 1 : 3),
+      )
       mg.setAttribute(
         'normal',
         new T.BufferAttribute(faceNormals(painted.position), 3),
@@ -1107,9 +1110,7 @@ function streetLighting(k, viaduct, lamps, sheltered, blocked) {
     )
       return false
     if (
-      [0, 0.45, 0.9].some((dy) =>
-        onRoad(x, z, undefined, y + dy, 0.025),
-      ) ||
+      [0, 0.45, 0.9].some((dy) => onRoad(x, z, undefined, y + dy, 0.025)) ||
       taxiHeight(x, z) > 0.11 ||
       sheltered(x, y, z) ||
       blocked(foot)
@@ -1218,12 +1219,18 @@ function bakeLampMap(mesh, lamps) {
       z2 = pos[i2 * 3 + 2]
     const area2 = (x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)
     if (Math.abs(area2) < 1e-8) continue
-    const loX = Math.max(0, Math.floor((Math.min(x0, x1, x2) - minX) / cell - 0.5))
+    const loX = Math.max(
+      0,
+      Math.floor((Math.min(x0, x1, x2) - minX) / cell - 0.5),
+    )
     const hiX = Math.min(
       width - 1,
       Math.ceil((Math.max(x0, x1, x2) - minX) / cell - 0.5),
     )
-    const loZ = Math.max(0, Math.floor((Math.min(z0, z1, z2) - minZ) / cell - 0.5))
+    const loZ = Math.max(
+      0,
+      Math.floor((Math.min(z0, z1, z2) - minZ) / cell - 0.5),
+    )
     const hiZ = Math.min(
       height - 1,
       Math.ceil((Math.max(z0, z1, z2) - minZ) / cell - 0.5),
@@ -1303,20 +1310,13 @@ function bakeLampMap(mesh, lamps) {
   texture.needsUpdate = true
   lamp.lampMap.value.dispose()
   lamp.lampMap.value = texture
-  lamp.lampBounds.value.set(
-    minX,
-    minZ,
-    1 / (width * cell),
-    1 / (height * cell),
-  )
+  lamp.lampBounds.value.set(minX, minZ, 1 / (width * cell), 1 / (height * cell))
   lamp.heightRange = [minY, maxY]
   lamp.heightMap = heightMap
 }
 function selectGeometry(geometry, source, indices) {
   for (const [name, attr] of Object.entries(source.attributes)) {
-    const values = new attr.array.constructor(
-      indices.length * attr.itemSize,
-    )
+    const values = new attr.array.constructor(indices.length * attr.itemSize)
     let k = 0
     for (const i of indices)
       for (let c = 0; c < attr.itemSize; c++)
@@ -1344,10 +1344,8 @@ function appendGeometry(geometry, source, indices) {
 function preparePavement(meshes, lamps, result, bakeLamps) {
   meshes.forEach((mesh, i) => {
     const geometry = mesh.geometry
-    const computed = result?.[i] ?? pavement(
-      geometry.attributes.position.array,
-      lamps[i],
-    )
+    const computed =
+      result?.[i] ?? pavement(geometry.attributes.position.array, lamps[i])
     const { position, edgeColor, normal, canopy, lampPool } = computed
     let source = null
     if (position) {
@@ -1377,7 +1375,8 @@ function preparePavement(meshes, lamps, result, bakeLamps) {
       for (let i = 0; i < color.array.length; i += 3)
         (color.getX(i) === 0 ? decal : road).push(i, i + 1, i + 2)
       selectGeometry(geometry, source, road)
-      if (decal.length) appendGeometry(mesh.userData.marks.geometry, source, decal)
+      if (decal.length)
+        appendGeometry(mesh.userData.marks.geometry, source, decal)
     } else if (source) {
       for (const [name, attr] of Object.entries(source.attributes))
         geometry.setAttribute(name, attr)

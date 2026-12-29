@@ -396,14 +396,16 @@ for (const name of ['Cyclist', 'Hub & Spoke', 'Skytrain car']) {
   assert(group, name)
   const meshes = []
   group.traverse((mesh) => {
-    if (mesh.isMesh && !(mesh.material instanceof Illuminated)) meshes.push(mesh)
+    if (mesh.isMesh && !(mesh.material instanceof Illuminated))
+      meshes.push(mesh)
   })
   assert(meshes.length > 0 && meshes.every(trafficShaded), name)
 }
 for (const taxi of root.getObjectsByProperty('name', 'Pickup taxi')) {
   const meshes = []
   taxi.traverse((mesh) => {
-    if (mesh.isMesh && !(mesh.material instanceof Illuminated)) meshes.push(mesh)
+    if (mesh.isMesh && !(mesh.material instanceof Illuminated))
+      meshes.push(mesh)
   })
   assert(
     meshes.length > 0 &&
@@ -500,9 +502,7 @@ for (const [i, { x, y, z, id }] of poles.entries()) {
     !poles
       .slice(0, i)
       .some(
-        (t) =>
-          Math.abs(t.y - y) < 0.45 &&
-          Math.hypot(x - t.x, z - t.z) < 1.2,
+        (t) => Math.abs(t.y - y) < 0.45 && Math.hypot(x - t.x, z - t.z) < 1.2,
       ),
   )
 }
@@ -513,9 +513,7 @@ for (let z = 25; z < 225; z += 25)
     'dark approach ' + z,
   )
 assert(
-  poles.some(
-    (p) => p.y > 0.5 && p.x > -5 && p.x < 5 && p.z > 8 && p.z < 20,
-  ),
+  poles.some((p) => p.y > 0.5 && p.x > -5 && p.x < 5 && p.z > 8 && p.z < 20),
   'bridge street lamps',
 )
 for (const pavement of surfaces) {
@@ -577,7 +575,10 @@ for (const pavement of lampMeshes) {
   for (let i = 0; i < pos.count; i += 97) {
     const u = (pos.getX(i) - bounds.x) * bounds.z,
       v = (pos.getZ(i) - bounds.y) * bounds.w
-    assert(u >= -1e-4 && u <= 1.0001 && v >= -1e-4 && v <= 1.0001, 'lamp map bounds')
+    assert(
+      u >= -1e-4 && u <= 1.0001 && v >= -1e-4 && v <= 1.0001,
+      'lamp map bounds',
+    )
   }
   let tested = 0
   for (let iy = 0; iy < image.height; iy++)
@@ -598,7 +599,12 @@ for (const pavement of lampMeshes) {
       const actual = data[i] / 255
       assert(
         Math.abs(actual - expected) <= 0.04,
-        'lamp map mismatch at ' + x.toFixed(2) + ',' + y.toFixed(2) + ',' + z.toFixed(2),
+        'lamp map mismatch at ' +
+          x.toFixed(2) +
+          ',' +
+          y.toFixed(2) +
+          ',' +
+          z.toFixed(2),
       )
       tested++
     }

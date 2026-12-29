@@ -31,7 +31,7 @@ function clipPoly(a, b) {
       const sc = side(c),
         sd = side(d)
       if (sc >= 0) next.push(c)
-      if ((sc >= 0) !== (sd >= 0)) {
+      if (sc >= 0 !== sd >= 0) {
         const t = sc / (sc - sd)
         next.push([c[0] + (d[0] - c[0]) * t, c[1] + (d[1] - c[1]) * t])
       }
@@ -73,8 +73,9 @@ function horizontalTriangles(mesh) {
     const xs = pts.map((p) => p[0]),
       zs = pts.map((p) => p[1])
     const area =
-      Math.abs((xs[1] - xs[0]) * (zs[2] - zs[0]) - (xs[2] - xs[0]) * (zs[1] - zs[0])) /
-      2
+      Math.abs(
+        (xs[1] - xs[0]) * (zs[2] - zs[0]) - (xs[2] - xs[0]) * (zs[1] - zs[0]),
+      ) / 2
     if (area < 1e-7) continue
     tris.push({
       id: tris.length,
@@ -111,8 +112,16 @@ for (const [index, list] of levels.entries())
     const grid = new Map(),
       cell = 2
     for (const t of horizontal) {
-      for (let gx = Math.floor(t.bb[0] / cell); gx <= Math.floor(t.bb[1] / cell); gx++)
-        for (let gz = Math.floor(t.bb[2] / cell); gz <= Math.floor(t.bb[3] / cell); gz++) {
+      for (
+        let gx = Math.floor(t.bb[0] / cell);
+        gx <= Math.floor(t.bb[1] / cell);
+        gx++
+      )
+        for (
+          let gz = Math.floor(t.bb[2] / cell);
+          gz <= Math.floor(t.bb[3] / cell);
+          gz++
+        ) {
           const key = gx + ',' + gz
           if (!grid.has(key)) grid.set(key, [])
           grid.get(key).push(t)
@@ -171,8 +180,7 @@ for (const [index, list] of levels.entries())
         const x = pos.getX(i),
           y = pos.getY(i),
           z = pos.getZ(i)
-        const expected =
-          top + (level === 't3.l2' ? bridgeRise(x, z) : 0)
+        const expected = top + (level === 't3.l2' ? bridgeRise(x, z) : 0)
         assert(
           Math.abs(y - expected) < 1e-5,
           level + ' decal height ' + y + ' at ' + x + ',' + z,
@@ -225,7 +233,9 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
   checkDecalPair(viaduct, 'Departure viaducts')
   checkDecalPair(named('Taxiway pavement'), 'Taxiway pavement')
   const runway = []
-  field.traverse((o) => o.isMesh && o.name === 'Runway pavement' && runway.push(o))
+  field.traverse(
+    (o) => o.isMesh && o.name === 'Runway pavement' && runway.push(o),
+  )
   const paint = runway.find((o) => o.geometry.type === 'PlaneGeometry')
   const strip = runway.find((o) => o.geometry.type === 'BoxGeometry')
   assert(paint && units(paint) <= -64, 'runway paint depth bias')
@@ -290,7 +300,12 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
           [xs[1], zs[1]],
           [xs[2], zs[2]],
         ],
-        bb: [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)],
+        bb: [
+          Math.min(...xs),
+          Math.max(...xs),
+          Math.min(...zs),
+          Math.max(...zs),
+        ],
         tint,
         units: layerUnits,
         name: mesh.name || mesh.parent?.name || '',
@@ -330,8 +345,16 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
   const grid = new Map(),
     cell = 2
   for (const t of triangles)
-    for (let gx = Math.floor(t.bb[0] / cell); gx <= Math.floor(t.bb[1] / cell); gx++)
-      for (let gz = Math.floor(t.bb[2] / cell); gz <= Math.floor(t.bb[3] / cell); gz++) {
+    for (
+      let gx = Math.floor(t.bb[0] / cell);
+      gx <= Math.floor(t.bb[1] / cell);
+      gx++
+    )
+      for (
+        let gz = Math.floor(t.bb[2] / cell);
+        gz <= Math.floor(t.bb[3] / cell);
+        gz++
+      ) {
         const key = gx + ',' + gz
         if (!grid.has(key)) grid.set(key, [])
         grid.get(key).push(t)
@@ -414,10 +437,7 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
     if (o.isInstancedMesh) {
       for (let i = 0; i < o.count; i++) {
         o.getMatrixAt(i, matrix)
-        stationTops(
-          o,
-          new T.Matrix4().multiplyMatrices(o.matrixWorld, matrix),
-        )
+        stationTops(o, new T.Matrix4().multiplyMatrices(o.matrixWorld, matrix))
       }
     } else stationTops(o, o.matrixWorld)
   })
@@ -446,9 +466,7 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
     const pos = o.geometry.attributes.position,
       index = o.geometry.index
     const count = index ? index.count / 3 : pos.count / 3
-    const units = o.material?.polygonOffset
-      ? o.material.polygonOffsetUnits
-      : 0
+    const units = o.material?.polygonOffset ? o.material.polygonOffsetUnits : 0
     for (let i = 0; i < o.count; i++) {
       o.getMatrixAt(i, instanceMatrix)
       surfaceMatrix.multiplyMatrices(o.matrixWorld, instanceMatrix)
@@ -460,7 +478,9 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
           ? [index.getX(t * 3), index.getX(t * 3 + 1), index.getX(t * 3 + 2)]
           : [t * 3, t * 3 + 1, t * 3 + 2]
         const p = ids.map((k) =>
-          new T.Vector3().fromBufferAttribute(pos, k).applyMatrix4(surfaceMatrix),
+          new T.Vector3()
+            .fromBufferAttribute(pos, k)
+            .applyMatrix4(surfaceMatrix),
         )
         if (p[0].y < -0.01) continue
         if (Math.abs(p[0].y - p[1].y) > 1e-4) continue
@@ -470,10 +490,11 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
         if (a.z * b.x - a.x * b.z <= 1e-9) continue
         const xs = p.map((q) => q.x),
           zs = p.map((q) => q.z)
-        const area = Math.abs(
-          (xs[1] - xs[0]) * (zs[2] - zs[0]) -
-            (xs[2] - xs[0]) * (zs[1] - zs[0]),
-        ) / 2
+        const area =
+          Math.abs(
+            (xs[1] - xs[0]) * (zs[2] - zs[0]) -
+              (xs[2] - xs[0]) * (zs[1] - zs[0]),
+          ) / 2
         if (area < 1e-6) continue
         surfaceTris.push({
           y: p[0].y,
@@ -482,7 +503,12 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
             [xs[1], zs[1]],
             [xs[2], zs[2]],
           ],
-          bb: [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)],
+          bb: [
+            Math.min(...xs),
+            Math.max(...xs),
+            Math.min(...zs),
+            Math.max(...zs),
+          ],
           color,
           units,
         })
@@ -492,8 +518,16 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
   const sgrid = new Map(),
     scell = 1
   for (const t of surfaceTris)
-    for (let gx = Math.floor(t.bb[0] / scell); gx <= Math.floor(t.bb[1] / scell); gx++)
-      for (let gz = Math.floor(t.bb[2] / scell); gz <= Math.floor(t.bb[3] / scell); gz++) {
+    for (
+      let gx = Math.floor(t.bb[0] / scell);
+      gx <= Math.floor(t.bb[1] / scell);
+      gx++
+    )
+      for (
+        let gz = Math.floor(t.bb[2] / scell);
+        gz <= Math.floor(t.bb[3] / scell);
+        gz++
+      ) {
         const key = gx + ',' + gz
         if (!sgrid.has(key)) sgrid.set(key, [])
         sgrid.get(key).push(t)
@@ -533,10 +567,7 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
         const resolved = sameHeight
           ? a.units !== b.units
           : (a.y > b.y ? a : b).units < (a.y > b.y ? b : a).units
-        assert(
-          resolved,
-          'Skytrain top faces overlap at ' + a.y.toFixed(3),
-        )
+        assert(resolved, 'Skytrain top faces overlap at ' + a.y.toFixed(3))
       }
   console.log(
     'Skytrain network tops checked across',
@@ -607,9 +638,13 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
     'checkpoint floors must draw in blue without erasing zones',
   )
   calls.length = 0
-  const uniforms = floorFinish('t3.b1', 2, { l: -2, t: -2, w: 4, d: 4 }, resources, [
-    rings,
-  ])
+  const uniforms = floorFinish(
+    't3.b1',
+    2,
+    { l: -2, t: -2, w: 4, d: 4 },
+    resources,
+    [rings],
+  )
   assert(uniforms && uniforms.floorMask, 'non-zoned checkpoint mask')
   assert(
     calls.some((c) => c.style === '#00f' && c.composite === 'lighter'),

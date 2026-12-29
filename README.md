@@ -70,4 +70,4 @@ Mini Changi Airport is independent of Changi Airport Group, Jewel Changi Airport
 
 - Three.js © 2010–2026 three.js authors (MIT).
 - SunCalc © 2014 Vladimir Agafonkin (BSD 2-Clause).
-- Vite and Prettier (MIT). Playwright (Apache 2.0).
+- Vite and Oxfmt (MIT). Playwright (Apache 2.0).
