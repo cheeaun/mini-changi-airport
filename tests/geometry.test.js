@@ -423,6 +423,35 @@ const near = (a, b, label) =>
   // Check the selected floors and the lower floors visible through openings.
   for (const cut of cuts) {
     world.slice(cut)
+    const shadow = world.field.group.getObjectByName('Building shadow')
+    assert(shadow, 'Full building shadow is missing')
+    const buried = heights[cut] < 0
+    assert.equal(
+      shadow.visible,
+      cut !== 'Roof' && !buried,
+      cut + ' building shadow',
+    )
+    if (shadow.visible) {
+      // The shadow copy lies flat just below the open plan.
+      const e = shadow.matrix.elements
+      const h = heights[cut] - world.field.shadowLift
+      assert(Math.abs(e[1]) + Math.abs(e[5]) + Math.abs(e[9]) < 1e-9)
+      assert(Math.abs(e[13] - h) < 1e-9, cut + ' shadow plate height')
+    }
+    for (const shell of world.field.shells)
+      shell.traverse((mesh) => {
+        if (!mesh.isMesh) return
+        assert.equal(
+          mesh.castShadow,
+          cut === 'Roof' && mesh.userData.shadow,
+          cut + ' shell shadow',
+        )
+      })
+    if (buried)
+      for (const deck of world.decks.filter(Boolean))
+        deck.group.traverse((mesh) => {
+          if (mesh.isMesh) assert(!mesh.castShadow, cut + ' floor shadow')
+        })
     trail.traverse((mesh) => {
       assert(mesh.visible, cut + ' hides the connector')
       if (mesh.isMesh)
@@ -451,6 +480,24 @@ const near = (a, b, label) =>
         }
       }
     }
+  }
+  // The shadow plate stays level in world space under a parent transform.
+  {
+    world.slice('L2')
+    const root = world.field.group
+    root.position.set(2, 0.5, -3)
+    root.rotation.y = 0.35
+    root.updateMatrixWorld(true)
+    world.field.updateShadow()
+    root.updateMatrixWorld(true)
+    const shadow = root.getObjectByName('Building shadow')
+    const e = shadow.matrixWorld.elements
+    const h = heights.L2 - world.field.shadowLift
+    assert(Math.abs(e[1]) + Math.abs(e[5]) + Math.abs(e[9]) < 1e-9)
+    assert(Math.abs(e[13] - h) < 1e-9, 'shadow plate follows the parent')
+    root.position.set(0, 0, 0)
+    root.rotation.y = 0
+    root.updateMatrixWorld(true)
   }
   world.slice('Roof')
 }

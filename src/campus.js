@@ -282,6 +282,15 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
         opacity *= 0.52
       }
     }
+    // Basement cuts must not cast plan shadows onto the excavated soil.
+    const buried = heights[label] < 0
+    for (const m of [...decks, ...lower.map((l) => l.model)])
+      if (m)
+        m.group.traverse((o) => {
+          if (!o.isMesh) return
+          o.userData.shadow ??= o.castShadow
+          o.castShadow = !buried && o.userData.shadow
+        })
     for (const b of visibleBanks) b.group.visible = false
     visibleBanks.clear()
     if (label !== 'Roof' && !banks.size) {

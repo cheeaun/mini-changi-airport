@@ -10,6 +10,7 @@ import {
   lightField,
   facadeGlow,
   facetLighting,
+  solar,
 } from './lighting.js'
 import frontages from '../data/frontages.json' with { type: 'json' }
 import { heights as grade } from './grade.js'
@@ -1458,6 +1459,78 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
   group.add(jewelBase)
   jewelBase.visible = false
   group.add(ground, network, walks, tower, ...shells, ...connectors)
+  // The cutaway compresses the facades. A full-size copy casts the building
+  // shadow. The copy writes no colour or depth in the scene.
+  const shadowOnly = new T.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: false,
+    side: T.DoubleSide,
+  })
+  const shadowCasters = new T.Group()
+  shadowCasters.name = 'Building shadow'
+  // The cut compresses the shell transforms, so the copies keep their own
+  // full-size matrices. Instance buffers and animated instances stay shared.
+  function shareTree(source, copy) {
+    if (copy.matrixAutoUpdate) {
+      copy.updateMatrix()
+      copy.matrixAutoUpdate = false
+    }
+    if (source.isInstancedMesh && copy.isInstancedMesh) {
+      copy.instanceMatrix = source.instanceMatrix
+      if (source.instanceColor) copy.instanceColor = source.instanceColor
+    }
+    for (let i = 0; i < source.children.length; i++)
+      shareTree(source.children[i], copy.children[i])
+  }
+  for (const shell of [...shells, jewelBase]) {
+    const proxy = shell.clone(true)
+    shareTree(shell, proxy)
+    proxy.traverse((o) => {
+      if (!o.isMesh) return
+      o.material = shadowOnly
+      o.castShadow = true
+      o.receiveShadow = false
+      o.layers.set(3)
+    })
+    shadowCasters.add(proxy)
+  }
+  shadowCasters.visible = false
+  shadowCasters.matrixAutoUpdate = false
+  group.add(shadowCasters)
+  const shadowLift = 0.16
+  let shadowCut = null
+  // Flatten the full-size copies onto a plane just below the open plan. The
+  // plate casts the building's ground shadow. It can not shade the plan above.
+  // Ground shadows are exact. Raised receivers use an estimate.
+  const plate = new T.Matrix4(),
+    parentInverse = new T.Matrix4()
+  function aimShadow() {
+    if (shadowCut === null) return
+    const { x, y, z } = solar.direction
+    const h = shadowCut
+    const kx = x / Math.max(0.01, y)
+    const kz = z / Math.max(0.01, y)
+    plate.set(
+      1, -kx, 0, kx * h,
+      0, 0, 0, h,
+      0, -kz, 1, kz * h,
+      0, 0, 0, 1,
+    )
+    // Keep the world-space projection correct under any parent transform.
+    const parent = shadowCasters.parent
+    if (parent) {
+      parent.updateWorldMatrix(true, false)
+      parentInverse.copy(parent.matrixWorld).invert()
+      shadowCasters.matrix
+        .multiplyMatrices(parentInverse, plate)
+        .multiply(parent.matrixWorld)
+    } else shadowCasters.matrix.copy(plate)
+    shadowCasters.matrixWorldNeedsUpdate = true
+  }
+  for (const shell of [...shells, jewelBase])
+    shell.traverse((o) => {
+      if (o.isMesh) o.userData.shadow ??= o.castShadow
+    })
   // World-space samples stay outside the compressed walls of a cutaway.
   const halos = frontages.terminals.map((faces) =>
     facadeGlow(faces.map(([face]) => face)),
@@ -1554,6 +1627,16 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
         if (m.isMesh) m.castShadow = !below && !roadCut.value
       })
       const cut = decks.length > 0
+      // Cast the full building shadow from the untouched copies. A basement
+      // cut receives no shadow from the building above.
+      const fullShadow = label === 'Roof'
+      shadowCasters.visible = !fullShadow && !below
+      shadowCut = shadowCasters.visible ? yCut - shadowLift : null
+      aimShadow()
+      for (const shell of [...shells, jewelBase])
+        shell.traverse((o) => {
+          if (o.isMesh) o.castShadow = fullShadow && o.userData.shadow
+        })
       // Compress the supporting facades below each open plan. Keep traffic in place.
       for (const [i, o] of shells.entries()) {
         const deck = decks[i]
@@ -1586,6 +1669,8 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
       walks.visible = !cut
       tower.visible = showTower = !below
     },
+    shadowLift,
+    updateShadow: aimShadow,
     update(t, m, rider, seconds = t) {
       anim.forEach((f) => f(t, m))
       trains.forEach((f) => f(seconds, m, rider))

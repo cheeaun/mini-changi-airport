@@ -90,6 +90,8 @@ sun.shadow.mapSize.set(2048, 2048)
 sun.shadow.bias = -0.00018
 sun.shadow.normalBias = 0.075
 sun.shadow.radius = 3.5
+// Only the shadow pass draws the full building copies on layer 3.
+sun.shadow.camera.layers.enable(3)
 let xray = true
 const drawLower = cutaway(renderer)
 const prepared = new WeakSet()
@@ -125,6 +127,7 @@ const building = buildCampus(prepareShaders)
 const world = await building
 renderer.setSize(innerWidth, innerHeight)
 scene.add(world.group, sun.target)
+world.field.updateShadow()
 const flags = new URLSearchParams(location.search)
 const culling = flags.has('nocull')
   ? null
@@ -1002,6 +1005,7 @@ function drawScene(clock, paused, dt, speed) {
     model.mesh.material.stencilRef = 0
     exposed.push(model)
   }
+  if (renderer.shadowMap.needsUpdate) world.field.updateShadow()
   renderer.render(scene, camera)
   for (const model of exposed) {
     model.group.visible = false
@@ -1076,6 +1080,7 @@ function render(now) {
     lastMinute = minute
     const light = sunlight(timestamp, bearing)
     setSun(light)
+    world.field.updateShadow()
     // With no direct sunlight, the shadow map has no effect on the scene.
     sun.shadow.autoUpdate = light.direct > 0
     for (const material of lightMaterials) material.visible = light.night > 0
