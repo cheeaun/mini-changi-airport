@@ -1,12 +1,15 @@
 import { aircraftFixtures } from './aircraft-fixtures.js'
 import assert from 'node:assert/strict'
-import { T } from '../src/kit.js'
+import { T, illuminateTraffic } from '../src/kit.js'
 import {
   night,
   Illuminated,
   setSun,
   sunlight,
   lampGrid,
+  streetLight,
+  streetBounds,
+  trafficLight,
 } from '../src/lighting.js'
 import { runwayDistance } from '../src/roads.js'
 import { nearTaxiway } from '../src/landscape.js'
@@ -277,13 +280,47 @@ for (const pavement of surfaces) {
   for (let i = 0; i < p.count; i++)
     assert.equal(a.getX(i), Number(sheltered(p.getX(i), p.getY(i), p.getZ(i))))
 }
-const { lampShadow } = await import('../src/vehicle-light.js')
+const { lampShadows } = await import('../src/vehicle-light.js')
 const post = [1, 1.42, 0],
   upper = [0.1, 2.02, 0]
-const [dx, dz, opacity] = lampShadow(0, 0.23, 0, 0.18, [post, upper])
+const one = lampShadows(0, 0.23, 0, 0.18, [post, upper])
+assert.equal(one.length, 1)
+const [dx, dz, opacity] = one[0]
 assert(Math.abs(dx + 0.18 / 1.01) < 1e-6 && dz === 0 && opacity > 0.5)
-assert.deepEqual(lampShadow(0, 0.23, 0, 0.18, [upper]), [0, 0, 0])
-assert.deepEqual(lampShadow(4, 0.23, 0, 0.18, [post]), [0, 0, 0])
+assert.deepEqual(lampShadows(0, 0.23, 0, 0.18, [upper]), [])
+assert.deepEqual(lampShadows(4, 0.23, 0, 0.18, [post]), [])
+// Between two lamps both cast a shadow in opposite directions.
+const pair = lampShadows(0, 0.23, 0, 0.18, [
+  [-1, 1.42, 0],
+  [1, 1.42, 0],
+])
+assert.equal(pair.length, 2)
+assert(pair[0][0] * pair[1][0] < 0)
+assert(Math.abs(pair[0][2] - pair[1][2]) < 1e-6)
+assert(pair[0][2] > 0.1 && pair[0][2] < 0.5)
+let previous = null
+for (const x of [-0.5, -0.25, 0, 0.25, 0.5]) {
+  const shadows = lampShadows(x, 0.23, 0, 0.18, [
+    [-1, 1.42, 0],
+    [1, 1.42, 0],
+  ])
+  assert.equal(shadows.length, 2)
+  const left = shadows.find(([sx]) => sx < 0)[2],
+    right = shadows.find(([sx]) => sx > 0)[2]
+  assert(Math.abs(left + right - 0.84) < 0.02)
+  if (previous !== null) assert(Math.abs(left - right - previous) < 0.25)
+  previous = left - right
+}
+assert.equal(
+  lampShadows(0, 0.23, 0, 0.18, [
+    [-1, 1.42, 0],
+    [1, 1.42, 0],
+  ])[0][2],
+  lampShadows(0, 0.23, 0, 0.18, [
+    [-1, 1.42, 0],
+    [1, 1.42, 0],
+  ])[1][2],
+)
 // Compare the grid with a full search on both sides of each cell boundary.
 const posts = root
   .getObjectsByProperty('name', 'Street lighting')
@@ -300,8 +337,8 @@ for (const [x, h, z] of posts) {
   const edge = Math.round(x / 3) * 3
   for (const u of [edge - 0.001, edge, edge + 0.001])
     assert.deepEqual(
-      lampShadow(u, h - 1.19, z, 0.18, nearby.at(u, z)),
-      lampShadow(u, h - 1.19, z, 0.18, posts),
+      lampShadows(u, h - 1.19, z, 0.18, nearby.at(u, z)),
+      lampShadows(u, h - 1.19, z, 0.18, posts),
     )
 }
 const grid = (mesh) => {
@@ -334,6 +371,70 @@ field.traffic.enabled = false
 field.update(6, 1260)
 const width = airGrid.image.width
 assert(!airGrid.image.data.subarray(0, width * width * 4).some(Boolean))
+// Exterior traffic samples the local street light map around it.
+const trafficProbe = {
+  uniforms: {},
+  vertexShader: T.ShaderLib.standard.vertexShader,
+  fragmentShader: T.ShaderLib.standard.fragmentShader,
+}
+trafficLight(trafficProbe)
+const traffic = trafficProbe.fragmentShader.match(
+  /totalEmissiveRadiance\+=night\*[^;]+;/,
+)[0]
+const trafficShaded = (mesh) => {
+  if (!mesh.isMesh || !(mesh.material instanceof T.MeshStandardMaterial))
+    return false
+  const shader = compile(mesh)
+  if (!shader.fragmentShader.includes(traffic)) return false
+  assert.equal(shader.uniforms.night, night)
+  assert.equal(shader.uniforms.streetMap, streetLight)
+  assert.equal(shader.uniforms.streetBounds, streetBounds)
+  return true
+}
+for (const name of ['Cyclist', 'Hub & Spoke', 'Skytrain car']) {
+  const group = named(name)
+  assert(group, name)
+  const meshes = []
+  group.traverse((mesh) => {
+    if (mesh.isMesh && !(mesh.material instanceof Illuminated)) meshes.push(mesh)
+  })
+  assert(meshes.length > 0 && meshes.every(trafficShaded), name)
+}
+for (const taxi of root.getObjectsByProperty('name', 'Pickup taxi')) {
+  const meshes = []
+  taxi.traverse((mesh) => {
+    if (mesh.isMesh && !(mesh.material instanceof Illuminated)) meshes.push(mesh)
+  })
+  assert(
+    meshes.length > 0 &&
+      meshes.every((mesh) => {
+        const shader = compile(mesh)
+        assert.equal(shader.uniforms.night, night)
+        return /\.86,\.77,\.63/.test(shader.fragmentShader)
+      }),
+  )
+}
+const cars = []
+root.traverse((o) => {
+  if (o.userData.circuit) cars.push(o)
+})
+assert(cars.length > 0)
+for (const car of cars)
+  for (const mesh of car.children)
+    if (mesh.isMesh && !(mesh.material instanceof Illuminated))
+      assert(trafficShaded(mesh), 'road car')
+const probe = new T.Group(),
+  probeMesh = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial())
+probe.add(probeMesh)
+assert(!trafficShaded(probeMesh))
+const { Kit } = await import('../src/kit.js')
+const local = new Kit()
+local.box(0x264966, 0, 0, 0, 1, 1, 1)
+local.paint(white, 0, 0, 0, 1, 1)
+const localGroup = local.finish(false)
+assert(localGroup.children.every((mesh) => !trafficShaded(mesh)))
+illuminateTraffic(localGroup)
+assert(localGroup.children.every(trafficShaded))
 console.log(
   'Indoor lighting, deck isolation, lamp projection and moving light receivers checked',
 )
@@ -433,6 +534,36 @@ root.traverse((o) => {
 assert(lampMeshes.length >= 2, 'baked road lighting meshes')
 const bulbPoints = bulbs.map((b) => [b.x, b.y, b.z])
 const bulbGrid = lampGrid(bulbPoints)
+const streetImage = streetLight.value.image,
+  streetData = streetImage.data,
+  bounds = streetBounds.value
+assert(streetImage.width > 32 && streetImage.height > 32)
+let litPixels = 0,
+  darkPixels = 0
+for (let iz = 0; iz < streetImage.height; iz += 11)
+  for (let ix = 0; ix < streetImage.width; ix += 11) {
+    const x = bounds.x + (ix + 0.5) / (streetImage.width * bounds.z),
+      z = bounds.y + (iz + 0.5) / (streetImage.height * bounds.w)
+    for (let layer = 0; layer < 2; layer++) {
+      const y = layer ? heights.L2 : heights.L1
+      let best = 9
+      for (const post of bulbGrid.at(x, z)) {
+        const d2 = (x - post[0]) ** 2 + (z - post[2]) ** 2
+        if (d2 < best && Math.abs(post[1] - y - 1.19) < 0.32) best = d2
+      }
+      const pool = best < 9 ? (1 - best / 9) ** 3 : 0
+      const expected = Math.max(pool, 0.73 * canopyGlow(x, y, z))
+      const actual = streetData[(iz * streetImage.width + ix) * 4 + layer] / 255
+      assert(
+        Math.abs(actual - expected) <= 0.04,
+        'street map mismatch at ' +
+          [x.toFixed(2), y.toFixed(2), z.toFixed(2), layer].join(','),
+      )
+      if (expected > 0.05) litPixels++
+      if (expected === 0) darkPixels++
+    }
+  }
+assert(litPixels > 80 && darkPixels > 80)
 for (const pavement of lampMeshes) {
   const lamp = pavement.userData.lampUniforms
   const texture = lamp.lampMap.value,

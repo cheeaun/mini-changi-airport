@@ -1,6 +1,6 @@
 import { spatialGrid } from './spatial.js'
 import survey from '../data/lamps.json' with { type: 'json' }
-import { lightField, lightPavement } from './lighting.js'
+import { lightField, lightPavement, setStreetLamps } from './lighting.js'
 import {
   faceNormals,
   sheltered,
@@ -22,7 +22,18 @@ import {
   triangles,
 } from './road-edges.js'
 import { heights } from './grade.js'
-import { lit, vehicle, T, V, Kit, white, dark, blue, gold } from './kit.js'
+import {
+  illuminateTraffic,
+  lit,
+  vehicle,
+  T,
+  V,
+  Kit,
+  white,
+  dark,
+  blue,
+  gold,
+} from './kit.js'
 import map from '../data/geography.json' with { type: 'json' }
 
 const key = (p) => p.join(',')
@@ -476,6 +487,7 @@ function circuits(k, anim, traffic) {
       const car = vehicle(
         [white, blue, 0xd65d4d, dark, gold][(i * 3 + j) % 5],
       ).finish(false)
+      illuminateTraffic(car)
       k.group.add(car)
       traffic.push(car)
       car.userData.circuit = true
@@ -719,6 +731,7 @@ function hubAndSpoke() {
     }
   }
   const g = lot.finish()
+  illuminateTraffic(g)
   g.name = 'Hub & Spoke'
   g.position.y = heights.L1
   return { g, occupied }
@@ -1590,6 +1603,7 @@ export function roads(k, anim, observeEdge, blocked = () => false, prepare) {
       [upper.userData.marks, lights[0], lampMaps[0]],
       [pavement.userData.marks, lights[1], lampMaps[1]],
     ].filter(([mesh]) => mesh)
+  setStreetLamps(allLamps)
   // Give the shader compiler the normal attribute while the worker
   // computes the real pavement. The worker replaces it before first use.
   if (prepare)

@@ -1,21 +1,30 @@
 import * as T from 'three'
 import { lampGrid, night } from './lighting.js'
 
-// Project the roof away from the closest lamp on this deck. Fade the
-// shadow at the edge of the same 3-unit pool used by lightPavement.
-export function lampShadow(x, y, z, height, lamps) {
-  let best = 9,
-    dx = 0,
-    dz = 0
+const maxShadows = 5
+// Project the roof away from every lamp on this deck. Each lamp gets a
+// soft shadow weighted by its share of the local pool. Fade the shadow at
+// the edge of the same 3-unit pool used by lightPavement.
+export function lampShadows(x, y, z, height, lamps) {
+  const found = []
+  let total = 0
   for (const [u, h, v] of lamps) {
-    const d = (x - u) ** 2 + (z - v) ** 2
-    if (d >= best || Math.abs(h - y - 1.19) > 0.32) continue
-    best = d
+    const d2 = (x - u) ** 2 + (z - v) ** 2
+    if (d2 >= 9 || Math.abs(h - y - 1.19) > 0.32) continue
+    const pool = (1 - d2 / 9) ** 3
     const scale = height / (h - y - height)
-    dx = (x - u) * scale
-    dz = (z - v) * scale
+    found.push({
+      pool,
+      dx: (x - u) * scale,
+      dz: (z - v) * scale,
+    })
+    total += pool
   }
-  return [dx, dz, 0.84 * (1 - best / 9) ** 2]
+  found.sort((a, b) => b.pool - a.pool || a.dx - b.dx || a.dz - b.dz)
+  const weight = 0.84 / Math.max(1, total)
+  return found
+    .slice(0, maxShadows)
+    .map(({ pool, dx, dz }) => [dx, dz, pool * weight])
 }
 
 // One texel per 60 m square, pointing to a list of overlapping beams.
@@ -29,7 +38,7 @@ export function vehicleLights(vehicles, lamps, aircraft = false) {
   const posts = lampGrid(lamps)
   // Each beam spans at most 4x4 cells including the penumbra.
   const data = new Float32Array(
-    (cells + size * Math.ceil((vehicles.length * 19) / size)) * 4,
+    (cells + size * Math.ceil((vehicles.length * 23) / size)) * 4,
   )
   const texture = new T.DataTexture(
     data,
@@ -60,33 +69,32 @@ export function vehicleLights(vehicles, lamps, aircraft = false) {
       const start = aircraft ? 4.25 * scale : 0.21 * scale
       const reach = roll ? 10 : aircraft ? 5 : 1.72
       const width = roll ? 1.85 : aircraft ? 1.17 : 0.36
-      const shadow = aircraft
-        ? [0, 0, 0]
-        : lampShadow(x, y, z, 0.18 * scale, posts.at(x, z))
+      const shadows = aircraft
+        ? []
+        : lampShadows(x, y, z, 0.18 * scale, posts.at(x, z))
       const yaw = Math.atan2(direction.x, direction.z)
       const grade = aircraft
         ? 0
         : direction.y / Math.hypot(direction.x, direction.z)
       const pose = cursor
-      data.set(
-        [
-          x,
-          roll ? 0.26 : y,
-          z,
-          yaw,
-          start,
-          reach,
-          width,
-          intensity,
-          ...shadow,
-          grade,
-        ],
-        cursor * 4,
-      )
-      cursor += 3
+      const poseData = new Float32Array(28)
+      poseData.set([x, roll ? 0.26 : y, z, yaw], 0)
+      poseData.set([start, reach, width, intensity], 4)
+      poseData[11] = grade
+      for (let s = 0; s < maxShadows; s++) {
+        const shadow = shadows[s]
+        if (!shadow) break
+        poseData.set(shadow, 8 + s * 4)
+      }
+      data.set(poseData, cursor * 4)
+      cursor += 7
       const dx = (reach + start) * Math.sin(yaw),
         dz = (reach + start) * Math.cos(yaw)
-      const r = Math.max(width, 0.38 + Math.hypot(shadow[0], shadow[1]))
+      const shadowReach = Math.max(
+        0,
+        ...shadows.map((shadow) => Math.hypot(shadow[0], shadow[1])),
+      )
+      const r = Math.max(width, 0.38 + shadowReach)
       for (
         let i = Math.max(0, cell(x + Math.min(dx, 0) - r));
         i <= Math.min(size - 1, cell(x + Math.max(dx, 0) + r));
@@ -146,6 +154,12 @@ varying vec3 pavementPoint;
 vec4 readLight(int id){
   return texelFetch(movingLights,ivec2(id%${size},id/${size}),0);
 }
+float lampCast(vec2 delta, vec2 f, vec2 side, float start, vec2 offset){
+  if(dot(offset,offset)<1e-6)return 0.;
+  vec2 q=delta-offset*clamp(dot(delta,offset)/dot(offset,offset),0.,1.);
+  vec2 edge=abs(vec2(dot(q,side),dot(q,f)))-start*vec2(.41,.68);
+  return 1.-smoothstep(-.025,.055,max(edge.x,edge.y));
+}
 vec3 projectVehicles(vec3 base, vec3 p){
   ivec2 cell=ivec2(floor(p.xz/${pitch}.))+${size / 2};
   if(any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,ivec2(${size}))))return base;
@@ -170,9 +184,12 @@ vec3 projectVehicles(vec3 base, vec3 p){
       light+=deck*beam.w*exp(-2.4*u*u)*smoothstep(0.,.09,t)*(1.-smoothstep(.1,1.,t));
     }
     if(castData.z>0.){
-      vec2 q=delta-castData.xy*clamp(dot(delta,castData.xy)/max(.0001,dot(castData.xy,castData.xy)),0.,1.);
-      vec2 edge=abs(vec2(dot(q,side),dot(q,f)))-beam.x*vec2(.41,.68);
-      shade=max(shade,deck*castData.z*(1.-smoothstep(-.025,.055,max(edge.x,edge.y))));
+      float clear=1.-castData.z*lampCast(delta,f,side,beam.x,castData.xy);
+      for(int s=1;s<${maxShadows};s++){
+        vec4 slot=readLight(id+2+s);
+        if(slot.z>0.)clear*=1.-slot.z*lampCast(delta,f,side,beam.x,slot.xy);
+      }
+      shade=max(shade,deck*(1.-clear));
     }
   }
   return base*(1.-shade*beamNight)+vec3(1.,.92,.74)*light*beamNight;

@@ -1,6 +1,9 @@
-export { lampGrid } from './pavement.js'
+import { lampGrid } from './pavement.js'
+export { lampGrid }
 import SunCalc from 'suncalc'
 import * as T from 'three'
+import { porticos } from './frontage.js'
+import { heights } from './grade.js'
 
 // Shared by all floors and by newly loaded aircraft. The airport frame
 // rotates geographic east/south into the local X/Z axes (scripts/geography.py).
@@ -229,6 +232,195 @@ export function lightPavement(mesh, lamp = null) {
 // Preserve painted colours under the hall lighting, including tile joints.
 export function gardenLight(shader) {
   fillLight(shader, '.42,.4,.31')
+}
+// Moving exterior traffic samples the same local lamp and canopy light as
+// the pavement around it. Away from lights it stays dark.
+const streetCell = 0.25
+const streetCanopies = porticos
+  .filter((p) => !p.basement)
+  .map((p) => ({
+    ...p,
+    c: Math.cos(p.a),
+    s: Math.sin(p.a),
+    y: p.level.endsWith('l1') ? heights.L1 : heights.L2,
+    depth: p.curb + p.width + 0.6,
+  }))
+function blankStreetTexture() {
+  const texture = new T.DataTexture(
+    new Uint8Array(4),
+    1,
+    1,
+    T.RGBAFormat,
+    T.UnsignedByteType,
+  )
+  texture.minFilter = texture.magFilter = T.LinearFilter
+  texture.wrapS = texture.wrapT = T.ClampToEdgeWrapping
+  texture.generateMipmaps = false
+  texture.needsUpdate = true
+  return texture
+}
+export const streetLight = { value: blankStreetTexture() }
+export const streetBounds = { value: new T.Vector4(0, 0, 1, 1) }
+export function setStreetLamps(lamps) {
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity
+  for (const [x, , z] of lamps) {
+    minX = Math.min(minX, x - 3)
+    maxX = Math.max(maxX, x + 3)
+    minZ = Math.min(minZ, z - 3)
+    maxZ = Math.max(maxZ, z + 3)
+  }
+  for (const p of streetCanopies) {
+    for (const u of [-p.w / 2, p.w / 2])
+      for (const v of [0, p.depth]) {
+        const x = p.x + p.c * u + p.s * v,
+          z = p.z - p.s * u + p.c * v
+        minX = Math.min(minX, x - 2)
+        maxX = Math.max(maxX, x + 2)
+        minZ = Math.min(minZ, z - 2)
+        maxZ = Math.max(maxZ, z + 2)
+      }
+  }
+  if (!Number.isFinite(minX)) minX = maxX = minZ = maxZ = 0
+  minX -= streetCell
+  maxX += streetCell
+  minZ -= streetCell
+  maxZ += streetCell
+  const width = Math.max(1, Math.ceil((maxX - minX) / streetCell)),
+    height = Math.max(1, Math.ceil((maxZ - minZ) / streetCell))
+  const data = new Uint8Array(width * height * 4)
+  for (const [x, lampY, z] of lamps) {
+    const surfaceY = lampY - 1.19
+    const layers = []
+    if (Math.abs(surfaceY - heights.L1) < 0.32) layers.push(0)
+    if (Math.abs(surfaceY - heights.L2) < 0.32) layers.push(1)
+    if (!layers.length) continue
+    const loX = Math.max(
+        0,
+        Math.floor((x - 3 - minX) / streetCell - 0.5),
+      ),
+      hiX = Math.min(
+        width - 1,
+        Math.ceil((x + 3 - minX) / streetCell - 0.5),
+      ),
+      loZ = Math.max(
+        0,
+        Math.floor((z - 3 - minZ) / streetCell - 0.5),
+      ),
+      hiZ = Math.min(
+        height - 1,
+        Math.ceil((z + 3 - minZ) / streetCell - 0.5),
+      )
+    for (let iz = loZ; iz <= hiZ; iz++) {
+      const pz = minZ + (iz + 0.5) * streetCell
+      for (let ix = loX; ix <= hiX; ix++) {
+        const px = minX + (ix + 0.5) * streetCell
+        const d2 = (px - x) ** 2 + (pz - z) ** 2
+        if (d2 >= 9) continue
+        const value = Math.round((1 - d2 / 9) ** 3 * 255)
+        for (const layer of layers) {
+          const i = (iz * width + ix) * 4 + layer
+          if (value > data[i]) data[i] = value
+        }
+      }
+    }
+  }
+  for (const p of streetCanopies) {
+    const layer = Math.abs(p.y - heights.L1) < 1e-6 ? 0 : 1
+    let left = Infinity,
+      right = -Infinity,
+      near = Infinity,
+      far = -Infinity
+    for (const u of [-p.w / 2, p.w / 2])
+      for (const v of [0, p.depth]) {
+        const x = p.x + p.c * u + p.s * v,
+          z = p.z - p.s * u + p.c * v
+        left = Math.min(left, x - 2)
+        right = Math.max(right, x + 2)
+        near = Math.min(near, z - 2)
+        far = Math.max(far, z + 2)
+      }
+    const loX = Math.max(0, Math.floor((left - minX) / streetCell - 0.5)),
+      hiX = Math.min(
+        width - 1,
+        Math.ceil((right - minX) / streetCell - 0.5),
+      ),
+      loZ = Math.max(0, Math.floor((near - minZ) / streetCell - 0.5)),
+      hiZ = Math.min(
+        height - 1,
+        Math.ceil((far - minZ) / streetCell - 0.5),
+      )
+    for (let iz = loZ; iz <= hiZ; iz++) {
+      const pz = minZ + (iz + 0.5) * streetCell
+      for (let ix = loX; ix <= hiX; ix++) {
+        const px = minX + (ix + 0.5) * streetCell
+        const dx = px - p.x,
+          dz = pz - p.z
+        const u = dx * p.c - dz * p.s,
+          v = dx * p.s + dz * p.c
+        const du = Math.abs(u) - p.w / 2,
+          dv = Math.max(-v, v - p.depth)
+        const out = Math.hypot(Math.max(du, 0), Math.max(dv, 0))
+        if (out >= 2) continue
+        const t = 1 - out / 2
+        const value = Math.round(0.73 * t * t * (3 - 2 * t) * 255)
+        const i = (iz * width + ix) * 4 + layer
+        if (value > data[i]) data[i] = value
+      }
+    }
+  }
+  const texture = new T.DataTexture(
+    data,
+    width,
+    height,
+    T.RGBAFormat,
+    T.UnsignedByteType,
+  )
+  texture.minFilter = texture.magFilter = T.LinearFilter
+  texture.wrapS = texture.wrapT = T.ClampToEdgeWrapping
+  texture.generateMipmaps = false
+  texture.needsUpdate = true
+  streetLight.value.dispose()
+  streetLight.value = texture
+  streetBounds.value.set(
+    minX,
+    minZ,
+    1 / (width * streetCell),
+    1 / (height * streetCell),
+  )
+}
+export function trafficLight(shader) {
+  // Square-root response lifts dark paint into street light without
+  // washing out lighter paint.
+  shader.uniforms.night = night
+  shader.uniforms.streetMap = streetLight
+  shader.uniforms.streetBounds = streetBounds
+  shader.vertexShader =
+    'varying vec3 streetPoint;varying float streetDeck;\n' +
+    shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+      vec4 streetPosition=vec4(transformed,1.);
+      #ifdef USE_INSTANCING
+        streetPosition=instanceMatrix*streetPosition;
+      #endif
+      streetPoint=(modelMatrix*streetPosition).xyz;
+      streetDeck=modelMatrix[3].y;`,
+    )
+  shader.fragmentShader =
+    'uniform float night;uniform sampler2D streetMap;uniform vec4 streetBounds;varying vec3 streetPoint;varying float streetDeck;\n' +
+    shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      vec2 streetUv=(streetPoint.xz-streetBounds.xy)*streetBounds.zw;
+      if(all(greaterThanEqual(streetUv,vec2(0.)))&&all(lessThanEqual(streetUv,vec2(1.)))){
+        vec4 street=texture2D(streetMap,streetUv);
+        float surround=mix(street.r,street.g,step(.53,streetDeck));
+        totalEmissiveRadiance+=night*surround*sqrt(max(diffuseColor.rgb,vec3(0.)))*vec3(.4,.34,.25);
+      }`,
+    )
 }
 export function hallLight(shader) {
   fillLight(shader, '.86,.77,.63')

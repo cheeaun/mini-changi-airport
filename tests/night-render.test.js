@@ -256,8 +256,25 @@ try {
     lane.rotation.x = -Math.PI / 2 - Math.atan(0.11)
     draw()
     const ramp = sample(0.04, 1.2)
-    model.rotation.set(0, Math.PI, 0)
+    model.rotation.set(0, 0, 0)
     lane.rotation.x = -Math.PI / 2
+    lane.material = new T.MeshStandardMaterial({ emissive: 0x808080 })
+    const pair = vehicleLights([model], [
+      [1, 1.19, 0],
+      [-1, 1.19, 0],
+    ])
+    pair.attach(lane)
+    const pairAt = (x) => {
+      model.position.x = x
+      pair.update()
+      renderer.render(scene, camera)
+      return [sample(-0.18, 0), sample(0.18, 0)]
+    }
+    const pairCenter = pairAt(0),
+      pairPlus = pairAt(0.05),
+      pairMinus = pairAt(-0.05)
+    model.rotation.set(0, Math.PI, 0)
+    model.position.x = 0
     lane.material = surface
     const planes = vehicleLights([model], [], true)
     planes.attach(lane)
@@ -343,7 +360,8 @@ try {
 
     // Compare the same pavement with and without extra contrast. A small
     // elevated box casts a shadow one unit to the left of its centre.
-    const { castContrast, setSun } = await import('/src/lighting.js')
+    const { castContrast, setSun, trafficLight, setStreetLamps } =
+      await import('/src/lighting.js')
     scene.clear()
     renderer.shadowMap.enabled = true
     const sun = new T.DirectionalLight(0xffffff, 2)
@@ -355,7 +373,8 @@ try {
     lane.position.y = 0
     lane.receiveShadow = true
     lane.material = new T.MeshStandardMaterial()
-    scene.add(lane, box, sun, new T.HemisphereLight(0xffffff, 0xffffff, 1.6))
+    const hemi = new T.HemisphereLight(0xffffff, 0xffffff, 1.6)
+    scene.add(lane, box, sun, hemi)
     const pavement = () => {
       renderer.render(scene, camera)
       return [sample(1, 0), sample(-1, 0)]
@@ -378,7 +397,27 @@ try {
       low: compare(1, 0.5),
       off: compare(1, 0),
     }
+    // Dark traffic paint samples local street light, not a uniform fill.
+    sun.intensity = 0
+    hemi.intensity = 0.35
+    lane.position.set(100, 0, 100)
+    camera.position.set(100, 10, 100)
+    camera.lookAt(100, 0, 100)
+    setStreetLamps([[100, 1.42, 100]])
+    const trafficSample = (value, x, z) => {
+      night.value = value
+      lane.material = new T.MeshStandardMaterial({ color: 0x264966 })
+      lane.material.onBeforeCompile = trafficLight
+      renderer.render(scene, camera)
+      return sample(x, z)
+    }
+    const trafficNight = trafficSample(1, 0, 0),
+      trafficFar = trafficSample(1, 1.8, 1.8),
+      trafficDay = trafficSample(0, 0, 0)
     return {
+      trafficNight,
+      trafficFar,
+      trafficDay,
       front,
       behind,
       left,
@@ -390,6 +429,9 @@ try {
       landing,
       airborne,
       ramp,
+      pairCenter,
+      pairPlus,
+      pairMinus,
       nearTaxi,
       hall,
       garden,
@@ -407,6 +449,32 @@ try {
   assert.deepEqual(errors, [])
   const { baseline, midday, low, off } = results.contrast
   assert.deepEqual(off, baseline)
+  assert(
+    results.trafficNight >= results.trafficDay * 3 &&
+      results.trafficNight >= 3 &&
+      results.trafficFar < results.trafficNight * 0.6,
+    JSON.stringify([
+      results.trafficNight,
+      results.trafficFar,
+      results.trafficDay,
+    ]),
+  )
+  assert(
+    results.pairCenter.every((v) => v < results.behind * 0.95) &&
+      results.pairPlus.every((v) => v < results.behind * 0.95) &&
+      results.pairMinus.every((v) => v < results.behind * 0.95),
+    JSON.stringify([
+      results.pairCenter,
+      results.pairPlus,
+      results.pairMinus,
+      results.behind,
+    ]),
+  )
+  for (let i = 0; i < 2; i++)
+    assert(
+      Math.abs(results.pairPlus[i] - results.pairMinus[i]) < 20,
+      JSON.stringify([results.pairPlus, results.pairMinus]),
+    )
   assert.equal(low[0], baseline[0])
   assert.equal(midday[0], baseline[0])
   assert(

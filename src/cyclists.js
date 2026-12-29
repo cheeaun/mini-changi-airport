@@ -1,4 +1,4 @@
-import { Kit, T, V, pi, white } from './kit.js'
+import { Kit, T, V, pi, white, illuminateTraffic } from './kit.js'
 import { connectorGrade, exhibits, path } from './connector.js'
 
 // Keep left in both directions. Turn before the T2 dismount sign and
@@ -104,6 +104,7 @@ function rider(color, skin) {
     }
   })
   const model = bike.finish()
+  illuminateTraffic(model)
   model.name = 'Cyclist'
   return {
     model,

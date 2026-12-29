@@ -3,6 +3,7 @@ import {
   Illuminated,
   hallLight,
   gardenLight,
+  trafficLight,
 } from './lighting.js'
 import { painted } from './livery.js'
 import { schemes } from './paint.js'
@@ -38,6 +39,12 @@ const indoorMat = mat.clone()
 indoorMat.onBeforeCompile = hallLight
 const gardenMat = mat.clone()
 gardenMat.onBeforeCompile = gardenLight
+function trafficShading(shader) {
+  castContrast(shader)
+  trafficLight(shader)
+}
+const trafficMat = mat.clone()
+trafficMat.onBeforeCompile = trafficShading
 // Painted markings are thin decals above their pavement. Offset their depth
 // so they do not fight the surface below at any zoom or depth precision.
 function decal(material, compile) {
@@ -51,6 +58,13 @@ function decal(material, compile) {
 const markMat = decal(mat, castContrast)
 const indoorMark = decal(indoorMat, hallLight)
 const gardenMark = decal(gardenMat, gardenLight)
+const trafficMark = decal(trafficMat, trafficShading)
+export function illuminateTraffic(group) {
+  group.traverse((o) => {
+    if (o.material === mat) o.material = trafficMat
+    else if (o.material === markMat) o.material = trafficMark
+  })
+}
 export function illuminateHall(group, garden = false) {
   group.traverse((o) => {
     if (o.material === mat)
@@ -268,6 +282,8 @@ export function train(k, count, scale) {
     for (let v = -3; v <= 3; v++)
       m.box(0x879da7, 0, 1.76, v * 0.198, 0.83, 0.043, 0.056)
     let car = m.finish(false)
+    illuminateTraffic(car)
+    car.name = 'Skytrain car'
     car.scale.setScalar(scale)
     k.group.add(car)
     cars.push(car)

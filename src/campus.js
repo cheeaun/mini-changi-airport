@@ -5,6 +5,7 @@ import { passengerTrain, travelFraction, railRise } from './skytrain.js'
 import { slidePoint, shortSlide } from './t3.js'
 import {
   illuminateHall,
+  illuminateTraffic,
   lit,
   T,
   V,
@@ -129,7 +130,9 @@ function shuttle() {
   for (let x of [-0.22, 0.22])
     for (let z of [-0.45, 0.45])
       k.cyl(dark, x, 0.09, z, 0.18, 0.06, 0.18, 0, pi / 2)
-  return k.finish(false)
+  const bus = k.finish(false)
+  illuminateTraffic(bus)
+  return bus
 }
 export function campus(fixtures, prepareRoads, prepareShaders) {
   const field = airport(fixtures, prepareRoads, prepareShaders),
