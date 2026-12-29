@@ -92,11 +92,13 @@ export function bridgeRise(x, z) {
   if (x < -20.45 || z > -30.25 || z < -58 || x > -13.65) return 0
   return (heights.L3 - heights.L2) * Math.min(1, (-z - 30.25) / 22.6)
 }
-function slopeLink(mesh, k) {
-  const attr = mesh.geometry.attributes.position
-  for (let i = 0; i < attr.count; i++)
-    attr.setY(i, attr.getY(i) + bridgeRise(attr.getX(i), attr.getZ(i)))
-  mesh.geometry.computeVertexNormals()
+function slopeLink(mesh, k, decals = []) {
+  for (const target of [mesh, ...decals]) {
+    const attr = target.geometry.attributes.position
+    for (let i = 0; i < attr.count; i++)
+      attr.setY(i, attr.getY(i) + bridgeRise(attr.getX(i), attr.getZ(i)))
+    target.geometry.computeVertexNormals()
+  }
   slopeParts(k)
 }
 function slopeParts(k) {
@@ -146,7 +148,7 @@ export function inside({ p, l, r, t, b }, x, z) {
   }
   return ok
 }
-const checkpointHeight = 0.026
+const floorFinishHeight = (level) => (level.endsWith('.l1') ? 0.009 : 0)
 
 const tintCache = new Map()
 function tintColor(tint) {
@@ -162,6 +164,9 @@ function surfaces() {
   const positions = [],
     slabFaces = [],
     colors = []
+  const decalFills = [],
+    decalLines = [],
+    checkpointRings = []
   function tri(a, b, c, tint) {
     positions.push(...a, ...b, ...c)
     const color = tintColor(tint)
@@ -214,20 +219,33 @@ function surfaces() {
       }),
     )
     // Use the same plan coordinates for the floor and access mask.
-    const zoned = zones(level).length > 0
+    const hasZones = zones(level).length > 0
+    const zoned = hasZones || checkpointRings.length > 0
     let finishUniforms
     const crystal = level === 't3.l2'
     m.material.customProgramCacheKey = () =>
-      crystal ? 'plan-crystal' : zoned ? 'plan-zones' : 'plan'
+      crystal
+        ? 'plan-crystal'
+        : hasZones
+          ? 'plan-zones'
+          : zoned
+            ? 'plan-checkpoint'
+            : 'plan'
     m.material.onBeforeCompile = (shader) => {
       hallLight(shader)
       shader.uniforms.stonePattern = { value: stone(level, index) }
       if (zoned) {
-        finishUniforms ??= floorFinish(level, index, extent, resources)
+        finishUniforms ??= floorFinish(
+          level,
+          index,
+          extent,
+          resources,
+          checkpointRings,
+        )
         Object.assign(shader.uniforms, finishUniforms)
         shader.fragmentShader =
           `#define ZONED_FLOOR
-uniform sampler2D floorMask, floorPattern;
+${hasZones ? '' : '#define CHECKPOINT_ONLY\n'}uniform sampler2D floorMask, floorPattern;
 uniform vec4 floorBounds;
 uniform float carpeted, carpetRepeat;
 ${crystal ? '#define CRYSTAL_GARDEN\nuniform sampler2D gardenPattern;' : ''}
@@ -251,7 +269,7 @@ ${crystal ? '#define CRYSTAL_GARDEN\nuniform sampler2D gardenPattern;' : ''}
  vec3 stone=texture2D(stonePattern,tilePos.xz/1.2,bias).rgb;
  stone=mix(vec3(.74,.70,.63),stone,detail);
  #ifdef ZONED_FLOOR
- vec2 zone=texture2D(floorMask,(tilePos.xz-floorBounds.xy)/floorBounds.zw).rg;
+ vec3 zone=texture2D(floorMask,(tilePos.xz-floorBounds.xy)/floorBounds.zw).rgb;
  vec3 weave=texture2D(floorPattern,tilePos.xz/carpetRepeat,bias).rgb;
  #ifdef CRYSTAL_GARDEN
  vec2 garden=(tilePos.xz-vec2(-28.06,-5.43))/vec2(2.9,4.2);
@@ -260,15 +278,18 @@ ${crystal ? '#define CRYSTAL_GARDEN\nuniform sampler2D gardenPattern;' : ''}
  #endif
  // Preserve the stone inlays on both sides of passport control.
  vec3 tint=mix(vec3(.92,.64,.39),vec3(.42,.39,.75),zone.r);
- bool reader=abs(tilePos.y-${checkpointHeight})<.0001;
+ bool reader=zone.b>.5;
  vec3 hardFloor=mix(stone,tint,reader ? .30 : .10);
- if(reader)diffuseColor.rgb=hardFloor;
  #endif
  if(abs(tilePos.y)<.010){
    #ifdef ZONED_FLOOR
    vec3 fabric=mix(vec3(.54,.54,.55),weave,detail*.78);
    fabric=mix(fabric,tint,.09);
-   diffuseColor.rgb=mix(hardFloor,fabric,carpeted*zone.r+zone.g);
+   #ifdef CHECKPOINT_ONLY
+   diffuseColor.rgb=reader ? mix(stone,tint,.30) : stone;
+   #else
+   diffuseColor.rgb=reader ? hardFloor : mix(hardFloor,fabric,carpeted*zone.r+zone.g);
+   #endif
    #else
    diffuseColor.rgb=stone;
    #endif
@@ -277,13 +298,150 @@ ${crystal ? '#define CRYSTAL_GARDEN\nuniform sampler2D gardenPattern;' : ''}
     }
     m.renderOrder = -1 // Stamp the deck before opaque furniture for tower masking.
     m.castShadow = m.receiveShadow = true
+    const finishHeight = floorFinishHeight(level)
+    function finishMaterial(opacity, units) {
+      const material = new T.MeshStandardMaterial({
+        vertexColors: true,
+        side: T.DoubleSide,
+        roughness: 0.88,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: units,
+      })
+      material.onBeforeCompile = (shader) => hallLight(shader)
+      return material
+    }
+    function pushVerts(pos, cols, x, y, z, color) {
+      pos.push(x, y, z)
+      cols.push(color.r, color.g, color.b)
+    }
+    const decals = []
+    if (decalFills.length) {
+      const pos = [],
+        cols = []
+      for (const { rings, color } of decalFills) {
+        const [outer, ...holes] = rings
+        const flat = rings.flat()
+        const tint = tintColor(color)
+        for (const [a, b, c] of T.ShapeUtils.triangulateShape(
+          outer.map(([x, z]) => new T.Vector2(x, z)),
+          holes.map((r) => r.map(([x, z]) => new T.Vector2(x, z))),
+        ))
+          for (const i of [c, b, a]) {
+            const [x, z] = flat[i]
+            pushVerts(pos, cols, x, finishHeight, z, tint)
+          }
+      }
+      if (pos.length) {
+        const fg = new T.BufferGeometry()
+        fg.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+        fg.setAttribute('color', new T.Float32BufferAttribute(cols, 3))
+        fg.computeVertexNormals()
+        const fm = finishMaterial(0.86, -4)
+        const fill = new T.Mesh(fg, fm)
+        fill.name = 'Floor finishes'
+        fill.renderOrder = -0.5
+        fill.receiveShadow = true
+        resources.push(fg, fm)
+        decals.push(fill)
+      }
+    }
+    if (decalLines.length) {
+      const pos = [],
+        cols = []
+      for (const { ring, color, width } of decalLines) {
+        const n = ring.length
+        if (n < 3) continue
+        const normals = []
+        for (let i = 0; i < n; i++) {
+          const a = ring[i],
+            b = ring[(i + 1) % n]
+          const dx = b[0] - a[0],
+            dz = b[1] - a[1]
+          const len = Math.hypot(dx, dz) || 1
+          normals.push([-dz / len, dx / len])
+        }
+        const sides = ring.map((p, i) => {
+          const n1 = normals[(i - 1 + n) % n],
+            n2 = normals[i]
+          let mx = n1[0] + n2[0],
+            mz = n1[1] + n2[1]
+          const ml = Math.hypot(mx, mz)
+          if (ml < 1e-6) {
+            mx = n2[0]
+            mz = n2[1]
+          } else {
+            mx /= ml
+            mz /= ml
+          }
+          const s = width / 2 / Math.max(0.35, mx * n2[0] + mz * n2[1])
+          return [
+            [p[0] + mx * s, p[1] + mz * s],
+            [p[0] - mx * s, p[1] - mz * s],
+          ]
+        })
+        const tint = tintColor(color)
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n
+          const [al, ar] = sides[i],
+            [bl, br] = sides[j]
+          pushVerts(pos, cols, al[0], finishHeight, al[1], tint)
+          pushVerts(pos, cols, bl[0], finishHeight, bl[1], tint)
+          pushVerts(pos, cols, br[0], finishHeight, br[1], tint)
+          pushVerts(pos, cols, al[0], finishHeight, al[1], tint)
+          pushVerts(pos, cols, br[0], finishHeight, br[1], tint)
+          pushVerts(pos, cols, ar[0], finishHeight, ar[1], tint)
+        }
+      }
+      if (pos.length) {
+        const lg = new T.BufferGeometry()
+        lg.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+        lg.setAttribute('color', new T.Float32BufferAttribute(cols, 3))
+        lg.computeVertexNormals()
+        const lm = finishMaterial(0.86, -8)
+        const line = new T.Mesh(lg, lm)
+        line.name = 'Floor markings'
+        line.renderOrder = -0.4
+        line.receiveShadow = true
+        resources.push(lg, lm)
+        decals.push(line)
+      }
+    }
+    m.userData.decals = decals
     return m
   }
   function covering(area, y, h, top, side = top) {
     for (const [outline, ...holes] of area.finish ?? [[area.p]])
       plate(outline, y, h, top, side, holes)
   }
-  return { slabFaces, plate, covering, finish, glass: new Kit() }
+  function floorFill(area, color) {
+    for (const [outline, ...holes] of area.finish ?? [[area.p]])
+      floorFillPolygon([outline, ...holes], color)
+  }
+  function floorFillPolygon(rings, color) {
+    decalFills.push({ rings, color })
+  }
+  function floorLine(ring, color, width = 0.009) {
+    decalLines.push({ ring, color, width })
+  }
+  function floorCheckpoint(area) {
+    for (const [outline, ...holes] of area.finish ?? [[area.p]])
+      checkpointRings.push([outline, ...holes])
+  }
+  return {
+    slabFaces,
+    plate,
+    covering,
+    floorFill,
+    floorFillPolygon,
+    floorLine,
+    floorCheckpoint,
+    finish,
+    glass: new Kit(),
+  }
 }
 // Thin triangular wall traces sometimes continue across a train door
 // or a terminal portal. Slice perpendicular to the long axis and keep
@@ -585,7 +743,7 @@ function furnish(k, s, area, accent, anim, rows) {
       }
     })
   } else if (kind === 'gate') {
-    s.covering(area, 0.012, 0, 0xcbdde4)
+    s.floorFill(area, 0xcbdde4)
     for (let u = x - w * 0.42; u < x + w * 0.45; u += 1.1)
       for (let v = z - d * 0.4; v < z + d * 0.43; v += 0.95) {
         if (
@@ -626,7 +784,8 @@ function furnish(k, s, area, accent, anim, rows) {
         }
       }
   } else if (kind === 'garden' || kind === 'water') {
-    plate(p, 0.01, 0.07, kind === 'garden' ? 0x80c561 : 0x40c0df)
+    // Keep pooled water above the planting bed where the map polygons overlap.
+    plate(p, 0.01, kind === 'garden' ? 0.07 : 0.09, kind === 'garden' ? 0x80c561 : 0x40c0df)
     if (kind === 'garden') {
       // Walking collisions must not depend on the order of floor visits.
       let seed = Math.abs(Math.round(x * 1000 + z * 90000)) + 1
@@ -652,10 +811,10 @@ function furnish(k, s, area, accent, anim, rows) {
     plate(p, 0.02, 0.076, 0xb9dbeb)
     along(p, (a, b) => k.line(white, vec(a, 0.124), vec(b, 0.124), 0.055, 0.14))
   } else if (kind === 'parking') {
-    s.covering(area, 0.02, 0, 0x98a9b3)
+    s.floorFill(area, 0x98a9b3)
   } else if (kind === 'wall') plate(p, 0.01, 0.27, white, 0xc1cbd2)
   else if (kind === 'security' || kind === 'immigration') {
-    s.covering(area, checkpointHeight, 0, 0xd9d3c0)
+    s.floorCheckpoint(area)
     // Lines of readers face the short dimension of each checkpoint.
     // Glazed screens sit on the pedestals, leaving the lanes open.
     const passport = kind === 'immigration'
@@ -1468,22 +1627,16 @@ export function interior(
     (extension(x, z) || baseGrid.at(x, z).some((b) => inside(b, x, z))) &&
     supportedBy(jointGrid, x, z)
   // A shallow kerb separates the tiled finish from asphalt at the L1 datum.
-  const finishHeight = level.endsWith('.l1') ? 0.009 : 0
+  const finishHeight = floorFinishHeight(level)
   for (const [outline, ...holes] of slabs[level]) {
     s.plate(outline, -0.104, 0.024, white, 0x8badba, holes, true)
     s.plate(outline, -0.08, 0.08 + finishHeight, 0xf7f1df, white, holes)
   }
   // The map gives no use or access rules for these outlines.
-  for (const [i, patches] of outlines[level].entries())
-    for (const [outer, ...holes] of patches)
-      s.plate(
-        outer,
-        0.011 + i * 0.002,
-        0,
-        i ? 0xd7d3e0 : 0x9896a4,
-        undefined,
-        holes,
-      )
+  for (const [outer, ...holes] of outlines[level][1])
+    s.floorFillPolygon([outer, ...holes], 0xd7d3e0)
+  for (const [outer, ...holes] of outlines[level][0])
+    for (const ring of [outer, ...holes]) s.floorLine(ring, 0x9896a4)
   if (valley) {
     overlooks(k, signs)
     for (const sign of [-1, 1]) {
@@ -2214,8 +2367,9 @@ export function interior(
     return p.level === level && sameArea(level, world(), p, boundary, 0.027)
   }
   const mesh = s.finish(level, index, extent, resources)
-  if (level === 't3.l2') slopeLink(mesh, k)
-  k.group.add(mesh)
+  const decals = mesh.userData.decals ?? []
+  if (level === 't3.l2') slopeLink(mesh, k, decals)
+  k.group.add(mesh, ...decals)
   const group = new T.Group(),
     player = new T.Object3D()
   const origin = V(extent.x, 0, extent.z)
@@ -2460,6 +2614,7 @@ export function interior(
     offset,
     waterfall,
     mesh,
+    decals,
     slabFaces: s.slabFaces,
     slides,
     mechanisms,

@@ -60,6 +60,7 @@ const renderer = new T.WebGLRenderer({
   antialias: true,
   alpha: true,
   stencil: true,
+  reversedDepthBuffer: true,
 })
 let canvas = renderer.domElement
 document.body.prepend(canvas)

@@ -1,5 +1,7 @@
 import { T, V } from './kit.js'
 
+export const XRAY_SLAB_HEIGHT = 0.011
+
 // Flatten hidden storeys into a single depth-tested image before blending.
 // This keeps a glass shop with many shelves at the same opacity as a wall.
 // Reuse the image while the camera is stationary, even if traffic is moving.
@@ -43,9 +45,13 @@ export function cutaway(renderer) {
         // A slab behind an opening should show through, but it must
         // never mask features from still deeper levels. Reserve zero
         // in the green channel for these background surfaces.
-        bool slab=abs(h)<.011;
+        bool slab=abs(h)<${XRAY_SLAB_HEIGHT};
         if(h<-.001 || (slab && weight<.49)) discard;
+        #ifdef USE_REVERSED_DEPTH_BUFFER
+        gl_FragDepth=slab?0.:gl_FragCoord.z;
+        #else
         gl_FragDepth=slab?.99999:gl_FragCoord.z;
+        #endif
         gl_FragColor=vec4(light,slab?0.:clamp(h*3.,.02,1.),(top+2.5)/5.5,weight);
       }`,
   })
@@ -78,9 +84,9 @@ export function cutaway(renderer) {
         gl_FragDepth=dot(plane,vec3(1.,st.y*2.-1.,d.b*5.5-2.5+(slab?-.08:.022)));
         vec3 ink=mix(vec3(.04,.21,.35),vec3(.49,.83,.97),d.r);
         if(slab)ink=vec3(.81,.92,.96);
-        vec2 cell=mod(gl_FragCoord.xy,4.)-2.;
-        float dotMask=1.-smoothstep(.87,1.65,length(cell));
-        gl_FragColor=vec4(ink*(.86+.14*d.g),d.a*(.09+.65*dotMask));
+        // Keep the lower-floor overlay smooth. A screen-space stipple crawls
+        // over the carpet while the camera pans.
+        gl_FragColor=vec4(ink*(.86+.14*d.g),d.a*(slab?.10:.22));
       }`,
   })
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2), mat)
@@ -126,9 +132,13 @@ export function cutaway(renderer) {
         // the selected floor. Their base may be two storeys below.
         plans.children.push(model.group)
         model.group.visible = true
+        const decals = model.decals ?? []
+        const shown = decals.map((d) => d.visible)
+        for (const decal of decals) decal.visible = false
         try {
           renderer.render(plans, camera)
         } finally {
+          decals.forEach((d, i) => (d.visible = shown[i]))
           model.group.visible = false
           plans.children.length = 0
         }

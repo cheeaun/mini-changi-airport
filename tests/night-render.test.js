@@ -62,7 +62,7 @@ try {
       const parallel = buffers(await buildCampus(), true)
       if (!received) throw Error('No road data from worker')
       function compare(local) {
-        if (parallel.length !== 10 || local.length !== 10)
+        if (parallel.length !== 20 || local.length !== 20)
           throw Error('Missing road attributes')
         parallel.forEach((bytes, index) => {
           const other = local[index]

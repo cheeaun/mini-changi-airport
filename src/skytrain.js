@@ -3,7 +3,7 @@ import { nearConnector } from './connector.js'
 import { heights } from './grade.js'
 import { onDrive } from './basement.js'
 import { shopSigns } from './shops.js'
-import { illuminateHall, lit, V, train, dark, Kit, white } from './kit.js'
+import { T, illuminateHall, lit, V, train, dark, Kit, white } from './kit.js'
 import { roadCurve, onRoad } from './roads.js'
 import map from '../data/geography.json' with { type: 'json' }
 
@@ -26,6 +26,10 @@ export const tracks = map.rails.map((points, id) =>
 )
 export const roofRail = 2.1
 export const floorRail = heights.L2 - 0.086
+// Platform tops stay flush with L2. A separate box geometry lets their
+// material use a small depth offset against the L2 slab.
+const deckCube = new T.BoxGeometry()
+const platformCube = new T.BoxGeometry()
 // Include the platform and buffer stop, as well as the guideway. The
 // passing loops have a common approach at both ends.
 const stations = tracks.flatMap((path, i) =>
@@ -224,8 +228,8 @@ function station(k, labels, path, id, last) {
   // Keep the buffer concourse flush with the platform while leaving
   // the portal roof below station F clear of its underside.
   dock.box(0x8da8b7, 0, 0, -0.27, 0.978, 0.112, 0.55)
-  dock.box(0xf3efe3, 0, 0.07, -0.27, 0.98, 0.032, 0.55)
-  dock.box(0xf3efe3, side * 0.43, 0.069, -0.24, 0.63, 0.034, 0.51)
+  dock.put(deckCube, 0xf3efe3, 0, 0.07, -0.27, 0.98, 0.032, 0.55)
+  dock.put(deckCube, 0xf3efe3, side * 0.43, 0.069, -0.24, 0.63, 0.034, 0.51)
   dock.box(
     0x65829a,
     side * (0.174 + width / 2),
@@ -235,7 +239,8 @@ function station(k, labels, path, id, last) {
     0.233,
     length,
   )
-  dock.box(
+  dock.put(
+    platformCube,
     0xf2eddf,
     side * (0.174 + width / 2),
     0.069,
@@ -407,7 +412,7 @@ function supports(piers, cutPiers, roadPiers, covers) {
     ]) {
       const h = rise + base - (station ? 0.056 : 0.08)
       kit.cyl(0xdfe3dc, x, h / 2 - base, z, 0.174, h)
-      if (!station) kit.cyl(0xacc2cd, x, rise - 0.086, z, 0.268, 0.08)
+      if (!station) kit.cyl(0xacc2cd, x, rise - 0.086, z, 0.268, 0.06)
       if (foot !== p)
         kit.line(
           0xd5e2e3,
@@ -516,6 +521,22 @@ export function skytrain(
   const sheltered = hall.finish()
   sheltered.name = 'Indoor Skytrain'
   illuminateHall(sheltered)
+  // Platform tops share the L2 floor height. Offset their depth so they do
+  // not fight the selected slab.
+  const deckLayers = new Map([
+    [deckCube, -64],
+    [platformCube, -96],
+  ])
+  sheltered.traverse((o) => {
+    if (!o.isMesh || !deckLayers.has(o.geometry)) return
+    const source = o.material
+    const material = source.clone()
+    material.polygonOffset = true
+    material.polygonOffsetFactor = 0
+    material.polygonOffsetUnits = deckLayers.get(o.geometry)
+    material.onBeforeCompile = source.onBeforeCompile
+    o.material = material
+  })
   k.group.add(sheltered)
   const offsets = [0, 42, 21, 75, 5, 62, 36, 36, 12, 12]
   return (t, minutes, ride) => {

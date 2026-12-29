@@ -1,7 +1,13 @@
 import { spatialGrid } from './spatial.js'
 import survey from '../data/lamps.json' with { type: 'json' }
 import { lightField, lightPavement } from './lighting.js'
-import { faceNormals, sheltered, pavement } from './pavement.js'
+import {
+  faceNormals,
+  sheltered,
+  canopyGlow,
+  pavement,
+  lampGrid,
+} from './pavement.js'
 import { jewelCrossings } from './frontage.js'
 import { shopSigns } from './shops.js'
 import { parking } from './t3.js'
@@ -491,13 +497,15 @@ function circuits(k, anim, traffic) {
 // around every bend, including where the road rises over another carriageway.
 export function ribbons(palette) {
   // Keep full RGB values for tunnel mouths. They change color after assembly.
-  const { tri, quad, data } = triangles((tint) => {
+  const color = (tint) => {
     if (!palette) return new T.Color(tint)
     const index = palette.indexOf(tint)
     if (index >= 0) return index
     if (palette.length >= 256) throw new Error('Too many pavement colors')
     return palette.push(tint) - 1
-  }, !!palette)
+  }
+  const { tri, quad, data } = triangles(color, !!palette)
+  const { quad: markQuad, data: markData } = triangles(color, !!palette)
   function add(
     path,
     w,
@@ -570,8 +578,8 @@ export function ribbons(palette) {
       const lowB = depth && section(-radius, -depth),
         lowC = depth && section(radius, -depth)
       if (last) {
-        const panel = (a, b, c, d, t) =>
-          quad(last(a, b), section(a, b), section(c, d), last(c, d), t)
+        const panel = (draw, a, b, c, d, t) =>
+          draw(last(a, b), section(a, b), section(c, d), last(c, d), t)
         quad(a, b, c, d, tint)
         if (depth) {
           quad(a, b, lowB, lowerLeft, 0x82949e)
@@ -586,13 +594,20 @@ export function ribbons(palette) {
         else if (kerbs)
           for (const s of [-1, 1])
             if (clear(s * w * 0.45))
-              panel(s * w * 0.438, 0.012, s * w * 0.467, 0.012, stripe)
+              panel(
+                markQuad,
+                s * w * 0.438,
+                0.012,
+                s * w * 0.467,
+                0.012,
+                stripe,
+              )
         if (
           lines &&
           (!dashes || (((i - 0.5) * length) / n) % 1.8 < 0.88) &&
           clear(0)
         )
-          panel(-0.029, 0.005, 0.029, 0.005, stripe)
+          panel(markQuad, -0.029, 0.005, 0.029, 0.005, stripe)
       }
       left = b
       right = c
@@ -615,7 +630,7 @@ export function ribbons(palette) {
     }
     outline.insert(rim, center, sides, raised)
   }
-  function finish(deferNormals = false) {
+  function finish(deferNormals = false, depthUnits = 0) {
     const geo = new T.BufferGeometry()
     const { position, color } = data()
     geo.setAttribute('position', new T.BufferAttribute(position, 3))
@@ -633,6 +648,11 @@ export function ribbons(palette) {
         roughness: 0.88,
       }),
     )
+    if (depthUnits) {
+      mesh.material.polygonOffset = true
+      mesh.material.polygonOffsetFactor = 0
+      mesh.material.polygonOffsetUnits = depthUnits
+    }
     // Send each linear RGB value once. Each vertex only needs its index.
     if (palette) {
       const colors = palette.map((tint) => new T.Color(tint))
@@ -646,6 +666,28 @@ export function ribbons(palette) {
             'vColor = vec4(pavementColors[int(color.r)], 1.0);',
           )
       }
+    }
+    mesh.userData.decalWhite = !!palette && palette[0] === white
+    const painted = markData()
+    if (painted.position.length) {
+      const mg = new T.BufferGeometry()
+      mg.setAttribute('position', new T.BufferAttribute(painted.position, 3))
+      mg.setAttribute('color', new T.BufferAttribute(painted.color, palette ? 1 : 3))
+      mg.setAttribute(
+        'normal',
+        new T.BufferAttribute(faceNormals(painted.position), 3),
+      )
+      const mm = mesh.material.clone()
+      mm.onBeforeCompile = mesh.material.onBeforeCompile
+      mm.customProgramCacheKey = mesh.material.customProgramCacheKey
+      mm.polygonOffset = true
+      mm.polygonOffsetFactor = 0
+      mm.polygonOffsetUnits = -128
+      const marks = new T.Mesh(mg, mm)
+      marks.name = (mesh.name || 'Pavement') + ' markings'
+      marks.receiveShadow = true
+      mesh.add(marks)
+      mesh.userData.marks = marks
     }
     mesh.receiveShadow = true
     return mesh
@@ -1046,12 +1088,15 @@ function streetLighting(k, viaduct, lamps, sheltered, blocked) {
         .some(
           (p) =>
             Math.abs(p.x - x) < 2.45 &&
+            Math.abs(p.y - y) < 0.45 &&
             Math.hypot(p.x - x, p.z - z) < (id ? 1.2 : 2.45),
         )
     )
       return false
     if (
-      onRoad(x, z, undefined, undefined, 0.025) ||
+      [0, 0.45, 0.9].some((dy) =>
+        onRoad(x, z, undefined, y + dy, 0.025),
+      ) ||
       taxiHeight(x, z) > 0.11 ||
       sheltered(x, y, z) ||
       blocked(foot)
@@ -1089,26 +1134,248 @@ function streetLighting(k, viaduct, lamps, sheltered, blocked) {
   k.group.userData.streetPosts = placed
 }
 
-function preparePavement(meshes, lamps, result) {
-  meshes.forEach(({ geometry }, i) => {
-    const { position, edgeColor, normal, canopy, lampPool, bounds } =
-      result?.[i] ?? pavement(geometry.attributes.position.array, lamps[i])
+function lampUniforms() {
+  const texture = new T.DataTexture(
+    new Uint8Array(1),
+    1,
+    1,
+    T.RedFormat,
+    T.UnsignedByteType,
+  )
+  texture.minFilter = texture.magFilter = T.LinearFilter
+  texture.wrapS = texture.wrapT = T.ClampToEdgeWrapping
+  texture.generateMipmaps = false
+  texture.needsUpdate = true
+  return {
+    lampMap: { value: texture },
+    lampBounds: { value: new T.Vector4(0, 0, 1, 1) },
+    heightRange: [0, 1],
+  }
+}
+function bakeLampMap(mesh, lamps) {
+  const lamp = mesh.userData.lampUniforms
+  const geometry = mesh.geometry
+  const pos = geometry.attributes.position?.array
+  const normal = geometry.attributes.normal?.array
+  if (!lamp || !pos || !normal || !lamps) return
+  const vertices = pos.length / 3
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity
+  for (let i = 0; i < vertices; i++) {
+    const x = pos[i * 3],
+      y = pos[i * 3 + 1],
+      z = pos[i * 3 + 2]
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (y < minY) minY = y
+    if (y > maxY) maxY = y
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  if (!Number.isFinite(minX)) return
+  const maxSpan = Math.max(maxX - minX, maxZ - minZ, 1e-3)
+  const cell = Math.max(0.12, maxSpan / 2048)
+  const width = Math.max(1, Math.ceil((maxX - minX) / cell))
+  const height = Math.max(1, Math.ceil((maxZ - minZ) / cell))
+  if (maxY <= minY) maxY = minY + 1
+  const data = new Uint8Array(width * height)
+  const heightMap = new Uint16Array(width * height)
+  const covered = new Uint8Array(width * height)
+  const bestY = new Float32Array(width * height).fill(-Infinity)
+  const grid = lampGrid(lamps)
+  const index = geometry.index
+  const triangles = index ? index.count / 3 : vertices / 3
+  for (let t = 0; t < triangles; t++) {
+    const i0 = index ? index.getX(t * 3) : t * 3,
+      i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1,
+      i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2
+    if (normal[i0 * 3 + 1] < 0.15) continue
+    const x0 = pos[i0 * 3],
+      y0 = pos[i0 * 3 + 1],
+      z0 = pos[i0 * 3 + 2],
+      x1 = pos[i1 * 3],
+      y1 = pos[i1 * 3 + 1],
+      z1 = pos[i1 * 3 + 2],
+      x2 = pos[i2 * 3],
+      y2 = pos[i2 * 3 + 1],
+      z2 = pos[i2 * 3 + 2]
+    const area2 = (x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)
+    if (Math.abs(area2) < 1e-8) continue
+    const loX = Math.max(0, Math.floor((Math.min(x0, x1, x2) - minX) / cell - 0.5))
+    const hiX = Math.min(
+      width - 1,
+      Math.ceil((Math.max(x0, x1, x2) - minX) / cell - 0.5),
+    )
+    const loZ = Math.max(0, Math.floor((Math.min(z0, z1, z2) - minZ) / cell - 0.5))
+    const hiZ = Math.min(
+      height - 1,
+      Math.ceil((Math.max(z0, z1, z2) - minZ) / cell - 0.5),
+    )
+    for (let iz = loZ; iz <= hiZ; iz++) {
+      const pz = minZ + (iz + 0.5) * cell
+      for (let ix = loX; ix <= hiX; ix++) {
+        const px = minX + (ix + 0.5) * cell
+        const a = ((x1 - px) * (z2 - pz) - (x2 - px) * (z1 - pz)) / area2
+        const b = ((x2 - px) * (z0 - pz) - (x0 - px) * (z2 - pz)) / area2
+        const c = 1 - a - b
+        if (a < -1e-5 || b < -1e-5 || c < -1e-5) continue
+        const py = a * y0 + b * y1 + c * y2
+        const k = iz * width + ix
+        if (py <= bestY[k]) continue
+        bestY[k] = py
+        let best = 9
+        for (const post of grid.at(px, pz)) {
+          const dx = px - post[0],
+            dz = pz - post[2],
+            d2 = dx * dx + dz * dz
+          if (d2 < best && Math.abs(post[1] - py - 1.19) < 0.32) best = d2
+        }
+        const pool = best < 9 ? (1 - best / 9) ** 3 : 0
+        const value = Math.max(pool, 0.73 * canopyGlow(px, py, pz))
+        const h =
+          Math.round(
+            Math.max(0, Math.min(1, (py - minY) / (maxY - minY))) * 65534,
+          ) + 1
+        data[k] = Math.round(Math.max(0, Math.min(1, value)) * 255)
+        heightMap[k] = h
+        covered[k] = 1
+      }
+    }
+  }
+  // Extend covered texels outward so bilinear sampling does not darken road edges.
+  for (let pass = 0; pass < 2; pass++) {
+    const prev = data.slice()
+    const next = covered.slice()
+    for (let iz = 0; iz < height; iz++)
+      for (let ix = 0; ix < width; ix++) {
+        const i = iz * width + ix
+        if (covered[i]) continue
+        let total = 0,
+          n = 0
+        for (const [dx, dz] of [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ]) {
+          const nx = ix + dx,
+            nz = iz + dz
+          if (nx < 0 || nz < 0 || nx >= width || nz >= height) continue
+          const j = nz * width + nx
+          if (!covered[j]) continue
+          total += prev[j]
+          n++
+        }
+        if (!n) continue
+        data[i] = Math.round(total / n)
+        next[i] = 1
+      }
+    covered.set(next)
+  }
+  const texture = new T.DataTexture(
+    data,
+    width,
+    height,
+    T.RedFormat,
+    T.UnsignedByteType,
+  )
+  texture.minFilter = texture.magFilter = T.LinearFilter
+  texture.wrapS = texture.wrapT = T.ClampToEdgeWrapping
+  texture.generateMipmaps = false
+  texture.unpackAlignment = 1
+  texture.needsUpdate = true
+  lamp.lampMap.value.dispose()
+  lamp.lampMap.value = texture
+  lamp.lampBounds.value.set(
+    minX,
+    minZ,
+    1 / (width * cell),
+    1 / (height * cell),
+  )
+  lamp.heightRange = [minY, maxY]
+  lamp.heightMap = heightMap
+}
+function selectGeometry(geometry, source, indices) {
+  for (const [name, attr] of Object.entries(source.attributes)) {
+    const values = new attr.array.constructor(
+      indices.length * attr.itemSize,
+    )
+    let k = 0
+    for (const i of indices)
+      for (let c = 0; c < attr.itemSize; c++)
+        values[k++] = attr.array[i * attr.itemSize + c]
+    geometry.setAttribute(name, new T.BufferAttribute(values, attr.itemSize))
+  }
+  geometry.computeBoundingSphere()
+}
+function appendGeometry(geometry, source, indices) {
+  for (const [name, attr] of Object.entries(source.attributes)) {
+    const target = geometry.attributes[name]
+    if (!target) continue
+    const values = new target.array.constructor(
+      target.array.length + indices.length * attr.itemSize,
+    )
+    values.set(target.array)
+    let k = target.array.length
+    for (const i of indices)
+      for (let c = 0; c < attr.itemSize; c++)
+        values[k++] = attr.array[i * attr.itemSize + c]
+    geometry.setAttribute(name, new T.BufferAttribute(values, target.itemSize))
+  }
+  geometry.computeBoundingSphere()
+}
+function preparePavement(meshes, lamps, result, bakeLamps) {
+  meshes.forEach((mesh, i) => {
+    const geometry = mesh.geometry
+    const computed = result?.[i] ?? pavement(
+      geometry.attributes.position.array,
+      lamps[i],
+    )
+    const { position, edgeColor, normal, canopy, lampPool } = computed
+    let source = null
     if (position) {
       // Keep deck colors on this thread. The worker only needs the positions.
       const base = geometry.attributes.color.array
       const color = new Uint8Array(position.length / 3)
       color.set(base)
       color.set(edgeColor, base.length)
-      geometry.setAttribute('position', new T.BufferAttribute(position, 3))
-      geometry.setAttribute('color', new T.BufferAttribute(color, 1))
+      source = new T.BufferGeometry()
+      source.setAttribute('position', new T.BufferAttribute(position, 3))
+      source.setAttribute('color', new T.BufferAttribute(color, 1))
+      source.setAttribute('normal', new T.BufferAttribute(normal, 3))
+      source.setAttribute('canopy', new T.BufferAttribute(canopy, 1))
+      source.setAttribute('lampPool', new T.BufferAttribute(lampPool, 1))
+    } else if (mesh.userData.decalWhite && mesh.userData.marks) {
+      source = new T.BufferGeometry()
+      source.setAttribute('position', geometry.attributes.position)
+      source.setAttribute('color', geometry.attributes.color)
+      source.setAttribute('normal', new T.BufferAttribute(normal, 3))
+      source.setAttribute('canopy', new T.BufferAttribute(canopy, 1))
+      source.setAttribute('lampPool', new T.BufferAttribute(lampPool, 1))
     }
-    geometry.setAttribute('normal', new T.BufferAttribute(normal, 3))
-    if (bounds) {
-      const [x, y, z, radius] = bounds
-      geometry.boundingSphere = new T.Sphere(V(x, y, z), radius)
+    if (source && mesh.userData.decalWhite && mesh.userData.marks) {
+      const color = source.attributes.color
+      const road = [],
+        decal = []
+      for (let i = 0; i < color.array.length; i += 3)
+        (color.getX(i) === 0 ? decal : road).push(i, i + 1, i + 2)
+      selectGeometry(geometry, source, road)
+      if (decal.length) appendGeometry(mesh.userData.marks.geometry, source, decal)
+    } else if (source) {
+      for (const [name, attr] of Object.entries(source.attributes))
+        geometry.setAttribute(name, attr)
+      geometry.computeBoundingSphere()
+    } else {
+      geometry.setAttribute('normal', new T.BufferAttribute(normal, 3))
+      geometry.setAttribute('canopy', new T.BufferAttribute(canopy, 1))
+      geometry.setAttribute('lampPool', new T.BufferAttribute(lampPool, 1))
+      geometry.computeBoundingSphere()
     }
-    geometry.setAttribute('canopy', new T.BufferAttribute(canopy, 1))
-    geometry.setAttribute('lampPool', new T.BufferAttribute(lampPool, 1))
+    if (mesh.userData.bakeLamp) bakeLampMap(mesh, bakeLamps ?? lamps[i])
   })
 }
 
@@ -1304,11 +1571,25 @@ export function roads(k, anim, observeEdge, blocked = () => false, prepare) {
   const columns = piers.finish()
   for (const mesh of columns.children) mesh.userData.roadPier = true
   viaduct.group.name = 'Departure viaducts'
-  const upper = elevated.finish(true)
+  const upper = elevated.finish(true, -8)
   viaduct.group.add(upper, columns)
-  const pavement = surface.finish(true)
+  const pavement = surface.finish(true, -8)
+  const lampMaps = [lampUniforms(), lampUniforms()]
+  for (const [mesh, lamp] of [
+    [upper, lampMaps[0]],
+    [pavement, lampMaps[1]],
+  ]) {
+    mesh.userData.lampUniforms = lamp
+    mesh.userData.bakeLamp = true
+    if (mesh.userData.marks) mesh.userData.marks.userData.lampUniforms = lamp
+  }
   const meshes = [upper, pavement],
-    lights = [lamps.get(viaduct), lamps.get(k)]
+    lights = [lamps.get(viaduct), lamps.get(k)],
+    allLamps = [...lamps.get(k), ...lamps.get(viaduct)],
+    marks = [
+      [upper.userData.marks, lights[0], lampMaps[0]],
+      [pavement.userData.marks, lights[1], lampMaps[1]],
+    ].filter(([mesh]) => mesh)
   // Give the shader compiler the normal attribute while the worker
   // computes the real pavement. The worker replaces it before first use.
   if (prepare)
@@ -1330,11 +1611,17 @@ export function roads(k, anim, observeEdge, blocked = () => false, prepare) {
         meshes,
         lights,
         result ?? finishDecks(clipEdges(edges, onRoad), decks),
+        allLamps,
       ),
     )
-  } else preparePavement(meshes, lights)
-  lightPavement(upper)
-  lightPavement(pavement)
+  } else preparePavement(meshes, lights, undefined, allLamps)
+  preparePavement(
+    marks.map(([mesh]) => mesh),
+    marks.map(([, deckLights]) => deckLights),
+  )
+  lightPavement(upper, lampMaps[0])
+  lightPavement(pavement, lampMaps[1])
+  for (const [mesh, , lamp] of marks) lightPavement(mesh, lamp)
   pavement.name = 'Surface pavement'
   k.group.add(pavement, viaduct.finish())
   // At arrivals cut only the portion directly over the doorways. Keep

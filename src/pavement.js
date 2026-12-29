@@ -53,6 +53,27 @@ export function sheltered(x, y, z, nearby = roofs.at(x, z)) {
   }
   return false
 }
+// Soften the sheltered glow just outside a canopy edge so the road does not
+// switch abruptly between canopy light and lamp pools.
+export function canopyGlow(x, y, z) {
+  let best = 0
+  const falloff = 2
+  for (const p of canopies) {
+    if (Math.abs(y - p.y) > 0.12) continue
+    const dx = x - p.x,
+      dz = z - p.z
+    const u = dx * p.c - dz * p.s,
+      v = dx * p.s + dz * p.c
+    const du = Math.abs(u) - p.w / 2,
+      dv = Math.max(-v, v - (p.curb + p.width + 0.6))
+    const out = Math.hypot(Math.max(du, 0), Math.max(dv, 0))
+    if (out >= falloff) continue
+    const t = 1 - out / falloff
+    const value = t * t * (3 - 2 * t)
+    if (value > best) best = value
+  }
+  return best
+}
 // Bake lamp falloff onto the existing road vertices. Index by deck and
 // local cell so an overpass cannot light the carriageway beneath it.
 export function lampGrid(lamps) {

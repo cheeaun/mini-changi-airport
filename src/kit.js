@@ -38,10 +38,25 @@ const indoorMat = mat.clone()
 indoorMat.onBeforeCompile = hallLight
 const gardenMat = mat.clone()
 gardenMat.onBeforeCompile = gardenLight
+// Painted markings are thin decals above their pavement. Offset their depth
+// so they do not fight the surface below at any zoom or depth precision.
+function decal(material, compile) {
+  const m = material.clone()
+  m.onBeforeCompile = compile
+  m.polygonOffset = true
+  m.polygonOffsetFactor = 0
+  m.polygonOffsetUnits = -128
+  return m
+}
+const markMat = decal(mat, castContrast)
+const indoorMark = decal(indoorMat, hallLight)
+const gardenMark = decal(gardenMat, gardenLight)
 export function illuminateHall(group, garden = false) {
   group.traverse((o) => {
     if (o.material === mat)
       o.material = garden || o.geometry === leaf ? gardenMat : indoorMat
+    else if (o.material === markMat)
+      o.material = garden ? gardenMark : indoorMark
   })
 }
 // Batch emissive pieces separately so ordinary white paint stays dark.
@@ -170,7 +185,7 @@ export class Kit {
       for (const parts of cells.values()) {
         let mesh = new T.InstancedMesh(
           geo,
-          finishes.get(geo) ?? mat,
+          finishes.get(geo) ?? (geo === surface ? markMat : mat),
           parts.length,
         )
         parts.forEach(([m, c], i) => {

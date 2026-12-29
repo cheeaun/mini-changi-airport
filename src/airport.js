@@ -16,6 +16,7 @@ import { heights as grade } from './grade.js'
 import { rainVortex, vortexRim } from './vortex.js'
 import { kerbs } from './kerbs.js'
 import { gateTraffic } from './flights.js'
+import { faceNormals } from './pavement.js'
 import {
   skytrain,
   trainOpening,
@@ -126,6 +127,136 @@ function polygon(k, points, c, y, h) {
 function eachSegment(points, fn) {
   for (let i = 1; i < points.length; i++) fn(points[i - 1], points[i], i)
 }
+
+// Runway strips are a few millimetres above the taxiway ribbons where they
+// cross. Remove the hidden taxiway surface inside each runway rectangle so
+// the two layers cannot fight. Keep taxiway markings as separate decals.
+function clipTaxiways(geometry) {
+  const pos = geometry.attributes.position.array
+  const colorAttr = geometry.attributes.color
+  const colorSize = colorAttr.itemSize
+  const indexedColor = colorSize === 1
+  const sampleColor = (t) =>
+    indexedColor
+      ? [colorAttr.getX(t * 3)]
+      : [
+          colorAttr.getX(t * 3),
+          colorAttr.getY(t * 3),
+          colorAttr.getZ(t * 3),
+        ]
+  const outPos = []
+  const outCol = []
+  const halfWidth = 3
+  const clip = (poly, value) => {
+    const out = []
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i],
+        b = poly[(i + 1) % poly.length]
+      const va = value(a),
+        vb = value(b)
+      if (va >= 0) out.push(a)
+      if ((va >= 0) !== (vb >= 0)) {
+        const t = va / (va - vb)
+        out.push(
+          a.map((v, k) => v + (b[k] - v) * t),
+        )
+      }
+    }
+    return out
+  }
+  const planes = map.runways.map(([[x, n], [u, s]]) => {
+    const dx = u - x,
+      dz = s - n,
+      len = Math.hypot(dx, dz) || 1,
+      tx = dx / len,
+      tz = dz / len,
+      cx = (x + u) / 2,
+      cz = (n + s) / 2
+    const project = (p) => [p[0] - cx, p[2] - cz]
+    return {
+      bbox: [
+        Math.min(x, u) - halfWidth,
+        Math.max(x, u) + halfWidth,
+        Math.min(n, s) - halfWidth,
+        Math.max(n, s) + halfWidth,
+      ],
+      pieces(poly) {
+        if (!poly.length) return poly
+        const dotT = (p) => {
+          const [px, pz] = project(p)
+          return px * tx + pz * tz
+        }
+        const dotN = (p) => {
+          const [px, pz] = project(p)
+          return px * -tz + pz * tx
+        }
+        const halfLength = len / 2
+        const result = []
+        const add = (q) => {
+          if (q.length >= 3) result.push(q)
+        }
+        add(clip(poly, (p) => -halfWidth - dotN(p)))
+        add(clip(poly, (p) => dotN(p) - halfWidth))
+        const band = clip(
+          clip(poly, (p) => dotN(p) + halfWidth),
+          (p) => halfWidth - dotN(p),
+        )
+        add(clip(band, (p) => -halfLength - dotT(p)))
+        add(clip(band, (p) => dotT(p) - halfLength))
+        return result
+      },
+    }
+  })
+  const pushTriangle = (a, b, c, color) => {
+    for (const p of [a, b, c]) {
+      outPos.push(p[0], p[1], p[2])
+      outCol.push(...color)
+    }
+  }
+  for (let t = 0; t < pos.length / 9; t++) {
+    const tri = [
+      [pos[t * 9], pos[t * 9 + 1], pos[t * 9 + 2]],
+      [pos[t * 9 + 3], pos[t * 9 + 4], pos[t * 9 + 5]],
+      [pos[t * 9 + 6], pos[t * 9 + 7], pos[t * 9 + 8]],
+    ]
+    const xs = tri.map((p) => p[0]),
+      zs = tri.map((p) => p[2])
+    let polys = [tri]
+    for (const plane of planes) {
+      if (
+        Math.max(...xs) < plane.bbox[0] ||
+        Math.min(...xs) > plane.bbox[1] ||
+        Math.max(...zs) < plane.bbox[2] ||
+        Math.min(...zs) > plane.bbox[3]
+      )
+        continue
+      const next = []
+      for (const poly of polys) next.push(...plane.pieces(poly))
+      polys = next
+      if (!polys.length) break
+    }
+    const color = sampleColor(t)
+    for (const poly of polys)
+      for (let i = 1; i < poly.length - 1; i++)
+        pushTriangle(poly[0], poly[i], poly[i + 1], color)
+  }
+  const position = new Float32Array(outPos)
+  geometry.setAttribute('position', new T.BufferAttribute(position, 3))
+  geometry.setAttribute(
+    'color',
+    new T.BufferAttribute(
+      new colorAttr.array.constructor(outCol),
+      colorSize,
+    ),
+  )
+  geometry.setAttribute(
+    'normal',
+    new T.BufferAttribute(faceNormals(position), 3),
+  )
+  geometry.computeBoundingSphere()
+  geometry.computeBoundingBox()
+}
+
 const at = ([x, z], y) => V(x, y, z)
 const paint = 0xf6c355
 function airfield(k, anim, fixtures) {
@@ -165,7 +296,8 @@ function airfield(k, anim, fixtures) {
       stripe: paint,
     })
   }
-  const taxiway = taxi.finish()
+  const taxiway = taxi.finish(false, -8)
+  clipTaxiways(taxiway.geometry)
   taxiway.name = 'Taxiway pavement'
   k.group.add(taxiway)
   for (const [z, slope] of [

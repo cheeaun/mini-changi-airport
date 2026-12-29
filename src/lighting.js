@@ -182,14 +182,34 @@ export function shadowOffset(h) {
     .setY(0)
 }
 
-export function lightPavement(mesh) {
+export function lightPavement(mesh, lamp = null) {
   const applyColors = mesh.material.onBeforeCompile
   const key = mesh.material.customProgramCacheKey()
-  mesh.material.customProgramCacheKey = () => 'lit/' + key
+  mesh.material.customProgramCacheKey = () => 'lit/' + key + (lamp ? '/map' : '')
   mesh.material.onBeforeCompile = (s) => {
     applyColors(s)
     castContrast(s)
     s.uniforms.night = night
+    if (lamp) {
+      s.uniforms.lampMap = lamp.lampMap
+      s.uniforms.lampBounds = lamp.lampBounds
+      s.vertexShader =
+        'uniform vec4 lampBounds;varying vec2 lampUv;\n' +
+        s.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+    lampUv=(position.xz-lampBounds.xy)*lampBounds.zw;`,
+        )
+      s.fragmentShader =
+        'uniform float night;uniform sampler2D lampMap;varying vec2 lampUv;\n' +
+        s.fragmentShader.replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+    float pool=texture2D(lampMap,lampUv).r;
+    totalEmissiveRadiance+=night*pool*vec3(.22,.185,.137);`,
+        )
+      return
+    }
     s.vertexShader =
       'attribute float lampPool,canopy;varying float pool;\n' +
       s.vertexShader.replace(

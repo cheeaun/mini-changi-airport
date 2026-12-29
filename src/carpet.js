@@ -200,9 +200,9 @@ export function traceZone(c, rings) {
 }
 
 // Red marks restricted areas. Green marks estimated public carpet areas.
-export function floorFinish(level, index, extent, resources) {
+export function floorFinish(level, index, extent, resources, checkpointRings = []) {
   const areas = zones(level)
-  if (!areas.length) return
+  if (!areas.length && !checkpointRings.length) return
   const { l, t, w, d } = extent
   const canvas = document.createElement('canvas')
   canvas.width = Math.ceil(w * 10)
@@ -218,6 +218,12 @@ export function floorFinish(level, index, extent, resources) {
   if (level === 't2.l1') c.fillRect(4.1, -19, 1.6, 27)
   c.fillStyle = '#f00'
   for (const rings of areas) traceZone(c, rings)
+  if (checkpointRings.length) {
+    c.globalCompositeOperation = 'lighter'
+    c.fillStyle = '#00f'
+    for (const rings of checkpointRings) traceZone(c, rings)
+    c.globalCompositeOperation = 'source-over'
+  }
   const mask = new T.CanvasTexture(canvas)
   mask.flipY = false
   resources.push(mask)

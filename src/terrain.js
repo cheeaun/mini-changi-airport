@@ -77,7 +77,12 @@ function roadside() {
   for (let i = 0; i < indices.length; i += 3) {
     for (let j = i + 2; j >= i; j--) {
       const [x, z, weight] = points[indices[j]]
-      positions.push(x, (heights.L1 - 0.013) * weight - 0.005, z)
+      // Keep the outer apron of grass below the terrain top surface.
+      positions.push(
+        x,
+        (heights.L1 - 0.013) * weight - 0.005 - (1 - weight) * 0.01,
+        z,
+      )
     }
   }
   pathVerge(positions, connector.slice(0, -2), pathWidth)

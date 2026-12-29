@@ -12,7 +12,8 @@ import { runwayDistance } from '../src/roads.js'
 import { nearTaxiway } from '../src/landscape.js'
 import map from '../data/geography.json' with { type: 'json' }
 import { airport } from '../src/airport.js'
-import { sheltered } from '../src/pavement.js'
+import { sheltered, canopyGlow } from '../src/pavement.js'
+import { heights } from '../src/grade.js'
 
 globalThis.document = {
   createElement: () => ({
@@ -387,11 +388,22 @@ for (const [i, { x, y, z, id }] of poles.entries()) {
         Math.abs(Math.hypot(x - p.x, z - p.z) - 0.36) < 0.0001,
     ),
   )
-  assert(!onRoad(x, z, undefined, undefined, 0.02) && !nearTaxiway(x, z, 2))
+  assert(
+    ![0, 0.45, 0.9].some((dy) => onRoad(x, z, undefined, y + dy, 0.02)) &&
+      !nearTaxiway(x, z, 2),
+  )
   assert(Math.hypot(x + 4.5, z + 48.5) >= 3.41, 'tower plaza')
   assert(Math.abs(x + 4.8) >= 6.55 || Math.abs(z + 70.99) >= 2.46, 'T1 canopy')
   assert(!trees.some((t) => Math.hypot(x - t.x, z - t.z) < t.radius + 0.05))
-  assert(!poles.slice(0, i).some((t) => Math.hypot(x - t.x, z - t.z) < 1.2))
+  assert(
+    !poles
+      .slice(0, i)
+      .some(
+        (t) =>
+          Math.abs(t.y - y) < 0.45 &&
+          Math.hypot(x - t.x, z - t.z) < 1.2,
+      ),
+  )
 }
 assert(used.size >= 120 && poles.filter((p) => p.z < 20).length >= 85)
 for (let z = 25; z < 225; z += 25)
@@ -399,6 +411,80 @@ for (let z = 25; z < 225; z += 25)
     poles.filter((p) => p.z >= z && p.z < z + 25).length >= 15,
     'dark approach ' + z,
   )
+assert(
+  poles.some(
+    (p) => p.y > 0.5 && p.x > -5 && p.x < 5 && p.z > 8 && p.z < 20,
+  ),
+  'bridge street lamps',
+)
+for (const pavement of surfaces) {
+  const lamp = pavement.userData.lampUniforms
+  assert(lamp?.lampMap?.value?.image?.data?.length > 10000, 'lamp map')
+  const { uniforms, vertexShader, fragmentShader } = compile(pavement)
+  assert.equal(uniforms.lampMap, lamp.lampMap)
+  assert.match(fragmentShader, /texture2D\(lampMap,lampUv\)/)
+  assert.doesNotMatch(vertexShader + fragmentShader, /lampPool/)
+}
+const lampMeshes = []
+root.traverse((o) => {
+  if (o.isMesh && o.userData.bakeLamp && o.userData.lampUniforms)
+    lampMeshes.push(o)
+})
+assert(lampMeshes.length >= 2, 'baked road lighting meshes')
+const bulbPoints = bulbs.map((b) => [b.x, b.y, b.z])
+const bulbGrid = lampGrid(bulbPoints)
+for (const pavement of lampMeshes) {
+  const lamp = pavement.userData.lampUniforms
+  const texture = lamp.lampMap.value,
+    bounds = lamp.lampBounds.value,
+    range = lamp.heightRange,
+    image = texture.image,
+    data = image.data,
+    heightMap = lamp.heightMap
+  assert(image.data.length > 10000, 'lamp map size')
+  const pos = pavement.geometry.attributes.position
+  for (let i = 0; i < pos.count; i += 97) {
+    const u = (pos.getX(i) - bounds.x) * bounds.z,
+      v = (pos.getZ(i) - bounds.y) * bounds.w
+    assert(u >= -1e-4 && u <= 1.0001 && v >= -1e-4 && v <= 1.0001, 'lamp map bounds')
+  }
+  let tested = 0
+  for (let iy = 0; iy < image.height; iy++)
+    for (let ix = 0; ix < image.width; ix++) {
+      const i = iy * image.width + ix
+      const hv = heightMap[i]
+      if (!hv) continue
+      const x = bounds.x + (ix + 0.5) / (image.width * bounds.z)
+      const z = bounds.y + (iy + 0.5) / (image.height * bounds.w)
+      const y = range[0] + ((hv - 1) / 65534) * (range[1] - range[0])
+      let best = 9
+      for (const post of bulbGrid.at(x, z)) {
+        const d2 = (x - post[0]) ** 2 + (z - post[2]) ** 2
+        if (d2 < best && Math.abs(post[1] - y - 1.19) < 0.32) best = d2
+      }
+      const pool = best < 9 ? (1 - best / 9) ** 3 : 0
+      const expected = Math.max(pool, 0.73 * canopyGlow(x, y, z))
+      const actual = data[i] / 255
+      assert(
+        Math.abs(actual - expected) <= 0.04,
+        'lamp map mismatch at ' + x.toFixed(2) + ',' + y.toFixed(2) + ',' + z.toFixed(2),
+      )
+      tested++
+    }
+  assert(tested > 1000, 'lamp map coverage')
+}
+const { porticos } = await import('../src/frontage.js')
+for (const p of porticos) {
+  if (p.basement) continue
+  const y = p.level.endsWith('.l1') ? heights.L1 : heights.L2
+  const depth = p.curb + p.width + 0.6
+  const glow = (v) =>
+    canopyGlow(p.x + Math.sin(p.a) * v, y, p.z + Math.cos(p.a) * v)
+  assert(glow(depth - 0.001) > 0.99, 'canopy interior glow')
+  assert(glow(depth + 0.01) > 0.9, 'canopy edge must fade out')
+  assert(glow(depth + 2.01) === 0, 'canopy glow range')
+  assert(glow(depth + 0.5) < glow(depth - 0.5), 'canopy glow gradient')
+}
 const emission = (group, tint) =>
   group.children
     .filter((o) => o.material?.emissive?.getHex() === tint)
