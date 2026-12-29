@@ -630,6 +630,13 @@ window.panPins = (dx) => {
         throw Error(type + ' has a position transition')
     }
     test.remove()
+    const time = getComputedStyle(document.querySelector('#time'))
+    if (!parseFloat(time.paddingLeft)) throw Error('Time has no padding')
+    if (
+      getComputedStyle(document.querySelector('#flight'), '::before').content !==
+      'none'
+    )
+      throw Error('Flight has a separator')
   })
   const jewel = page.locator('.label').filter({ hasText: /^Jewel$/ })
   const box = await jewel.boundingBox()
@@ -696,6 +703,24 @@ window.panPins = (dx) => {
     await page.click('#gateFlight')
     await page.locator('#airinfo').filter({ hasText: 'SQ100' }).waitFor()
     assert.match(await page.textContent('#airlocation'), /Position estimated/)
+    const panel = await page.evaluate(() => {
+      const style = (selector) =>
+        getComputedStyle(document.querySelector(selector)).backgroundColor
+      const controls = document
+        .querySelector('.aircontrols')
+        .getBoundingClientRect()
+      const close = document.querySelector('#exitFlight').getBoundingClientRect()
+      return {
+        panel: style('#airpanel'),
+        controls: style('.aircontrols'),
+        info: style('#airinfo'),
+        gap: controls.right - close.right,
+      }
+    })
+    assert.notEqual(panel.panel, 'rgba(0, 0, 0, 0)')
+    assert.equal(panel.controls, 'rgba(0, 0, 0, 0)')
+    assert.equal(panel.info, 'rgba(0, 0, 0, 0)')
+    assert(panel.gap <= 1, 'Close button has extra space at ' + width)
     await page.click('#play')
     await page.click('#flight')
     await page.waitForSelector('#gateFlight:disabled')
