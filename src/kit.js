@@ -35,6 +35,50 @@ const cube = new T.BoxGeometry(),
 const tiny = new T.SphereGeometry(0.5, 7, 4)
 const mat = new T.MeshStandardMaterial({ roughness: 0.78 })
 mat.onBeforeCompile = castContrast
+// Stylized ambient shade for vertical structure surfaces.
+// It darkens the base, the silhouette and the creases.
+function ambientShade(shader) {
+  shader.vertexShader =
+    'varying float shadeSide;\nvarying float shadeY;\n' +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec4 shadeWorld=modelMatrix*instanceMatrix*vec4(position,1.);
+        vec3 shadeN=normalize(mat3(modelMatrix*instanceMatrix)*normal);
+      #else
+        vec4 shadeWorld=modelMatrix*vec4(position,1.);
+        vec3 shadeN=normalize(mat3(modelMatrix)*normal);
+      #endif
+      // Keep horizontal roofs and terraces clean.
+      shadeSide=smoothstep(.15,.45,1.-abs(shadeN.y));
+      shadeY=shadeWorld.y;`,
+    )
+  shader.fragmentShader =
+    'varying float shadeSide;\nvarying float shadeY;\n' +
+    shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      // Darken the base of every structure, measured from the ground upward.
+      float shadeLow=1.-smoothstep(0.,1.4,shadeY);
+      float shadeBase=1.-.48*shadeLow;
+      // Slight ambient falloff along the silhouette and in creases.
+      float shadeRim=1.-abs(vNormal.z);
+      float shadeCrease=clamp((length(dFdx(vNormal))+length(dFdy(vNormal)))*1.,0.,1.);
+      float shade=shadeBase*mix(1.,.93,smoothstep(.55,.98,shadeRim))*mix(1.,.9,shadeCrease);
+      diffuseColor.rgb*=mix(1.,shade,shadeSide);`,
+    )
+}
+function contactWall(shader) {
+  castContrast(shader)
+  ambientShade(shader)
+}
+// Use the same stylized ambient shade on every structural material.
+// The indoor, garden and traffic variants build on top of the base hooks.
+mat.onBeforeCompile = contactWall
+mat.ambientShade = true
+Illuminated.prototype.onBeforeCompile = ambientShade
+Illuminated.prototype.ambientShade = true
 const indoorMat = mat.clone()
 indoorMat.onBeforeCompile = hallLight
 const gardenMat = mat.clone()

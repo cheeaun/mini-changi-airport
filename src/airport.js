@@ -1386,7 +1386,12 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
     const dots = part.clone()
     dots.castShadow = false
     for (const mesh of [part, dots]) {
-      const mat = (mesh.material = mesh.material.clone())
+      const source = mesh.material,
+        mat = (mesh.material = source.clone())
+      // Material.clone() does not copy shader hooks.
+      mat.onBeforeCompile = source.onBeforeCompile
+      mat.customProgramCacheKey = () => source.customProgramCacheKey()
+      if (source.ambientShade) mat.ambientShade = true
       mat.stencilWrite = true
       mat.stencilWriteMask = 0
       mat.stencilRef = mat.stencilFuncMask = 2
@@ -1396,6 +1401,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
     // The radome is floodlit from below. Keep the lower face warm white
     // and roll off towards the top, preserving the daylight paint.
     if (part.material.emissive.getHex() === domeEmission) {
+      delete part.material.customProgramCacheKey
       part.material.onBeforeCompile = (shader) => {
         shader.vertexShader =
           'varying float domeHeight;\n' +
