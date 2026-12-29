@@ -17,6 +17,7 @@
 ## Check
 
 - Run `npm test` and `npm run build`. Add a regression test for each bug fix.
+- Run `npm run test:interactions` after each change. The test fails when frame pacing or cached floor response slows down. Use `--report` only to measure a known regression.
 - Run each script that you change. Use a temporary copy if the script replaces data.
 - For map changes, run `npm run test:map` and `npm run map -- verify`. Report deferred changes.
 - For visual changes, run `npm run test:night:render`. Inspect the app at phone and desktop widths. Check the controls that you changed.

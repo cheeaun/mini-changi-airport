@@ -1,11 +1,20 @@
 // Run after npm run build. Measures frame pacing and response time for the
-// main map interactions. This is a responsiveness benchmark, not a unit test.
+// main map interactions. The test gates frame pacing by default. Add --report
+// to print the results without the gate.
 import { chromium } from 'playwright'
 import { preview } from 'vite'
 
 const args = process.argv.slice(2)
-const strict = args.includes('--strict')
+const strict = !args.includes('--report')
 const builds = args.filter((arg) => !arg.startsWith('--')).concat('dist')
+// Fixed Singapore times on 10 December 2026: noon, sunset, midnight and
+// sunrise. The clock label is the expected footer time at each timestamp.
+const times = {
+  day: { timestamp: Date.UTC(2026, 11, 10, 4), clock: '12:00' },
+  sunset: { timestamp: Date.UTC(2026, 11, 10, 10, 45), clock: '18:45' },
+  night: { timestamp: Date.UTC(2026, 11, 10, 15), clock: '23:00' },
+  sunrise: { timestamp: Date.UTC(2026, 11, 9, 23, 10), clock: '07:10' },
+}
 const servers = new Map()
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -84,144 +93,181 @@ try {
   }
 
   for (const name of builds) {
-    const page = await browser.newPage({
-      viewport: { width: 1280, height: 800 },
-    })
-    const errors = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.route(
-      /r\.jina\.ai|cors\.cheap|api\.microlink\.io|ca-appsync\.lz\.changiairport\.com/,
-      (r) => r.fulfill({ json: null, status: 503 }),
-    )
-    await page.addInitScript(() => {
-      Date.now = () => Date.UTC(2026, 11, 10, 5)
-    })
-    await page.goto(servers.get(name).resolvedUrls.local[0])
-    await page.waitForFunction(
-      () => !document.documentElement.classList.contains('loading'),
-    )
-    const level = (text) =>
-      page.locator('#levels button').getByText(text, { exact: true })
+    for (const [timing, { timestamp, clock }] of Object.entries(times)) {
+      const page = await browser.newPage({
+        viewport: { width: 1280, height: 800 },
+        timezoneId: 'UTC',
+      })
+      const errors = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      await page.route(
+        /r\.jina\.ai|cors\.cheap|api\.microlink\.io|ca-appsync\.lz\.changiairport\.com/,
+        (r) => r.fulfill({ json: null, status: 503 }),
+      )
+      await page.addInitScript((time) => {
+        const NativeDate = Date
+        function FixedDate(...args) {
+          if (!new.target) return new NativeDate(time).toString()
+          return args.length ? new NativeDate(...args) : new NativeDate(time)
+        }
+        FixedDate.prototype = NativeDate.prototype
+        FixedDate.now = () => time
+        FixedDate.parse = NativeDate.parse
+        FixedDate.UTC = NativeDate.UTC
+        globalThis.Date = FixedDate
+      }, timestamp)
+      await page.goto(servers.get(name).resolvedUrls.local[0])
+      await page.waitForFunction(
+        () => !document.documentElement.classList.contains('loading'),
+      )
+      const seen = await page.evaluate(() => [
+        Date.now(),
+        new Date().toISOString(),
+        document.querySelector('#time').textContent.replace(/\s+/g, ' ').trim(),
+      ])
+      if (
+        seen[0] !== timestamp ||
+        seen[1] !== new Date(timestamp).toISOString() ||
+        seen[2] !== clock + ' SGT'
+      )
+        throw Error(timing + ' clock mismatch: ' + JSON.stringify(seen))
+      const outcome = {}
+      results.get(name)[timing] = outcome
+      const level = (text) =>
+        page.locator('#levels button').getByText(text, { exact: true })
 
-    // First indoor click: lazy data and geometry are both cold.
-    await startFrames(page)
-    let start = Date.now()
-    await level('L2').click()
-    await page.waitForFunction(
-      () => document.querySelector('#levels .active')?.textContent === 'L2',
-    )
-    const firstClick = Date.now() - start
-    await page.waitForTimeout(800)
-    results.get(name).firstLevel = {
-      clickToActive: firstClick,
-      ...(await stopFrames(page)),
-    }
-
-    // Cached floor change.
-    await level('Roof').click()
-    await page.waitForFunction(
-      () => document.querySelector('#levels .active')?.textContent === 'Roof',
-    )
-    await startFrames(page)
-    start = Date.now()
-    await level('L2').click()
-    await page.waitForFunction(
-      () => document.querySelector('#levels .active')?.textContent === 'L2',
-    )
-    const cachedClick = Date.now() - start
-    await page.waitForTimeout(500)
-    results.get(name).cachedLevel = {
-      clickToActive: cachedClick,
-      ...(await stopFrames(page)),
-    }
-
-    // Pan, long pan, rotate and zoom on the indoor floor.
-    await startFrames(page)
-    await drag(page, { steps: 30, dx: 8, dy: 2 })
-    results.get(name).indoorPan = await stopFrames(page)
-
-    await startFrames(page)
-    await drag(page, { steps: 60, dx: 5, dy: 1, delay: 12 })
-    results.get(name).indoorLongPan = await stopFrames(page)
-
-    await startFrames(page)
-    await drag(page, { steps: 30, dx: 5, dy: 1, shift: true })
-    results.get(name).indoorRotate = await stopFrames(page)
-
-    await startFrames(page)
-    await page.mouse.move(640, 400)
-    for (let i = 0; i < 12; i++) {
-      await page.mouse.wheel(0, -120)
-      await page.waitForTimeout(24)
-    }
-    await page.waitForTimeout(300)
-    results.get(name).indoorZoom = await stopFrames(page)
-
-    // A continuous sequence of actions, as a user might combine them.
-    await startFrames(page)
-    await drag(page, { steps: 30, dx: 4, dy: 1 })
-    await drag(page, { steps: 20, dx: 4, dy: 1, shift: true })
-    await page.mouse.move(640, 400)
-    for (let i = 0; i < 6; i++) {
-      await page.mouse.wheel(0, 100)
-      await page.waitForTimeout(24)
-    }
-    await page.waitForTimeout(300)
-    results.get(name).indoorSequence = await stopFrames(page)
-
-    // Back to the outdoor roof view.
-    await level('Roof').click()
-    await page.waitForFunction(
-      () => document.querySelector('#levels .active')?.textContent === 'Roof',
-    )
-    await page.waitForTimeout(300)
-    await startFrames(page)
-    await drag(page, { steps: 30, dx: -5, dy: 3 })
-    results.get(name).outdoorPan = await stopFrames(page)
-
-    await startFrames(page)
-    await drag(page, { steps: 60, dx: -4, dy: 1, delay: 12 })
-    results.get(name).outdoorLongPan = await stopFrames(page)
-
-    await startFrames(page)
-    await drag(page, { steps: 30, dx: -4, dy: 2, shift: true })
-    results.get(name).outdoorRotate = await stopFrames(page)
-
-    await startFrames(page)
-    await page.mouse.move(640, 400)
-    for (let i = 0; i < 12; i++) {
-      await page.mouse.wheel(0, 120)
-      await page.waitForTimeout(24)
-    }
-    await page.waitForTimeout(300)
-    results.get(name).outdoorZoom = await stopFrames(page)
-
-    for (const [key, value] of Object.entries(results.get(name)))
-      results.set(name, { ...results.get(name), [key]: round(value) })
-    const result = results.get(name)
-    if (strict) {
-      if (result.cachedLevel.clickToActive > 400)
-        throw Error(
-          'Cached level click took ' + result.cachedLevel.clickToActive + ' ms',
-        )
-      for (const key of [
-        'indoorPan',
-        'indoorLongPan',
-        'indoorRotate',
-        'indoorZoom',
-        'indoorSequence',
-        'outdoorPan',
-        'outdoorLongPan',
-        'outdoorRotate',
-        'outdoorZoom',
-      ]) {
-        if (result[key].maxGap > 100 || result[key].fps < 40)
-          throw Error(key + ' dropped frames: ' + JSON.stringify(result[key]))
+      // First indoor click: lazy data and geometry are both cold.
+      await startFrames(page)
+      let start = Date.now()
+      await level('L2').click()
+      await page.waitForFunction(
+        () => document.querySelector('#levels .active')?.textContent === 'L2',
+      )
+      const firstClick = Date.now() - start
+      await page.waitForTimeout(800)
+      outcome.firstLevel = {
+        clickToActive: firstClick,
+        ...(await stopFrames(page)),
       }
+
+      // Cached floor change.
+      await level('Roof').click()
+      await page.waitForFunction(
+        () => document.querySelector('#levels .active')?.textContent === 'Roof',
+      )
+      await startFrames(page)
+      start = Date.now()
+      await level('L2').click()
+      await page.waitForFunction(
+        () => document.querySelector('#levels .active')?.textContent === 'L2',
+      )
+      const cachedClick = Date.now() - start
+      await page.waitForTimeout(500)
+      outcome.cachedLevel = {
+        clickToActive: cachedClick,
+        ...(await stopFrames(page)),
+      }
+
+      // Pan, long pan, rotate and zoom on the indoor floor.
+      await startFrames(page)
+      await drag(page, { steps: 30, dx: 8, dy: 2 })
+      outcome.indoorPan = await stopFrames(page)
+
+      await startFrames(page)
+      await drag(page, { steps: 60, dx: 5, dy: 1, delay: 12 })
+      outcome.indoorLongPan = await stopFrames(page)
+
+      await startFrames(page)
+      await drag(page, { steps: 30, dx: 5, dy: 1, shift: true })
+      outcome.indoorRotate = await stopFrames(page)
+
+      await startFrames(page)
+      await page.mouse.move(640, 400)
+      for (let i = 0; i < 12; i++) {
+        await page.mouse.wheel(0, -120)
+        await page.waitForTimeout(24)
+      }
+      await page.waitForTimeout(300)
+      outcome.indoorZoom = await stopFrames(page)
+
+      // A continuous sequence of actions, as a user might combine them.
+      await startFrames(page)
+      await drag(page, { steps: 30, dx: 4, dy: 1 })
+      await drag(page, { steps: 20, dx: 4, dy: 1, shift: true })
+      await page.mouse.move(640, 400)
+      for (let i = 0; i < 6; i++) {
+        await page.mouse.wheel(0, 100)
+        await page.waitForTimeout(24)
+      }
+      await page.waitForTimeout(300)
+      outcome.indoorSequence = await stopFrames(page)
+
+      // Back to the outdoor roof view.
+      await level('Roof').click()
+      await page.waitForFunction(
+        () => document.querySelector('#levels .active')?.textContent === 'Roof',
+      )
+      await page.waitForTimeout(300)
+      await startFrames(page)
+      await drag(page, { steps: 30, dx: -5, dy: 3 })
+      outcome.outdoorPan = await stopFrames(page)
+
+      await startFrames(page)
+      await drag(page, { steps: 60, dx: -4, dy: 1, delay: 12 })
+      outcome.outdoorLongPan = await stopFrames(page)
+
+      await startFrames(page)
+      await drag(page, { steps: 30, dx: -4, dy: 2, shift: true })
+      outcome.outdoorRotate = await stopFrames(page)
+
+      await startFrames(page)
+      await page.mouse.move(640, 400)
+      for (let i = 0; i < 12; i++) {
+        await page.mouse.wheel(0, 120)
+        await page.waitForTimeout(24)
+      }
+      await page.waitForTimeout(300)
+      outcome.outdoorZoom = await stopFrames(page)
+
+      if (strict) {
+        if (outcome.cachedLevel.clickToActive > 400)
+          throw Error(
+            timing +
+              ' cached level click slowed: ' +
+              Math.round(outcome.cachedLevel.clickToActive) +
+              ' ms (limit 400 ms)',
+          )
+        for (const key of [
+          'cachedLevel',
+          'indoorPan',
+          'indoorLongPan',
+          'indoorRotate',
+          'indoorZoom',
+          'indoorSequence',
+          'outdoorPan',
+          'outdoorLongPan',
+          'outdoorRotate',
+          'outdoorZoom',
+        ]) {
+          const value = outcome[key]
+          if (value.maxGap > 50 || value.fps < 55 || value.longTasks > 0)
+            throw Error(
+              timing +
+                ' ' +
+                key +
+                ' slowed down: ' +
+                JSON.stringify(round(value)) +
+                ' (limits: 55 fps, 50 ms gap, 0 long tasks)',
+            )
+        }
+      }
+      for (const [key, value] of Object.entries(outcome))
+        outcome[key] = round(value)
+      if (errors.length)
+        throw Error(name + ' ' + timing + ': ' + errors.join('\n'))
+      console.log(name, timing, JSON.stringify(outcome))
+      await page.close()
     }
-    if (errors.length) throw Error(name + ': ' + errors.join('\n'))
-    console.log(name, JSON.stringify(result))
-    await page.close()
   }
 } finally {
   await browser.close()

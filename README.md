@@ -39,7 +39,7 @@ Open the local URL that Vite shows. Live aircraft positions and gate estimates n
 | `npm run test:night:render` | Check WebGL output and controls in Chrome. |
 | `node tests/startup.js` | Build first. Measure five cold loads in Chrome at desktop and phone widths. Add `--night` for 9 pm, `--no-worker` to test the fallback, and `--budget=900` to fail above 900 ms. Add a previous build directory to compare results and screenshots. |
 | `node tests/runtime.js` | Build first. Measure idle, drag and first floor open work in Chrome. Add a previous build directory to compare results. |
-| `node tests/interactions.js` | Build first. Measure frame pacing and click-to-active time for first and cached level changes, plus indoor and outdoor pan, long pan, rotate, zoom and a combined sequence. Add `--strict` to fail on cached clicks or frame drops. |
+| `node tests/interactions.js` | Build first. Measure frame pacing and click-to-active time for first and cached level changes, plus indoor and outdoor pan, long pan, rotate, zoom and a combined sequence. Run the test at fixed noon, sunset, midnight and sunrise times. The test uses a fixed clock and UTC time zone. The test fails on slow cached clicks, frame rates below 55 fps, frame gaps above 50 ms, or long tasks. Add `--report` to print the results without the gate. The test reports the first cold level open but does not gate it. |
 | `npm run test:map` | Test the map tools with Python and uv. |
 | `npm run map -- verify` | Compare the saved map with the model. |
 
