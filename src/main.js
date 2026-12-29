@@ -153,6 +153,9 @@ let yaw,
   lastView = '',
   shadowRadius = 0,
   revision = -1
+let homeToggle = null,
+  overviewToggle = null,
+  viewSession = 0
 const aspect = () => innerWidth / innerHeight
 const fit = (size) => Math.max(size, (size * 0.92) / aspect())
 const outdoorSpan = () =>
@@ -310,6 +313,46 @@ function reset() {
   target.set(0, 2, -6)
   showLabels(true)
 }
+function captureView() {
+  return {
+    target: target.clone(),
+    yaw,
+    pitch,
+    zoom,
+    cut: world.cut,
+    labels,
+  }
+}
+function sameView(a, b) {
+  return (
+    a.cut === b.cut &&
+    a.labels === b.labels &&
+    Math.abs(a.yaw - b.yaw) < 1e-9 &&
+    Math.abs(a.pitch - b.pitch) < 1e-9 &&
+    Math.abs(a.zoom - b.zoom) < 1e-9 &&
+    a.target.distanceToSquared(b.target) < 1e-12
+  )
+}
+function toggleMatches(toggle) {
+  return (
+    !!toggle &&
+    !walking &&
+    !drop &&
+    !mode &&
+    sameView(captureView(), toggle.view)
+  )
+}
+async function applySavedView(view, session) {
+  if (world.cut !== view.cut) await slice(view.cut)
+  if (session !== viewSession) return false
+  target.copy(view.target)
+  yaw = view.yaw
+  pitch = view.pitch
+  zoom = view.zoom
+  showLabels(view.labels)
+  lastView = ''
+  return true
+}
 for (const l of cuts) {
   const b = document.createElement('button')
   b.textContent = l
@@ -354,9 +397,19 @@ $('north').onclick = () => {
   yaw = bearing
   pitch = 1.53
 }
-$('overview').onclick = () => {
+$('overview').onclick = async () => {
+  const active = toggleMatches(overviewToggle)
   closeTracking()
   if (walking || drop) stop()
+  const session = ++viewSession
+  if (active) {
+    const previous = overviewToggle.previous
+    overviewToggle = null
+    if (!(await applySavedView(previous, session))) return
+    toast('Previous view')
+    return
+  }
+  const previous = captureView()
   yaw = aspect() < 1 ? 0 : pi / 2
   pitch = 1.53
   target.set(0, world.y, 45)
@@ -366,6 +419,8 @@ $('overview').onclick = () => {
       ? Math.max(470, 166 / aspect())
       : Math.max(208, 422 / aspect()))
   showLabels(true)
+  homeToggle = null
+  overviewToggle = { previous, view: captureView() }
   toast('Airport overview')
 }
 $('xray').onclick = () => {
@@ -571,9 +626,22 @@ function watch(next, id, plane) {
   span = outdoorSpan() / zoom
   lastView = ''
 }
-$('home').onclick = () => {
+$('home').onclick = async () => {
+  const active = toggleMatches(homeToggle)
   closeTracking()
+  if (walking || drop) stop()
+  const session = ++viewSession
+  if (active) {
+    const previous = homeToggle.previous
+    homeToggle = null
+    if (!(await applySavedView(previous, session))) return
+    toast('Previous view')
+    return
+  }
+  const previous = captureView()
   reset()
+  overviewToggle = null
+  homeToggle = { previous, view: captureView() }
   toast('View reset')
 }
 function airView(e) {
@@ -1442,6 +1510,8 @@ function render(now) {
 }
 
 async function restoreView() {
+  homeToggle = overviewToggle = null
+  viewSession++
   const view = readHash(location.hash)
   if (!view && location.hash) return
   closeTracking()
@@ -1471,7 +1541,8 @@ const links = $('links')
 const preview = $('preview')
 const imageButton = $('shareImage')
 let capture,
-  shareSession = 0
+  shareSession = 0,
+  previewURL = ''
 for (const [button, field] of [
   [$('shareSite'), $('siteURL')],
   [$('shareView'), $('viewURL')],
@@ -1502,24 +1573,28 @@ async function copyLink(url) {
 const imageSize = $('imageSize')
 const includeTime = $('shareTime')
 let screenSize
-imageSize.onchange = () => prepareShare(true)
+imageSize.onchange = () => prepareShare(true, true)
 includeTime.onchange = () => {
-  if (links.matches(':popover-open')) prepareShare(true)
+  if (links.matches(':popover-open')) prepareShare(true, true)
 }
 links.onbeforetoggle = ({ newState }) => {
   if (newState === 'open') includeTime.checked = false
   prepareShare(newState === 'open')
 }
-function prepareShare(open) {
+function clearPreview() {
+  if (previewURL) URL.revokeObjectURL(previewURL)
+  previewURL = ''
+  preview.hidden = true
+  preview.removeAttribute('src')
+}
+function prepareShare(open, keep = false) {
   const session = ++shareSession
   capture = null
   imageButton.onclick = null
   $('shareView').disabled = true
   imageButton.disabled = true
   imageButton.textContent = 'Preparing image…'
-  preview.hidden = true
-  URL.revokeObjectURL(preview.src)
-  preview.removeAttribute('src')
+  if (!keep) clearPreview()
   if (!open) return
 
   imageSize.options[0].textContent = `Current view · ${canvas.width} × ${canvas.height}`
@@ -1539,14 +1614,30 @@ function prepareShare(open) {
     $('shareView').disabled = false
     capture = null
     const output = mapImage(canvas, preview)
-    output.toBlob((blob) => {
+    output.toBlob(async (blob) => {
       if (session !== shareSession) return
       if (!blob) {
+        clearPreview()
         imageButton.textContent = 'Image unavailable'
         return
       }
-      preview.src = URL.createObjectURL(blob)
+      const url = URL.createObjectURL(blob)
+      const image = new Image()
+      image.src = url
+      try {
+        await image.decode()
+      } catch {
+        // Show the image even when the browser cannot decode it early.
+      }
+      if (session !== shareSession) {
+        URL.revokeObjectURL(url)
+        return
+      }
+      const old = previewURL
+      previewURL = url
+      preview.src = url
       preview.hidden = false
+      if (old) URL.revokeObjectURL(old)
       const download = document.createElement('a')
       const name = 'mini-changi-airport.png'
       if ('download' in download) {

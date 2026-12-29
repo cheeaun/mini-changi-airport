@@ -104,7 +104,9 @@
           <option value="2048x2048">2048 × 2048</option>
         </optgroup>
       </select>
-      <img id="preview" alt="Current map view" hidden />
+      <div id="previewFrame">
+        <img id="preview" alt="Current map view" hidden />
+      </div>
       <button id="shareImage" disabled>Preparing image…</button>
     </section>
     <footer>
@@ -193,7 +195,8 @@
           <dt>Reset view</dt>
           <dd>
             Tap the compass to face north or the folded map to see all
-            terminals.
+            terminals. Tap the same button again to return to the previous
+            view.
           </dd>
           <dt>Look inside</dt>
           <dd>

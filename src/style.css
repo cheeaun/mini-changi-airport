@@ -1299,11 +1299,25 @@ body.dark header.overview {
   overflow-wrap: anywhere;
 }
 #links button[id] { background: var(--tint); color: var(--accent); }
+#previewFrame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  max-height: 26dvh;
+  margin: 16px auto 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--sky), #243c60 var(--dusk));
+}
 #preview {
   display: block;
-  margin: 16px auto 0;
+  width: 100%;
+  height: 100%;
   max-width: 100%;
-  max-height: 26dvh;
+  max-height: 100%;
+  object-fit: contain;
   border-radius: 10px;
   background: color-mix(in srgb, var(--sky), #243c60 var(--dusk));
   color: color-mix(in srgb, var(--horizon), #0d1c37 var(--dusk));
@@ -1325,4 +1339,60 @@ body.dark header.overview {
     width: min(368px, 100vw - 20px);
     max-height: calc(100dvh - 24px);
   }
+}
+
+/* Fade controls that sit over the map when the pointer is not on them. */
+header,
+nav,
+aside > *,
+footer,
+#help,
+#share,
+#find,
+#levels,
+#mini,
+#walk,
+#airpanel,
+#radar,
+#hours,
+#links,
+dialog,
+#controlTip,
+#mapStatus,
+.label,
+.pin,
+.callsign,
+.areaLabel {
+  opacity: 0.8;
+  transition:
+    opacity 0.15s,
+    scale 0.15s;
+}
+header:hover,
+nav:hover,
+aside > :hover,
+footer:hover,
+#help:hover,
+#share:hover,
+#find:hover,
+#find:focus-within,
+#levels:hover,
+#levels:focus-within,
+#mini:hover,
+#walk:hover,
+#airpanel:hover,
+#airpanel:focus-within,
+#hours:hover,
+#hours:focus-within,
+#links:hover,
+#links:focus-within,
+dialog:hover,
+dialog:focus-within,
+.label:hover,
+.label:focus-visible,
+.pin:hover,
+.pin:focus-visible,
+.callsign:hover,
+.callsign:focus-visible {
+  opacity: 1;
 }

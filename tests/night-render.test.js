@@ -563,7 +563,7 @@ try {
       response,
       body:
         body +
-        '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]; window.mapTarget = () => [...target]' +
+        '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]; window.mapTarget = () => [...target]; window.mapZoom = () => zoom; window.mapLabels = () => labels' +
         `
 window.lightState = () => [
   sun.shadow.autoUpdate,
@@ -716,6 +716,23 @@ window.panPins = (dx) => {
         throw Error(type + ' has a position transition')
     }
     test.remove()
+    for (const selector of [
+      'header',
+      'nav',
+      '#help',
+      '#share',
+      '#find',
+      '#levels',
+      'footer',
+      'aside > *',
+      '.label',
+    ]) {
+      const opacity = Number(
+        getComputedStyle(document.querySelector(selector)).opacity,
+      )
+      if (Math.abs(opacity - 0.8) > 0.001)
+        throw Error(selector + ' idle opacity ' + opacity)
+    }
     const time = getComputedStyle(document.querySelector('#time'))
     if (!parseFloat(time.paddingLeft)) throw Error('Time has no padding')
     if (
@@ -727,6 +744,13 @@ window.panPins = (dx) => {
   const jewel = page.locator('.label').filter({ hasText: /^Jewel$/ })
   const box = await jewel.boundingBox()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  assert.equal(
+    await jewel.evaluate((b) => {
+      for (const a of b.getAnimations()) a.finish()
+      return getComputedStyle(b).opacity
+    }),
+    '1',
+  )
   await page.mouse.down({ button: 'right' })
   try {
     assert.deepEqual(await jewel.boundingBox(), box)
@@ -736,6 +760,14 @@ window.panPins = (dx) => {
   await page.hover('#plus')
   await page.waitForSelector('#controlTip')
   assert.equal(await page.textContent('#controlTip'), 'Zoom in')
+  assert.equal(
+    await page.evaluate(() => {
+      const el = document.querySelector('#plus').parentElement
+      for (const a of el.getAnimations({ subtree: true })) a.finish()
+      return getComputedStyle(el).opacity
+    }),
+    '1',
+  )
   for (const id of ['plus', 'minus', 'north']) {
     await page.click('#' + id)
     assert.equal(await page.textContent('#mapStatus'), '')
@@ -1045,9 +1077,41 @@ window.panPins = (dx) => {
     })
     if (width === 375)
       await page.evaluate(() => delete HTMLAnchorElement.prototype.download)
-    await page.click('#share')
+    const shareLayout = () =>
+      page.evaluate(() => {
+        const box = (selector) => {
+          const { x, y, width, height } = document
+            .querySelector(selector)
+            .getBoundingClientRect()
+          return [x, y, width, height]
+        }
+        return {
+          frame: box('#previewFrame'),
+          button: box('#shareImage'),
+          panel: box('#links'),
+        }
+      })
+    const beforePreview = await page.evaluate(() => {
+      document.querySelector('#share').click()
+      if (!document.querySelector('#links').matches(':popover-open'))
+        throw Error('Share panel did not open')
+      if (!document.querySelector('#preview').hidden)
+        throw Error('Preview is visible before the layout check')
+      const box = (selector) => {
+        const { x, y, width, height } = document
+          .querySelector(selector)
+          .getBoundingClientRect()
+        return [x, y, width, height]
+      }
+      return {
+        frame: box('#previewFrame'),
+        button: box('#shareImage'),
+        panel: box('#links'),
+      }
+    })
     await page.waitForSelector('#preview')
     await page.locator('#preview').evaluate((img) => img.decode())
+    assert.deepEqual(await shareLayout(), beforePreview)
     assert.equal(await page.inputValue('#siteURL'), page.url().split('#')[0])
     const sharedView = await page.inputValue('#viewURL')
     assert.ok(sharedView.startsWith(page.url().split('#')[0] + '#view='))
@@ -1062,12 +1126,14 @@ window.panPins = (dx) => {
       const img = document.querySelector('#preview')
       return img.naturalWidth === w && img.naturalHeight === h
     }, pixels)
+    assert.deepEqual(await shareLayout(), beforePreview)
     if (width === 1000) {
       await page.selectOption('#imageSize', '1080x1080')
       await page.waitForFunction(() => {
         const img = document.querySelector('#preview')
         return img.naturalWidth === 1080 && img.naturalHeight === 1080
       })
+      assert.deepEqual(await shareLayout(), beforePreview)
     }
     const size = width === 1000 ? '1920x1080' : '1080x1920'
     await page.selectOption('#imageSize', size)
@@ -1075,6 +1141,7 @@ window.panPins = (dx) => {
       const img = document.querySelector('#preview')
       return img.naturalWidth + 'x' + img.naturalHeight === size
     }, size)
+    assert.deepEqual(await shareLayout(), beforePreview)
     const panel = await page.locator('#links').boundingBox()
     assert.ok(panel.x >= 0 && panel.x + panel.width <= width)
     if (width === 1000) {
@@ -1167,6 +1234,87 @@ window.panPins = (dx) => {
     snapshot.coverage > 0.99,
     'Snapshot is not a full frame: ' + snapshot.coverage,
   )
+  const readControlState = () =>
+    page.evaluate(() => ({
+      target: window.mapTarget(),
+      angles: window.cameraAngles(),
+      zoom: window.mapZoom(),
+      level: document.querySelector('#levels .active')?.textContent,
+      labels: window.mapLabels(),
+    }))
+  const startView = await readControlState()
+  await page.click('#overview')
+  await page.waitForFunction(
+    () => Math.abs(window.cameraAngles()[0] - 1.53) < 0.001,
+  )
+  const mapViewState = await readControlState()
+  assert.notDeepEqual(mapViewState, startView)
+  assert.equal(mapViewState.target[2], 45)
+  await page.click('#overview')
+  await page.waitForFunction(
+    (expected) =>
+      Math.abs(window.mapZoom() - expected.zoom) < 1e-6 &&
+      window
+        .mapTarget()
+        .every((v, i) => Math.abs(v - expected.target[i]) < 1e-6) &&
+      window
+        .cameraAngles()
+        .every((v, i) => Math.abs(v - expected.angles[i]) < 1e-9),
+    startView,
+  )
+  assert.deepEqual(await readControlState(), startView)
+  await page.click('#home')
+  await page.waitForFunction(
+    () => document.querySelector('#levels .active')?.textContent === 'Roof',
+  )
+  const resetState = await readControlState()
+  assert.notDeepEqual(resetState, startView)
+  await page.click('#home')
+  await page.waitForFunction(
+    (expected) =>
+      document.querySelector('#levels .active')?.textContent ===
+        expected.level &&
+      Math.abs(window.mapZoom() - expected.zoom) < 1e-6 &&
+      window
+        .mapTarget()
+        .every((v, i) => Math.abs(v - expected.target[i]) < 1e-6) &&
+      window
+        .cameraAngles()
+        .every((v, i) => Math.abs(v - expected.angles[i]) < 1e-9),
+    startView,
+  )
+  assert.deepEqual(await readControlState(), startView)
+  await page.click('#overview')
+  await page.waitForFunction(
+    () => Math.abs(window.cameraAngles()[0] - 1.53) < 0.001,
+  )
+  const overviewView = await readControlState()
+  await page.click('#north')
+  const northView = await readControlState()
+  await page.click('#overview')
+  await page.waitForFunction(
+    (expected) => {
+      const [pitch, yaw] = window.cameraAngles()
+      return (
+        Math.abs(pitch - expected.angles[0]) < 1e-6 &&
+        Math.abs(yaw - expected.angles[1]) < 1e-6 &&
+        window
+          .mapTarget()
+          .every((v, i) => Math.abs(v - expected.target[i]) < 1e-6)
+      )
+    },
+    overviewView,
+  )
+  await page.click('#overview')
+  await page.waitForFunction(
+    (expected) =>
+      Math.abs(window.mapZoom() - expected.zoom) < 1e-6 &&
+      window
+        .cameraAngles()
+        .every((v, i) => Math.abs(v - expected.angles[i]) < 1e-9),
+    northView,
+  )
+  assert.deepEqual(await readControlState(), northView)
   console.log('Guide controls and wrapping checked at phone and desktop widths')
 } finally {
   await browser?.close()
