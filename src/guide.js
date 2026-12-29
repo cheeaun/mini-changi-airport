@@ -4,6 +4,7 @@ import { address } from './access.js'
 import { drives } from './basement.js'
 import { vortexView } from './vortex.js'
 import { V, sin, cos } from './kit.js'
+import { stablePins } from './map-input.js'
 import { directory, liftStops, markerPosition } from './inside.js'
 import { escalatorDirection } from './directory.js'
 
@@ -240,9 +241,10 @@ export function guide(locate, pan) {
     let used = [],
       n = 0,
       px = innerHeight / span
-    let candidates = selected
+    const ordered = selected
       ? [selected, ...markers.filter((p) => p !== selected)]
       : markers
+    const candidates = stablePins(ordered, visiblePins, selected)
     for (let p of candidates) {
       let chosen = p === selected
       if (

@@ -545,11 +545,43 @@ window.panPins = (dx) => {
       ratios[label.textContent] =
         luminance(style.color) / luminance(style.backgroundColor)
     }
+    const gatePin = document.createElement('button')
+    gatePin.className = 'pin'
+    gatePin.dataset.kind = 'gate'
+    gatePin.textContent = 'A1'
+    document.body.append(gatePin)
+    const gateStyle = getComputedStyle(gatePin)
+    ratios['gate pin'] = Math.max(
+      luminance(gateStyle.color) / luminance(gateStyle.backgroundColor),
+      luminance(gateStyle.backgroundColor) / luminance(gateStyle.color),
+    )
+    gatePin.remove()
     document.body.classList.toggle('dark', wasDark)
     return ratios
   })
   for (const [name, ratio] of Object.entries(contrast))
     assert(ratio >= 4.5, name + ' night contrast ' + ratio)
+  const themes = await page.evaluate(() => {
+    const gatePin = document.createElement('button')
+    gatePin.className = 'pin'
+    gatePin.dataset.kind = 'gate'
+    gatePin.textContent = 'A1'
+    document.body.append(gatePin)
+    const wasDark = document.body.classList.contains('dark')
+    document.body.classList.remove('dark')
+    const read = () => {
+      const style = getComputedStyle(gatePin)
+      return [style.color, style.backgroundColor]
+    }
+    const day = read()
+    document.body.classList.add('dark')
+    const night = read()
+    document.body.classList.toggle('dark', wasDark)
+    gatePin.remove()
+    return { day, night }
+  })
+  for (const index of [0, 1])
+    assert.notEqual(themes.day[index], themes.night[index])
   await page.evaluate(() => {
     const canvas = document.querySelector('body > canvas')
     const startTouch = new Event('touchstart', { cancelable: true })

@@ -10,7 +10,13 @@ import {
   shadowOffset,
   skyPalette,
 } from '../src/lighting.js'
-import { mapLabels, panGlide, placeLabels, tapZoom } from '../src/map-input.js'
+import {
+  mapLabels,
+  panGlide,
+  placeLabels,
+  stablePins,
+  tapZoom,
+} from '../src/map-input.js'
 import { readFileSync, readdirSync } from 'node:fs'
 import carriers from '../data/airlines.json' with { type: 'json' }
 import { airline } from '../src/livery.js'
@@ -1208,6 +1214,21 @@ console.log(
     assert(Math.abs(lift(x) - lift(x, 0.35)) < 1e-6)
     assert(Math.abs(lift(x) - lift(x + 0.25)) < 0.5)
   }
+}
+
+{
+  // A pan frees slots at the view edge. Existing pins keep their slots so
+  // interior labels do not flicker at the pin limit.
+  const pins = ['fun', 'gate', 'train', 'stairs'].map((kind) => ({ kind }))
+  const visible = new Set([pins[3]])
+  assert.deepEqual(
+    stablePins(pins, visible, null).map((p) => p.kind),
+    ['stairs', 'fun', 'gate', 'train'],
+  )
+  assert.deepEqual(
+    stablePins(pins, visible, pins[1]).map((p) => p.kind),
+    ['gate', 'stairs', 'fun', 'train'],
+  )
 }
 
 // Ctrl/right press captures the stable canvas. A recycled pin must

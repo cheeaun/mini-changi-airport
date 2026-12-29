@@ -26,6 +26,7 @@ body {
   --fun: #007354;
   --food: #a9421d;
   --stairs: #2169a4;
+  --gate: #845700;
   --edge: #b8dbff;
 }
 body.dark {
@@ -45,6 +46,7 @@ body.dark {
   --fun: #79e3ba;
   --food: #ffb182;
   --stairs: #91ceff;
+  --gate: #ffe088;
   --edge: #4274a1;
 }
 body {
@@ -654,8 +656,7 @@ a {
   background: inherit;
 }
 .pin[data-kind="gate"] {
-  color: #ffe088;
-  background: #193b58;
+  color: var(--gate);
 }
 .pin[data-kind="fun"] {
   color: var(--fun);

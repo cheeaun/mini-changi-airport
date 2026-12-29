@@ -87,6 +87,18 @@ export function placeLabels(items) {
   return items
 }
 
+// Keep pins that are already visible in their priority order. New pins fill
+// only free slots.
+export function stablePins(ordered, visible, selected) {
+  const kept = [],
+    added = []
+  for (const p of ordered) {
+    if (p === selected || visible.has(p)) kept.push(p)
+    else added.push(p)
+  }
+  return [...kept, ...added]
+}
+
 // Wait for the second tap or click before selecting a map feature.
 export function tapZoom(select, zoomAt) {
   let pending, timer, anchor, lastY
