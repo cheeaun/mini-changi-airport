@@ -89,7 +89,10 @@ try {
     })
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.route('**/api/**', (r) => r.fulfill({ json: null, status: 503 }))
+    await page.route(
+      /r\.jina\.ai|cors\.cheap|api\.microlink\.io|ca-appsync\.lz\.changiairport\.com/,
+      (r) => r.fulfill({ json: null, status: 503 }),
+    )
     await page.addInitScript(() => {
       Date.now = () => Date.UTC(2026, 11, 10, 5)
     })

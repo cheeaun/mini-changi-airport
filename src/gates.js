@@ -1,7 +1,67 @@
 import { feed } from './clock.js'
 import { airline } from './livery.js'
-import { freshness } from './gate-cache.js'
+import { freshness, gateCache } from './gate-cache.js'
 import { airframe, fitAirframe } from './kit.js'
+
+const boardEndpoint = 'https://ca-appsync.lz.changiairport.com/graphql'
+const boardKey = 'da2-umfoldhfsnhh7e3zgbtyr3p6um'
+const boarding = /^(boarding|now boarding|last call|gate closing)$/i
+
+// Changi publishes this GraphQL endpoint and public key for the
+// departures page. The browser reads it directly.
+export function flightQuery(now = Date.now()) {
+  const date = new Date(now + 8 * 3600000).toISOString().slice(0, 10)
+  return (
+    'query { getFlights(direction: "dep", scheduled_date:"' +
+    date +
+    '", page_size:"100") { flights { current_gate flight_status ' +
+    'flight_number airport aircraft_type estimated_timestamp ' +
+    'display_timestamp } } }'
+  )
+}
+
+export function boardFlights(rows, now = Date.now()) {
+  return rows.flatMap((r) => {
+    const gate = r.current_gate,
+      status = r.flight_status
+    if (!gate || !r.flight_number || !boarding.test(status)) return []
+    const departure = Date.parse(
+      (r.estimated_timestamp || r.display_timestamp || '').replace(' ', 'T') +
+        ':00+08:00',
+    )
+    if (!Number.isFinite(departure) || Math.abs(now - departure) > 90 * 60000)
+      return []
+    return [
+      {
+        gate,
+        status,
+        flight: r.flight_number,
+        to: r.airport,
+        type: r.aircraft_type,
+        departure,
+      },
+    ]
+  })
+}
+
+export async function fetchBoard(load = fetch, now = Date.now) {
+  const res = await load(boardEndpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': boardKey,
+    },
+    body: JSON.stringify({ query: flightQuery(now()) }),
+    signal: AbortSignal.timeout(18000),
+  })
+  if (!res.ok) throw Error('Changi departures unavailable')
+  const data = await res.json()
+  const rows = data?.data?.getFlights?.flights
+  if (!Array.isArray(rows)) throw Error('Invalid departure data')
+  const at = now()
+  return { now: at, flights: boardFlights(rows, at) }
+}
+
 // A departure gate is evidence of passenger activity. Its model is an
 // estimate. A fresh surface report at the same stand takes priority.
 export function matchGates(stands, records) {
@@ -22,6 +82,7 @@ export function matchGates(stands, records) {
 }
 export function gateBoard(traffic, live, changed) {
   const { stands, fleet } = traffic
+  const getBoard = gateCache(() => fetchBoard())
   let assignments = [],
     seen = 0,
     error = '',
@@ -60,20 +121,14 @@ export function gateBoard(traffic, live, changed) {
     let delay = 21000
 
     try {
-      const r = await fetch('/api/gates', {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(32000),
-      })
-      if (!r.ok) throw Error()
-      const data = await r.json()
+      const data = await getBoard()
       if (
+        !data ||
         !Number.isFinite(data.now) ||
         !Array.isArray(data.flights) ||
         Math.abs(feed.read() - data.now) >= freshness
       )
         throw Error()
-      // Schedule relative to the observation, as another tab may have
-      // populated the shared cache nearly two minutes ago.
       delay = Math.max(delay, data.now + 122000 - feed.read())
       rows = data.flights
       seen = data.now

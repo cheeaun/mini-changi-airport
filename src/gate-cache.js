@@ -1,5 +1,5 @@
-// Share one public-board browser across tabs per refresh. A failed refresh
-// should neither evict a usable observation nor cache a failure for two minutes.
+// Cache one public-board response per tab. A failed refresh should neither
+// evict a usable observation nor cache a failure for two minutes.
 export const freshness = 180000
 export function gateCache(load, now = Date.now, warn = console.warn) {
   let current,

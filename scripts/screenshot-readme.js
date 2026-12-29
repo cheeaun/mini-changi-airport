@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { preview } from 'vite'
 
-// Serve only the local build. The screenshot needs no live data or gate relay.
+// Serve only the local build. The screenshot needs no live data.
 const server = await preview({
   configFile: false,
   preview: { host: '127.0.0.1', port: 0 },
@@ -28,8 +28,14 @@ try {
   // Fix the sun angle. Reduced motion starts the simulation on pause.
   const now = Date.parse('2026-12-22T16:00:00+08:00')
   await page.clock.setFixedTime(new Date(now))
-  await page.route('**/api/**', (route) =>
-    route.fulfill({ json: { now, ac: [], flights: [] } }),
+  await page.route(
+    /r\.jina\.ai|cors\.cheap|api\.microlink\.io|ca-appsync\.lz\.changiairport\.com/,
+    (route) =>
+      route.fulfill({
+        json: route.request().url().includes('ca-appsync')
+          ? { data: { getFlights: { flights: [] } } }
+          : { now, ac: [] },
+      }),
   )
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
   await page

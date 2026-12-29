@@ -454,14 +454,29 @@ try {
   assert(landing > taxi + 50)
   // Use the real UI with network feeds disabled. The guide must fit a
   // phone, support keyboard disclosure and leave the lift dialog closed.
-  await page.route('**/api/**', (route) =>
+  await page.route('**/r.jina.ai/**', (route) =>
+    route.fulfill({ json: { now: Date.now(), ac: [] } }),
+  )
+  await page.route('**/ca-appsync.lz.changiairport.com/**', (route) =>
     route.fulfill({
       json: {
-        now: Date.now(),
-        ac: [],
-        flights: [
-          { gate: 'A20', flight: 'SQ100', to: 'Test', status: 'Boarding' },
-        ],
+        data: {
+          getFlights: {
+            flights: [
+              {
+                current_gate: 'A20',
+                flight_status: 'Boarding',
+                flight_number: 'SQ100',
+                airport: 'Test',
+                aircraft_type: null,
+                display_timestamp: new Date(Date.now() + 8 * 3600000)
+                  .toISOString()
+                  .slice(0, 16)
+                  .replace('T', ' '),
+              },
+            ],
+          },
+        },
       },
     }),
   )

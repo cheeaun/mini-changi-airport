@@ -1,7 +1,7 @@
 const sgtOffset = 8 * 3600000
 export const singaporeMinutes = (timestamp) =>
   ((timestamp + sgtOffset) / 60000) % 1440
-// The relay can reuse a report for 20 seconds. Use the response time
+// The feed can reuse a report for 20 seconds. Use the response time
 // only if the receiver timestamp confirms that the report is fresh.
 export function feedClock(now = Date.now) {
   let offset = 0

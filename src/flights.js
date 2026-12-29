@@ -411,6 +411,68 @@ export function observation(p, now, at) {
   return nearField(pos) ? { pos, velocity, heading, age, surface } : null
 }
 
+// The adsb.lol API has no browser CORS headers. Read it through public
+// CORS bridges, in order. Each bridge returns the JSON body or a text field.
+const airspaceFeed = 'https://api.adsb.lol/v2/lat/1.355/lon/103.99/dist/3'
+const airspaceProxies = [
+  {
+    url: 'https://r.jina.ai/' + airspaceFeed,
+    headers: { 'x-no-cache': 'true', 'x-respond-with': 'text' },
+  },
+  { url: 'https://cors.cheap/' + airspaceFeed },
+  {
+    url:
+      'https://api.microlink.io/?url=' +
+      encodeURIComponent(airspaceFeed) +
+      '&meta=false&text=true',
+    unwrap: (body) => JSON.parse(body.data.text),
+  },
+]
+
+function aircraft(p) {
+  return (
+    typeof p?.hex === 'string' &&
+    p.hex &&
+    Number.isFinite(p.lat) &&
+    Number.isFinite(p.lon) &&
+    (p.flight == null || typeof p.flight === 'string')
+  )
+}
+
+export async function readAirspace(load = fetch) {
+  let error,
+    wait = 0
+  for (const source of airspaceProxies) {
+    try {
+      const res = await load(source.url, {
+        cache: 'no-store',
+        headers: source.headers,
+        signal: AbortSignal.timeout(12000),
+      })
+      if (!res.ok) {
+        wait = Math.max(
+          wait,
+          1000 * Number(res.headers?.get('Retry-After') || 0),
+        )
+        error = new Error(
+          res.status === 429 ? 'Feed quota reached' : 'Feed unavailable',
+        )
+        continue
+      }
+      const body = await res.json()
+      const data = source.unwrap ? source.unwrap(body) : body
+      if (!Array.isArray(data?.ac) || !Number.isFinite(data?.now))
+        throw new Error('No fresh reports')
+      data.ac = data.ac.filter(aircraft)
+      return { data, date: res.headers?.get('Date') }
+    } catch (err) {
+      error = err
+    }
+  }
+  if (error && wait) error.wait = wait
+  throw error || new Error('Feed unavailable')
+}
+
 // Live map layer. All timestamps come from the receiver network. Only
 // project fresh reports, and ease corrections when a new sample arrives.
 export function airspace(scene, container, select) {
@@ -508,23 +570,10 @@ export function airspace(scene, container, select) {
     let delay = 21000
     if (!document.hidden && Date.now() >= retry) {
       try {
-        const res = await fetch('/api/airspace', {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(12000),
-        })
-        if (!res.ok) {
-          delay = Math.max(
-            60000,
-            1000 * Number(res.headers.get('Retry-After') || 0),
-          )
-          throw new Error(
-            res.status === 429 ? 'Feed quota reached' : 'Feed unavailable',
-          )
-        }
-        const { ac, now } = await res.json()
+        const { data, date } = await readAirspace()
+        const { ac, now } = data
         if (token !== version) return
-        if (!Array.isArray(ac) || !feed.sync(now, res.headers.get('Date')))
-          throw new Error('No fresh reports')
+        if (!feed.sync(now, date)) throw new Error('No fresh reports')
         latest = now
         error = ''
         const at = feed.read()
@@ -573,7 +622,7 @@ export function airspace(scene, container, select) {
         error = ['Feed quota reached', 'No fresh reports'].includes(err.message)
           ? err.message
           : 'Feed unavailable'
-        delay = Math.max(60000, delay)
+        delay = Math.max(60000, delay, err.wait || 0)
         retry = Date.now() + delay
       }
     }

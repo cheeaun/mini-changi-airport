@@ -137,8 +137,9 @@ try {
         })
         const errors = []
         page.on('pageerror', (e) => errors.push(e.message))
-        await page.route('**/api/**', (r) =>
-          r.fulfill({ json: null, status: 503 }),
+        await page.route(
+          /r\.jina\.ai|cors\.cheap|api\.microlink\.io|ca-appsync\.lz\.changiairport\.com/,
+          (r) => r.fulfill({ json: null, status: 503 }),
         )
         await page.addInitScript(
           ({ hour, noWorker }) => {

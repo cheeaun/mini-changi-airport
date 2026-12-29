@@ -20,7 +20,7 @@ npm ci
 npm run dev
 ```
 
-Open the local URL that Vite shows. Live aircraft positions need internet access. The gate feed also needs Google Chrome.
+Open the local URL that Vite shows. Live aircraft positions and gate estimates need internet access.
 
 ## 🧭 Explore
 
