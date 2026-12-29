@@ -1440,6 +1440,14 @@ async function restoreView() {
   else {
     if (walking || drop) stop()
     if (world.cut !== view.level) await slice(view.level)
+    if (view.timestamp !== undefined) {
+      simulation.setTimestamp(view.timestamp)
+      play()
+      const params = new URLSearchParams(location.hash.slice(1))
+      for (const name of [...params.keys()])
+        if (name.toLowerCase() === 't') params.delete(name)
+      history.replaceState(history.state, '', '#' + params)
+    }
     target.set(view.x, view.y, view.z)
     yaw = view.yaw
     pitch = view.pitch
@@ -1483,9 +1491,16 @@ async function copyLink(url) {
   window.prompt('Copy link', url)
 }
 const imageSize = $('imageSize')
+const includeTime = $('shareTime')
 let screenSize
 imageSize.onchange = () => prepareShare(true)
-links.onbeforetoggle = ({ newState }) => prepareShare(newState === 'open')
+includeTime.onchange = () => {
+  if (links.matches(':popover-open')) prepareShare(true)
+}
+links.onbeforetoggle = ({ newState }) => {
+  if (newState === 'open') includeTime.checked = false
+  prepareShare(newState === 'open')
+}
 function prepareShare(open) {
   const session = ++shareSession
   capture = null
@@ -1508,7 +1523,9 @@ function prepareShare(open) {
   $('siteURL').value = link.href
   // Copy the frame before WebGL clears its drawing buffer.
   capture = () => {
-    link.hash = currentHash()
+    link.hash = currentHash(
+      includeTime.checked ? simulation.timestamp : undefined,
+    )
     $('viewURL').value = link.href
     $('shareView').disabled = false
     capture = null
@@ -1548,8 +1565,16 @@ function prepareShare(open) {
   }
 }
 
-function currentHash() {
-  return mapHash(focus, span, viewYaw, viewPitch, world.cut, location.hash)
+function currentHash(timestamp) {
+  return mapHash(
+    focus,
+    span,
+    viewYaw,
+    viewPitch,
+    world.cut,
+    location.hash,
+    timestamp,
+  )
 }
 
 let lastCamera = ''

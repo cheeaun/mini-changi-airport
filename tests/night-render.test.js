@@ -875,6 +875,25 @@ window.panPins = (dx) => {
   await page.locator('#levels button').getByText('L2', { exact: true }).click()
   await page.waitForFunction(() => location.hash.endsWith('&level=l2'))
   const floorHash = await page.evaluate(() => location.hash)
+  const savedTime = Date.UTC(2026, 11, 29, 13, 15)
+  await page.evaluate(
+    ([hash, time]) => (location.hash = hash + '&t=' + time),
+    [floorHash, savedTime],
+  )
+  await page.waitForFunction(() =>
+    document.querySelector('#time').textContent.startsWith('21:15'),
+  )
+  assert.equal(
+    await page.getAttribute('#play', 'aria-label'),
+    'Resume simulation',
+  )
+  await page.waitForFunction(() => !location.hash.includes('&t='))
+  await page.click('#time')
+  await page.click('#now')
+  await page.waitForFunction(() =>
+    document.querySelector('#play').getAttribute('aria-label') ===
+    'Pause simulation',
+  )
   await page
     .locator('#levels button')
     .getByText('Roof', { exact: true })
@@ -1001,6 +1020,27 @@ window.panPins = (dx) => {
     }
     await page.keyboard.press('Escape')
   }
+  await page.click('#share')
+  await page.waitForFunction(() => !document.querySelector('#shareView').disabled)
+  assert.equal(await page.isChecked('#shareTime'), false)
+  const plainView = await page.inputValue('#viewURL')
+  assert.ok(plainView.endsWith('&level=l2'))
+  await page.check('#shareTime')
+  await page.waitForFunction(
+    () =>
+      !document.querySelector('#shareView').disabled &&
+      document.querySelector('#viewURL').value.includes('&t='),
+  )
+  const timedView = await page.inputValue('#viewURL')
+  const sharedTime = Number(
+    new URLSearchParams(timedView.split('#')[1]).get('t'),
+  )
+  assert.ok(Number.isSafeInteger(sharedTime))
+  await page.keyboard.press('Escape')
+  await page.click('#share')
+  await page.waitForFunction(() => !document.querySelector('#shareView').disabled)
+  assert.equal(await page.isChecked('#shareTime'), false)
+  await page.keyboard.press('Escape')
   console.log('Guide controls and wrapping checked at phone and desktop widths')
 } finally {
   await browser?.close()

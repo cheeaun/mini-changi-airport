@@ -23,7 +23,15 @@ const wrap = (angle) => (((angle % 360) + 540) % 360) - 180
 
 // Store 20 bytes of camera data in 31 lowercase base 36 digits.
 // Keep the vertical span in model units across different window sizes.
-export function mapHash({ x, y, z }, span, yaw, pitch, level, previous = '') {
+export function mapHash(
+  { x, y, z },
+  span,
+  yaw,
+  pitch,
+  level,
+  previous = '',
+  timestamp,
+) {
   const bytes = new Uint8Array(20)
   const view = new DataView(bytes.buffer)
   view.setFloat32(0, x)
@@ -42,8 +50,14 @@ export function mapHash({ x, y, z }, span, yaw, pitch, level, previous = '') {
   const extra = parameters(previous)
   if (extra.has('view'))
     for (const [name, value] of extra) {
-      if (name !== 'view' && name !== 'level') params.append(name, value)
+      if (name !== 'view' && name !== 'level' && name !== 't')
+        params.append(name, value)
     }
+  if (timestamp !== undefined) {
+    if (!Number.isSafeInteger(timestamp) || Math.abs(timestamp) > 8.64e15)
+      throw new RangeError('Timestamp')
+    params.set('t', String(timestamp))
+  }
   return '#' + params
 }
 
@@ -60,6 +74,8 @@ export function readHash(hash) {
   const params = parameters(hash)
   const code = params.get('view')
   const id = params.get('level')?.toLowerCase() ?? ''
+  const time = params.get('t') ?? ''
+  const timestamp = /^\d+$/.test(time) ? Number(time) : undefined
   if (!/^[a-z0-9]{31}$/i.test(code) || !Object.hasOwn(levels, id)) return
   const level = levels[id]
   const bytes = new Uint8Array(20)
@@ -87,7 +103,7 @@ export function readHash(hash) {
     pitch <= 90
   ))
     return
-  return {
+  const result = {
     x,
     y,
     z,
@@ -96,4 +112,11 @@ export function readHash(hash) {
     yaw: yaw / degrees,
     pitch: Math.max(0.21, pitch / degrees),
   }
+  if (
+    timestamp !== undefined &&
+    Number.isSafeInteger(timestamp) &&
+    timestamp <= 8.64e15
+  )
+    result.timestamp = timestamp
+  return result
 }

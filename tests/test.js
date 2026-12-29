@@ -1479,6 +1479,23 @@ for (const [flight, expected] of [
   assert.equal(source.read(), server + 27000)
 }
 
+// Shared timestamps pause playback at the saved instant.
+{
+  let now = Date.parse('2026-01-01T00:00:00Z')
+  const timestamp = Date.parse('2026-06-15T03:30:00Z')
+  const clock = mapClock(false, () => now)
+  clock.setTimestamp(timestamp)
+  assert.equal(clock.timestamp, timestamp)
+  assert(clock.paused && !clock.live)
+  now += 60000
+  assert.equal(clock.timestamp, timestamp)
+  clock.setRate(1, false)
+  now += 5000
+  assert.equal(clock.timestamp, timestamp + 5000)
+  assert.throws(() => clock.setTimestamp(NaN), RangeError)
+  assert.throws(() => clock.setTimestamp(1.5), RangeError)
+}
+
 // Wall time advances while the renderer is suspended. Accelerating or
 // pausing affects the miniature only, and reset also crosses midnight.
 {
@@ -1620,6 +1637,16 @@ for (const level of [
   )
   assert.equal(readHash(`#view=${code}&level=99`), undefined)
   assert.equal(readHash(`#view=${code.slice(1)}`), undefined)
+  const timestamp = Date.UTC(2026, 11, 29, 4, 30)
+  const timed = mapHash(focus, 101.25, -1.2, 0.7, level, '', timestamp)
+  assert.equal(new URLSearchParams(timed.slice(1)).get('t'), String(timestamp))
+  assert.equal(readHash(timed).timestamp, timestamp)
+  assert.equal(mapHash(view, view.span, view.yaw, view.pitch, level, timed), hash)
+  assert.equal(
+    mapHash(view, view.span, view.yaw, view.pitch, level, timed, timestamp),
+    timed,
+  )
+  assert.deepEqual(readHash(`#view=${code}&level=${id}&t=bad`), view)
 }
 
 // A view at 10,000 feet must keep its altitude.

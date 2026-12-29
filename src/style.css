@@ -1270,6 +1270,19 @@ body.dark header.overview {
 #links strong { font-size: 19px; }
 #links div:first-child button { font-size: 24px; margin-right: -10px; }
 #links label { display: block; margin: 10px 0 6px; }
+#links label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+#links input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  accent-color: var(--accent);
+}
 #imageSize { width: 100%; }
 #imageSize, #links input, #links textarea {
   flex: 1;

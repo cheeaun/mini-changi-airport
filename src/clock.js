@@ -44,6 +44,14 @@ export function mapClock(paused = false, now = Date.now, liveNow = now) {
       epoch = now()
       anchor = day * 86400000 + hour * 3600000 - sgtOffset
     },
+    setTimestamp(timestamp) {
+      if (!Number.isSafeInteger(timestamp) || Math.abs(timestamp) > 8.64e15)
+        throw new RangeError('Timestamp')
+      live = false
+      paused = true
+      epoch = now()
+      anchor = timestamp
+    },
     get minutes() {
       return singaporeMinutes(read())
     },
