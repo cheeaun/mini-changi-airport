@@ -1,4 +1,5 @@
 import { mapHash, readHash } from '../src/map-hash.js'
+import { frameSignature } from '../src/frame-state.js'
 import { heritage } from '../src/heritage.js'
 import { escalatorDirection, stairPairs } from '../src/directory.js'
 import { aircraftFixtures } from './aircraft-fixtures.js'
@@ -1739,4 +1740,36 @@ for (const level of [
   taps.start(second, true)
   assert(!taps.finish(second, false))
   assert.deepEqual(calls, [])
+}
+
+// A rotate gesture changes the raw view angles before the render updates
+// the smoothed angles. The paused-frame signature must notice that change.
+{
+  const base = {
+    revision: 1,
+    liveCount: 0,
+    fadeActive: false,
+    span: 300,
+    walking: false,
+    drop: false,
+    avatarYaw: 0,
+    yaw: 0.5,
+    pitch: 0.9,
+    viewYaw: 0.5,
+    viewPitch: 0.9,
+    zoom: 0.8,
+    width: 1280,
+    height: 800,
+    labels: true,
+    focus: [10, 20, 30],
+  }
+  assert.equal(frameSignature(base), frameSignature({ ...base }))
+  assert.notEqual(
+    frameSignature(base),
+    frameSignature({ ...base, yaw: base.yaw + 0.1 }),
+  )
+  assert.notEqual(
+    frameSignature(base),
+    frameSignature({ ...base, pitch: base.pitch - 0.1 }),
+  )
 }

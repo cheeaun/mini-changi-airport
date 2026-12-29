@@ -1,5 +1,6 @@
 import { wallpaper, mapImage } from './share-image.js'
 import { mapHash, readHash } from './map-hash.js'
+import { frameSignature } from './frame-state.js'
 import { exhibits } from './connector.js'
 import { feedback } from './feedback.js'
 import {
@@ -1107,22 +1108,24 @@ function render(now) {
   }
   // A paused, static view needs no more work. Keep only a cheap RAF check
   // so a later input, floor change or live report can wake the scene.
-  const idleState = [
+  const idleState = frameSignature({
     revision,
-    live.count,
-    fade.active,
+    liveCount: live.count,
+    fadeActive: fade.active,
     span,
     walking,
     drop,
-    world.avatar.rotation.y,
+    avatarYaw: world.avatar.rotation.y,
+    yaw,
+    pitch,
     viewYaw,
     viewPitch,
     zoom,
-    innerWidth,
-    innerHeight,
+    width: innerWidth,
+    height: innerHeight,
     labels,
-    ...focus,
-  ].join('/')
+    focus,
+  })
   if (
     paused &&
     !newMinute &&
@@ -1351,22 +1354,24 @@ function render(now) {
     .multiplyScalar(distance)
     .add(focus)
   camera.lookAt(focus)
-  let view = [
+  let view = frameSignature({
     revision,
-    live.count,
-    fade.active,
+    liveCount: live.count,
+    fadeActive: fade.active,
     span,
     walking,
     drop,
-    world.avatar.rotation.y,
+    avatarYaw: world.avatar.rotation.y,
+    yaw,
+    pitch,
     viewYaw,
     viewPitch,
     zoom,
-    innerWidth,
-    innerHeight,
+    width: innerWidth,
+    height: innerHeight,
     labels,
-    ...focus,
-  ].join('/')
+    focus,
+  })
   let changed = lastView !== view
   lastView = view
   updateStaticCulling(culling, span, innerHeight)
