@@ -20,7 +20,7 @@ import {
 import { readFileSync, readdirSync } from 'node:fs'
 import carriers from '../data/airlines.json' with { type: 'json' }
 import { airline } from '../src/livery.js'
-import { levelFade, smooth, drawOutgoingLevel } from '../src/transition.js'
+import { levelFade, smooth } from '../src/transition.js'
 import { transit } from '../src/access.js'
 import { drives } from '../src/basement.js'
 import { feedClock, mapClock } from '../src/clock.js'
@@ -375,49 +375,12 @@ for (let i = 0; i < 1520; i++) hotel.move(V(0, 0, 1), 1 / 60)
 assert(hotel.player.position.y < 0.15)
 hotel.dispose()
 const world = campus(aircraftFixtures)
-const stage = new T.Scene(),
-  snapshotCamera = new T.OrthographicCamera()
-stage.add(world.group)
-function checkFade() {
-  const { field } = world
-  const wasVisible = field.ground.visible
-  const active = world.decks.filter(Boolean).map((d) => d.group)
-  const outside = new T.Group()
-  stage.add(outside)
-  let drawn = false
-  drawOutgoingLevel(
-    stage,
-    world,
-    {
-      render() {
-        drawn = true
-        assert(
-          !outside.visible &&
-            !field.ground.visible &&
-            !field.land.group.visible,
-        )
-        assert.equal(
-          field.group.getObjectByName('Control tower').visible,
-          false,
-        )
-        assert(active.every((group) => group.visible))
-        assert(snapshotCamera.layers.isEnabled(2))
-        if (world.cut === 'Roof') assert(field.shells.some((s) => s.visible))
-      },
-    },
-    snapshotCamera,
-  )
-  assert(drawn && outside.visible && field.ground.visible === wasVisible)
-  assert.equal(snapshotCamera.layers.mask, 1)
-  stage.remove(outside)
-}
 let journeys = 0
 let liftTrips = 0,
   network = new Map()
 for (let label of cuts) {
   world.slice(label)
   assert.equal(world.cut, label)
-  checkFade()
   assert(world.field.group.parent === world.group)
   // The X-ray pass must borrow real lower plans without activating them.
   assert.equal(
@@ -1428,7 +1391,7 @@ for (const [flight, expected] of [
     target = V(0, 10, 0)
   fade.capture(() => {}, focus, 40, 3, 0.7)
   let frame
-  for (let i = 0; i < 6; i++) frame = fade.step(0.05, focus, target, 20, -3, 1)
+  for (let i = 0; i < 3; i++) frame = fade.step(0.05, focus, target, 20, -3, 1)
   assert(
     frame.yaw > 3 &&
       frame.yaw < Math.PI &&
@@ -1438,6 +1401,7 @@ for (const [flight, expected] of [
   assert(frame.span < 40 && frame.span > 30 && focus.y > 0 && focus.y < 5)
   const layer = [...layers][0]
   assert(layer.style.opacity > 0 && layer.style.opacity < 1)
+  assert.ok(!layer.style.transform)
   fade.capture(() => {}, focus, frame.span, frame.yaw, frame.pitch)
   assert.equal(copies.at(-1), layer)
   assert.equal(layers.size, 1)
@@ -1447,6 +1411,68 @@ for (const [flight, expected] of [
   assert.deepEqual(frame, { span: 20, yaw: -3, pitch: 1 })
   assert.equal(layers.size, 0)
   assert(smooth(0.01) < 0.001 && smooth(0.99) > 0.999)
+  globalThis.document = original
+}
+
+// A view change with a fixed heading tracks the frozen snapshot.
+{
+  const original = globalThis.document
+  const layers = new Set(),
+    copies = []
+  const ctx = {
+    drawImage(source) {
+      copies.push(source)
+    },
+    translate() {},
+    scale() {},
+    setTransform() {},
+  }
+  globalThis.document = {
+    createElement: () => ({
+      style: { opacity: 1 },
+      getContext: () => ctx,
+      remove() {
+        layers.delete(this)
+      },
+    }),
+  }
+  const canvas = {
+    width: 900,
+    height: 600,
+    after(layer) {
+      layers.add(layer)
+    },
+  }
+  const fade = levelFade(canvas),
+    focus = V(),
+    target = V(10, 2, -4),
+    yaw = 0.8,
+    pitch = 0.6
+  fade.capture(() => {}, focus, 40, yaw, pitch)
+  let frame
+  for (let i = 0; i < 6; i++)
+    frame = fade.step(0.05, focus, target, 20, yaw, pitch)
+  const layer = [...layers][0],
+    dx = -focus.x,
+    dy = -focus.y,
+    dz = -focus.z,
+    right = dx * Math.cos(yaw) - dz * Math.sin(yaw),
+    up =
+      dy * Math.cos(pitch) -
+      dx * Math.sin(yaw) * Math.sin(pitch) -
+      dz * Math.cos(yaw) * Math.sin(pitch)
+  assert.equal(
+    layer.style.transform,
+    `translate(${(right * 600) / frame.span}px,${(-up * 600) / frame.span}px) scale(${40 / frame.span})`,
+  )
+  const transform = layer.style.transform
+  frame = fade.step(0.05, focus, target, 20, yaw + 0.1, pitch)
+  assert.equal(layer.style.transform, transform)
+  fade.capture(() => {}, focus, frame.span, yaw, pitch)
+  assert.equal(copies.at(-1), layer)
+  assert.equal(layers.size, 1)
+  while (fade.active) frame = fade.step(0.05, focus, target, 20, yaw, pitch)
+  assert.equal(layers.size, 0)
   globalThis.document = original
 }
 

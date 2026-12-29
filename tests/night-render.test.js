@@ -259,10 +259,13 @@ try {
     model.rotation.set(0, 0, 0)
     lane.rotation.x = -Math.PI / 2
     lane.material = new T.MeshStandardMaterial({ emissive: 0x808080 })
-    const pair = vehicleLights([model], [
-      [1, 1.19, 0],
-      [-1, 1.19, 0],
-    ])
+    const pair = vehicleLights(
+      [model],
+      [
+        [1, 1.19, 0],
+        [-1, 1.19, 0],
+      ],
+    )
     pair.attach(lane)
     const pairAt = (x) => {
       model.position.x = x
@@ -560,7 +563,7 @@ try {
       response,
       body:
         body +
-        '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]' +
+        '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]; window.mapTarget = () => [...target]' +
         `
 window.lightState = () => [
   sun.shadow.autoUpdate,
@@ -716,8 +719,8 @@ window.panPins = (dx) => {
     const time = getComputedStyle(document.querySelector('#time'))
     if (!parseFloat(time.paddingLeft)) throw Error('Time has no padding')
     if (
-      getComputedStyle(document.querySelector('#flight'), '::before').content !==
-      'none'
+      getComputedStyle(document.querySelector('#flight'), '::before')
+        .content !== 'none'
     )
       throw Error('Flight has a separator')
   })
@@ -792,7 +795,9 @@ window.panPins = (dx) => {
       const controls = document
         .querySelector('.aircontrols')
         .getBoundingClientRect()
-      const close = document.querySelector('#exitFlight').getBoundingClientRect()
+      const close = document
+        .querySelector('#exitFlight')
+        .getBoundingClientRect()
       return {
         panel: style('#airpanel'),
         controls: style('.aircontrols'),
@@ -844,12 +849,14 @@ window.panPins = (dx) => {
     await page.click('#exitFlight')
     await page.click('#north')
     const angles = await page.evaluate(() => window.cameraAngles())
+    const height = await page.evaluate(() => window.mapTarget()[1])
     for (const name of ['T2', 'Jewel', 'Crowne Plaza', 'Airfreight Centre']) {
       await page
         .locator('.label')
         .filter({ hasText: name })
         .evaluate((b) => b.click())
       assert.deepEqual(await page.evaluate(() => window.cameraAngles()), angles)
+      assert.equal(await page.evaluate(() => window.mapTarget()[1]), height)
     }
     await page.click('#home')
   }
@@ -958,9 +965,10 @@ window.panPins = (dx) => {
   await page.waitForFunction(() => !location.hash.includes('&t='))
   await page.click('#time')
   await page.click('#now')
-  await page.waitForFunction(() =>
-    document.querySelector('#play').getAttribute('aria-label') ===
-    'Pause simulation',
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#play').getAttribute('aria-label') ===
+      'Pause simulation',
   )
   await page
     .locator('#levels button')
@@ -1089,7 +1097,9 @@ window.panPins = (dx) => {
     await page.keyboard.press('Escape')
   }
   await page.click('#share')
-  await page.waitForFunction(() => !document.querySelector('#shareView').disabled)
+  await page.waitForFunction(
+    () => !document.querySelector('#shareView').disabled,
+  )
   assert.equal(await page.isChecked('#shareTime'), false)
   const plainView = await page.inputValue('#viewURL')
   assert.ok(plainView.endsWith('&level=l2'))
@@ -1106,9 +1116,57 @@ window.panPins = (dx) => {
   assert.ok(Number.isSafeInteger(sharedTime))
   await page.keyboard.press('Escape')
   await page.click('#share')
-  await page.waitForFunction(() => !document.querySelector('#shareView').disabled)
+  await page.waitForFunction(
+    () => !document.querySelector('#shareView').disabled,
+  )
   assert.equal(await page.isChecked('#shareTime'), false)
   await page.keyboard.press('Escape')
+  // The level fade must capture the complete outgoing frame, including
+  // exposed lower floors, rather than only the active decks.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto(
+    server.resolvedUrls.local[0] +
+      '#view=mlvpzqccm6dt1a02l2u2osl51ht7vdm&level=l1',
+  )
+  await page.waitForFunction(
+    () => document.querySelector('#levels .active')?.textContent === 'L1',
+    null,
+    { timeout: 60000 },
+  )
+  await page.waitForFunction(
+    () =>
+      ![...document.querySelectorAll('body > canvas')].some(
+        (c) => c.style.position === 'fixed' && Number(c.style.opacity) > 0,
+      ),
+    null,
+    { timeout: 10000 },
+  )
+  await page.locator('#levels button').getByText('L2', { exact: true }).click()
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('body > canvas')].some(
+        (c) => c.style.position === 'fixed' && Number(c.style.opacity) > 0,
+      ),
+    null,
+    { timeout: 10000 },
+  )
+  const snapshot = await page.evaluate(() => {
+    const layer = [...document.querySelectorAll('body > canvas')].find(
+      (c) => c.style.position === 'fixed' && Number(c.style.opacity) > 0,
+    )
+    if (!layer) return null
+    const data = layer
+      .getContext('2d')
+      .getImageData(0, 0, layer.width, layer.height).data
+    let opaque = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i] === 255) opaque++
+    return { coverage: opaque / (data.length / 4), width: layer.width }
+  })
+  assert(snapshot && snapshot.width === 1280)
+  assert(
+    snapshot.coverage > 0.99,
+    'Snapshot is not a full frame: ' + snapshot.coverage,
+  )
   console.log('Guide controls and wrapping checked at phone and desktop widths')
 } finally {
   await browser?.close()

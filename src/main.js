@@ -16,7 +16,7 @@ import {
   rotateGesture,
   tapZoom,
 } from './map-input.js'
-import { levelFade, drawOutgoingLevel } from './transition.js'
+import { levelFade } from './transition.js'
 import { vortexView } from './vortex.js'
 import { feed, mapClock, singaporeMinutes } from './clock.js'
 import { gateBoard } from './gates.js'
@@ -180,7 +180,7 @@ const labelList = [
     if (i < places.length) return visit(i)
     if (stop) return visitConnector(stop)
     slice('Roof')
-    target.set(-10, 2, -226)
+    target.set(-10, target.y, -226)
     zoom = outdoorSpan() / fit(102)
   }
   $('labels').append(b)
@@ -188,9 +188,8 @@ const labelList = [
 })
 function visitConnector(p) {
   slice('Roof')
-  target.set(p.x, 0.48, p.z)
+  target.set(p.x, target.y, p.z)
   yaw = p.yaw
-  pitch = p.pitch
   zoom = outdoorSpan() / fit(p.span)
 }
 const indoor = guide(
@@ -198,29 +197,26 @@ const indoor = guide(
     if (p.level === 'outdoors') return visitConnector(p)
     await slice(levelName(p.level))
     const { x, z } = markerPosition(p, world.decks[p.index])
-    target.set(x, world.y + 0.15, z)
+    target.set(x, target.y, z)
     zoom = outdoorSpan() / fit(p.kind === 'fun' ? 9 : 5.6)
-    pitch = 0.81
     if (p.kind === 'road') {
       yaw = 0.13
-      pitch = 1.12
       zoom = outdoorSpan() / fit(18)
     }
     if (p.kind === 'fun') {
       // Frame the face of each exhibit, clear of nearby walls and the tower.
       const views = [
-        [/Kinetic Rain/i, 0.24, 0.68, 5.8],
-        [/Heritage Zone/, -0.08, 0.34, 5.4],
-        [/Petalclouds/, 1.34, 0.57, 14],
-        [/Wonderfall/, -1.29, 0.47, 4.5],
-        [/Butterfly|Cactus Garden/i, 0.18, 0.92, 4.6],
-        [/Dreamscape|Enchanted Garden|Crystal Garden/, 0.38, 0.74, 5.2],
+        [/Kinetic Rain/i, 0.24, 5.8],
+        [/Heritage Zone/, -0.08, 5.4],
+        [/Petalclouds/, 1.34, 14],
+        [/Wonderfall/, -1.29, 4.5],
+        [/Butterfly|Cactus Garden/i, 0.18, 4.6],
+        [/Dreamscape|Enchanted Garden|Crystal Garden/, 0.38, 5.2],
       ]
       const view = views.find(([re]) => re.test(p.title))
       if (view) {
         yaw = view[1]
-        pitch = view[2]
-        zoom = outdoorSpan() / fit(view[3])
+        zoom = outdoorSpan() / fit(view[2])
         target.y += 0.46
         if (p.title === 'Heritage Zone') target.z = 168.31
         if (p.title === 'Petalclouds') target.z += 8.91
@@ -228,14 +224,13 @@ const indoor = guide(
     }
     if (/Vortex/.test(p.title)) {
       yaw = 0.92
-      pitch = 0.52
       target.y = vortexView(p.level).target
       zoom = outdoorSpan() / fit(8.3)
     }
     showLabels(true)
   },
   (x, z) => {
-    target.set(x, world.y, z)
+    target.set(x, target.y, z)
   },
 )
 const fade = levelFade(canvas)
@@ -272,15 +267,19 @@ async function slice(label) {
   }
   if (!reduced && !walking && span && world.cut !== label)
     fade.capture(
-      () => drawOutgoingLevel(scene, world, renderer, camera),
+      () =>
+        drawScene(
+          singaporeMinutes(simulation.timestamp),
+          true,
+          0,
+          simulation.speed,
+        ),
       focus,
       span,
       viewYaw ?? yaw,
       viewPitch ?? pitch,
     )
-  const lastHeight = world.y
   world.slice(label)
-  target.y += world.y - lastHeight
   refresh()
 }
 async function visit(i) {
@@ -290,7 +289,7 @@ async function visit(i) {
   const [, x, , z] = places[i]
   const m = world.decks[i]
   const center = m.contains(x, z) || i === 5 ? { x, z } : m.extent
-  target.set(center.x, m.group.position.y, center.z)
+  target.set(center.x, target.y, center.z)
   zoom = outdoorSpan() / fit(i === 5 ? 10 : i === 4 ? 19 : 34)
 }
 function showLabels(visible) {
@@ -333,10 +332,10 @@ for (const l of cuts) {
       // Keep the current heading. Frame the relevant hall for one-site levels.
       const m = world.decks.find((m) => m && levelName(m.level) === l)
       if (sites.length === 1) {
-        target.set(m.extent.x, world.y, m.extent.z)
+        target.set(m.extent.x, target.y, m.extent.z)
         zoom = outdoorSpan() / fit(Math.max(m.extent.w, m.extent.d) * 1.12)
       } else {
-        target.set(-4, world.y, -42)
+        target.set(-4, target.y, -42)
         zoom = outdoorSpan() / fit(116)
       }
     }

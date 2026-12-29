@@ -26,7 +26,6 @@ export const exhibits = [
     z: 54,
     span: 12,
     yaw: 0.67,
-    pitch: 0.89,
   },
   {
     title: 'Jurassic Mile',
@@ -35,7 +34,6 @@ export const exhibits = [
     z: rexZ,
     span: 2.55,
     yaw: 1.88,
-    pitch: 0.65,
     keywords: 'T. rex trex tyrannosaurus dinosaurs',
   },
 ]

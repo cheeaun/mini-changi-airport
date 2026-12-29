@@ -151,9 +151,9 @@ export function terrain(ground) {
     const edge = new T.Shape(path(edgePoints))
     edge.holes = holes.map((p) => new T.Path(path(p)))
     const bottom = holes.length ? heights.B3 - 0.21 : -0.95
-    extrude(new T.Shape(path(edgePoints)), 0x86aeb2, -6, bottom)
-    extrude(edge, 0xa1b6bc, bottom, -0.32)
-    extrude(edge, 0xc5ddc4, -0.32, -0.12)
+    extrude(new T.Shape(path(edgePoints)), 0x6d5740, -6, bottom)
+    extrude(edge, 0x8f7454, bottom, -0.32)
+    extrude(edge, 0xb39a78, -0.32, -0.12)
     extrude(edge, 0x95cc78, -0.12, 0)
     const layer = k.finish(false)
     if (level === 'B1' || level === 'B2') layer.add(basementRoads(level, holes))
