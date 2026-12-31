@@ -554,10 +554,17 @@ try {
   await page.route('**/src/main.js', async (route) => {
     await page.waitForSelector('body', { state: 'attached' })
     await page.waitForSelector('header', { state: 'attached' })
-    startup = await page.evaluate(() => [
-      getComputedStyle(document.body).backgroundColor,
-      getComputedStyle(document.querySelector('header')).visibility,
-    ])
+    startup = await page.evaluate(() => {
+      const loading = document.querySelector('#loading'),
+        style = getComputedStyle(loading)
+      return {
+        background: getComputedStyle(document.body).backgroundColor,
+        header: getComputedStyle(document.querySelector('header')).visibility,
+        loading: style.display,
+        loadingVisibility: style.visibility,
+        loadingText: loading.textContent.trim(),
+      }
+    })
     const response = await route.fetch()
     const body = await response.text()
     await route.fulfill({
@@ -590,8 +597,22 @@ window.panPins = (dx) => {
     waitUntil: 'domcontentloaded',
   })
   await page.waitForSelector('.label')
-  assert.deepEqual(startup, ['rgb(82, 99, 118)', 'hidden'])
+  assert.equal(startup.background, 'rgb(82, 99, 118)')
+  assert.equal(startup.header, 'hidden')
+  assert.notEqual(startup.loading, 'none')
+  assert.equal(startup.loadingVisibility, 'visible')
+  assert.match(startup.loadingText, /Loading/)
   await page.waitForSelector('html:not(.loading)')
+  const loadedTheme = await page.evaluate(() => ({
+    loading: getComputedStyle(document.querySelector('#loading')).display,
+    theme: document.querySelector('meta[name="theme-color"]')?.content,
+    body: getComputedStyle(document.body).backgroundColor,
+    html: getComputedStyle(document.documentElement).backgroundColor,
+  }))
+  assert.equal(loadedTheme.loading, 'none')
+  assert.match(loadedTheme.theme, /^#[0-9a-f]{6}$/i)
+  assert.notEqual(loadedTheme.body, 'rgba(0, 0, 0, 0)')
+  assert.notEqual(loadedTheme.html, 'rgba(0, 0, 0, 0)')
   const contrast = await page.evaluate(() => {
     const wasDark = document.body.classList.contains('dark')
     document.body.classList.add('dark')

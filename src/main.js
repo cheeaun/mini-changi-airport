@@ -118,6 +118,13 @@ const drawLower = cutaway(renderer, quality.coarse ? 1024 : 1800)
 const prepared = new WeakSet()
 const warmups = []
 const initialLight = sunlight(Date.now(), bearing)
+const themeColor = document.querySelector('meta[name="theme-color"]')
+function applyThemeColor(palette) {
+  if (document.documentElement.classList.contains('loading')) return
+  const color = '#' + palette.horizon.getHexString()
+  document.documentElement.style.backgroundColor = color
+  if (themeColor) themeColor.content = color
+}
 setSun(initialLight)
 sun.shadow.autoUpdate = initialLight.direct > 0
 // Start shader compilation once for each visible material.
@@ -1445,6 +1452,7 @@ function render(now) {
     }
     document.body.style.setProperty('--night', 1 - light.daylight)
     document.documentElement.classList.remove('loading')
+    applyThemeColor(palette)
     if (hours.matches(':popover-open')) markHour()
     $('time').innerHTML =
       String(Math.floor(clock / 60)).padStart(2, '0') +

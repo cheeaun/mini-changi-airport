@@ -6,13 +6,53 @@
       name="viewport"
       content="width=device-width, initial-scale=1, maximum-scale=1"
     />
+    <meta name="theme-color" content="#526376" />
     <style>
       html.loading,
       html.loading body {
         background: #526376;
       }
-      html.loading body > * {
+      html.loading body > :not(#loading) {
         visibility: hidden;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 16px;
+        background: #526376;
+        color: #fffdf3;
+        font:
+          700 14px/1.4 Lato,
+          Arial,
+          sans-serif;
+        letter-spacing: 0.2px;
+        text-align: center;
+      }
+      #loading::before {
+        content: '';
+        width: 28px;
+        height: 28px;
+        border: 3px solid #ffffff33;
+        border-top-color: #ffffff;
+        border-radius: 50%;
+        animation: loading-spin 0.9s linear infinite;
+      }
+      @keyframes loading-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loading::before {
+          animation: none;
+        }
+      }
+      html:not(.loading) #loading {
+        display: none;
       }
     </style>
     <title>Mini Changi Airport</title>
@@ -21,6 +61,7 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <div id="loading" role="status">Loading Mini Changi Airport</div>
     <div id="labels"></div>
     <header>
       <img id="logo" src="/icon.png" alt="" />

@@ -62,7 +62,8 @@ body {
   --glass: color-mix(in srgb, var(--panel) 93%, transparent);
   --sky: color-mix(in srgb, #f2fcff, #ffebb5 var(--warm));
   --horizon: color-mix(in srgb, #c4e3f5, #ffb867 var(--warm));
-  background: radial-gradient(
+  background-color: color-mix(in srgb, var(--horizon), #0d1c37 var(--dusk));
+  background-image: radial-gradient(
     ellipse at 48% 40%,
     color-mix(in srgb, var(--sky), #243c60 var(--dusk)),
     color-mix(in srgb, var(--horizon), #0d1c37 var(--dusk))
