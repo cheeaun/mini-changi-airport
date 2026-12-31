@@ -23,6 +23,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import carriers from '../data/airlines.json' with { type: 'json' }
 import { airline } from '../src/livery.js'
 import { levelFade, smooth } from '../src/transition.js'
+import { renderQuality } from '../src/quality.js'
 import { transit } from '../src/access.js'
 import { drives } from '../src/basement.js'
 import { feedClock, mapClock } from '../src/clock.js'
@@ -72,6 +73,20 @@ import { airport, places, landmark } from '../src/airport.js'
     packed += encoded.length
   }
   assert(packed < source * 0.6, 'Packed data is not small enough')
+}
+
+// Phones get a lower pixel ratio, no MSAA and a smaller shadow map.
+{
+  const desktop = renderQuality({ coarse: false, devicePixelRatio: 3 })
+  assert.equal(desktop.antialias, true)
+  assert.equal(desktop.pixelRatio, 2)
+  assert.equal(desktop.shadowSize, 2048)
+  const phone = renderQuality({ coarse: true, devicePixelRatio: 3 })
+  assert.equal(phone.antialias, false)
+  assert.equal(phone.pixelRatio, 1.5)
+  assert.equal(phone.shadowSize, 1024)
+  const lowDpr = renderQuality({ coarse: true, devicePixelRatio: 1 })
+  assert.equal(lowDpr.pixelRatio, 1)
 }
 
 // Search must work before the first visit to a floor. Keep its decoded

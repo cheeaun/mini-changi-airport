@@ -9,6 +9,10 @@
 * {
   box-sizing: border-box;
 }
+html,
+body {
+  height: 100%;
+}
 body {
   color-scheme: light;
   --base: white;
@@ -81,6 +85,10 @@ canvas {
 }
 canvas:active {
   cursor: grabbing;
+}
+#map {
+  position: fixed;
+  inset: 0;
 }
 [hidden] {
   display: none !important;

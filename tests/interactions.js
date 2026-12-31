@@ -267,6 +267,54 @@ try {
       await page.close()
     }
   }
+  // A coarse-pointer phone must not expand the layout viewport or buffer.
+  {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      screen: { width: 390, height: 844 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+    })
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.route(
+      /r\.jina\.ai|cors\.cheap|api\.microlink\.io|ca-appsync\.lz\.changiairport\.com/,
+      (r) => r.fulfill({ json: null, status: 503 }),
+    )
+    await page.goto(servers.get('dist').resolvedUrls.local[0])
+    await page.waitForFunction(
+      () => !document.documentElement.classList.contains('loading'),
+    )
+    const phone = await page.evaluate(() => {
+      const canvas = document.getElementById('map')
+      return {
+        width: innerWidth,
+        height: innerHeight,
+        canvasWidth: canvas.clientWidth,
+        canvasHeight: canvas.clientHeight,
+        bufferWidth: canvas.width,
+        bufferHeight: canvas.height,
+        scrollWidth: document.documentElement.scrollWidth,
+        coarse: matchMedia('(pointer: coarse)').matches,
+      }
+    })
+    if (
+      !phone.coarse ||
+      phone.width !== 390 ||
+      phone.height !== 844 ||
+      phone.canvasWidth !== 390 ||
+      phone.canvasHeight !== 844 ||
+      phone.bufferWidth !== 585 ||
+      phone.bufferHeight !== 1266 ||
+      phone.scrollWidth > 390
+    )
+      throw Error('Mobile canvas size is wrong: ' + JSON.stringify(phone))
+    if (errors.length) throw Error('Mobile page errors: ' + errors.join('\n'))
+    console.log('mobile canvas', JSON.stringify(phone))
+    await context.close()
+  }
 } finally {
   await browser.close()
   for (const server of servers.values()) await server.close()

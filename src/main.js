@@ -25,6 +25,7 @@ import { gateBoard } from './gates.js'
 import { atStation } from './skytrain.js'
 import { airspace } from './flights.js'
 import { cutaway } from './xray.js'
+import { renderQuality } from './quality.js'
 import { T, V, pi, cos, sin } from './kit.js'
 import { places, floorContext, landmark, bearing } from './airport.js'
 import { guide } from './guide.js'
@@ -58,15 +59,23 @@ function icon(key) {
 document
   .querySelectorAll('i')
   .forEach((e) => (e.innerHTML = icon(e.dataset.icon)))
+const quality = renderQuality({
+  coarse: matchMedia('(pointer: coarse)').matches,
+  devicePixelRatio,
+})
 const renderer = new T.WebGLRenderer({
-  antialias: true,
+  antialias: quality.antialias,
   alpha: true,
   stencil: true,
   reversedDepthBuffer: true,
 })
+renderer.setPixelRatio(quality.pixelRatio)
+// Size the canvas before it enters the page. Otherwise its default width can
+// expand the mobile layout viewport before the first resize.
+renderer.setSize(innerWidth, innerHeight)
 let canvas = renderer.domElement
+canvas.id = 'map'
 document.body.prepend(canvas)
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
 renderer.shadowMap.autoUpdate = false
@@ -87,7 +96,7 @@ scene.children.forEach((o) => {
   }
 })
 sun.castShadow = true
-sun.shadow.mapSize.set(2048, 2048)
+sun.shadow.mapSize.set(quality.shadowSize, quality.shadowSize)
 sun.shadow.bias = -0.00018
 sun.shadow.normalBias = 0.075
 sun.shadow.radius = 3.5
@@ -126,7 +135,6 @@ function prepareShaders(...groups) {
 }
 const building = buildCampus(prepareShaders)
 const world = await building
-renderer.setSize(innerWidth, innerHeight)
 scene.add(world.group, sun.target)
 world.field.updateShadow()
 const flags = new URLSearchParams(location.search)
@@ -153,6 +161,7 @@ let yaw,
   labels = true,
   lastView = '',
   shadowRadius = 0,
+  shadowDirty = false,
   revision = -1
 let homeToggle = null,
   overviewToggle = null,
@@ -1130,13 +1139,16 @@ window.onkeydown = (e) => {
 }
 window.onkeyup = (e) => keys.delete(e.key.toLowerCase())
 window.onblur = () => keys.clear()
+function fitRenderer() {
+  renderer.setSize(innerWidth, innerHeight)
+}
 let resizing = 0
 window.onresize = () => {
   fade.finish()
   if (resizing) return
   resizing = requestAnimationFrame(() => {
     resizing = 0
-    renderer.setSize(innerWidth, innerHeight)
+    fitRenderer()
   })
 }
 
@@ -1230,6 +1242,7 @@ function render(now) {
     requestAnimationFrame(render)
     return
   }
+  const input = viewInput
   let dt = T.MathUtils.clamp((now - before) * 0.001, 0, 0.1)
   viewInput = false
   before = now
@@ -1482,11 +1495,17 @@ function render(now) {
     11,
     Math.min(345, 2 ** Math.ceil(Math.log2(span * Math.max(1, aspect) * 0.8))),
   )
-  if (
-    shadowRadius !== r ||
-    shadowAt.distanceTo(focus) > r * 0.25 ||
-    renderer.shadowMap.needsUpdate
-  ) {
+  const busy =
+    !walking &&
+    (input || fade.active || zooming || !focus.equals(target))
+  const stale =
+    shadowRadius !== r || shadowAt.distanceTo(focus) > r * 0.25
+  // Keep the shadow map still during a gesture. Rebuild it when the view
+  // settles, or when a floor or light change asks for a new shadow pass.
+  if (busy) {
+    if (stale) shadowDirty = true
+  } else if (stale || shadowDirty || renderer.shadowMap.needsUpdate) {
+    shadowDirty = false
     shadowRadius = r
     shadowAt.copy(focus)
     sun.target.position.copy(focus)
