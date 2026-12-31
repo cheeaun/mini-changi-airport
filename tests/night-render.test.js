@@ -553,9 +553,11 @@ try {
   let startup
   await page.route('**/src/main.js', async (route) => {
     await page.waitForSelector('body', { state: 'attached' })
-    startup = await page.evaluate(
-      () => getComputedStyle(document.body).backgroundColor,
-    )
+    await page.waitForSelector('header', { state: 'attached' })
+    startup = await page.evaluate(() => [
+      getComputedStyle(document.body).backgroundColor,
+      getComputedStyle(document.querySelector('header')).visibility,
+    ])
     const response = await route.fetch()
     const body = await response.text()
     await route.fulfill({
@@ -588,7 +590,7 @@ window.panPins = (dx) => {
     waitUntil: 'domcontentloaded',
   })
   await page.waitForSelector('.label')
-  assert.equal(startup, 'rgb(82, 99, 118)')
+  assert.deepEqual(startup, ['rgb(82, 99, 118)', 'hidden'])
   await page.waitForSelector('html:not(.loading)')
   const contrast = await page.evaluate(() => {
     const wasDark = document.body.classList.contains('dark')
