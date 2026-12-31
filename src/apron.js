@@ -97,19 +97,30 @@ export function stand(base, ink, start, dir, s, occupied, id) {
       )
   base.merge(k, start.x, 0, start.z, Math.atan2(dir.x, dir.z))
 }
-export function bridge(k, root, tip) {
+export function bridge(k, root, tip, near = 0.56, ux, uz) {
   const a = V(root[0], 1.2, root[1]),
-    v = tip.clone().sub(a)
-  const n = Math.ceil(v.length() / 0.49),
-    yaw = Math.atan2(v.x, v.z)
-  for (let j = 0; j < n; j++) {
-    const p = a.clone().lerp(tip, j / n)
-    k.box(0xe0e9e9, p.x, p.y, p.z, 0.608, 0.6, 0.046, yaw)
-    if (j % 4 === 2) k.box(0xa6b9c1, p.x, 1.647, p.z, 0.45, 0.112, 0.57, yaw)
+    v = tip.clone().sub(a),
+    length = v.length(),
+    n = Math.ceil(length / 0.49),
+    dx = v.x / length,
+    dz = v.z / length
+  if (ux === undefined) {
+    ux = dz
+    uz = -dx
   }
-  k.cyl(lit(0x365772, 0xb9af9e), tip.x, 1.27, tip.z, 0.94, 0.36)
-  k.cyl(white, tip.x, 1.55, tip.z, 0.976, 0.22)
-  k.cyl(0xacbfc4, tip.x, 1.68, tip.z, 0.52, 0.078)
+  for (let j = 0; j < n; j++) {
+    const t = (j + 0.5) / n,
+      p = a.clone().lerp(tip, t),
+      width = near + 0.048,
+      along = t * length
+    k.shear(0xe0e9e9, p, ux, uz, width, 0.6, dx, dz, 0.046)
+    if (j % 4 === 2 && along > 0.285 && along < length - 0.285)
+      k.shear(0xa6b9c1, V(p.x, 1.647, p.z), ux, uz, 0.45, 0.112, dx, dz, 0.57)
+  }
+  const r = Math.max(0.22, near * 0.58)
+  k.cyl(lit(0x365772, 0xb9af9e), tip.x, 1.27, tip.z, r, 0.36)
+  k.cyl(white, tip.x, 1.55, tip.z, r + 0.036, 0.22)
+  k.cyl(0xacbfc4, tip.x, 1.68, tip.z, r * 0.55, 0.078)
 }
 
 // Stencil lettering at both approach ends.

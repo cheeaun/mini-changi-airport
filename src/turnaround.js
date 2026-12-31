@@ -1,5 +1,6 @@
 import { T, V, jet } from './kit.js'
 import map from '../data/geography.json' with { type: 'json' }
+import footprints from '../data/footprints.json' with { type: 'json' }
 
 // Project the end of the stand lead-in onto the nearest taxiway segment.
 // Reverse toward the line, swing the nose, then taxi along that segment.
@@ -33,6 +34,61 @@ function junction(end, heading) {
 }
 const clamp = (t) => Math.min(1, Math.max(0, t))
 const ease = (t) => t * t * (3 - 2 * t)
+function clearTerminals(pos, radius) {
+  let best = null
+  for (const points of footprints.terminals) {
+    let area = 0
+    for (let i = 0; i < points.length; i++) {
+      const [x1, z1] = points[i],
+        [x2, z2] = points[(i + 1) % points.length]
+      area += x1 * z2 - x2 * z1
+    }
+    let inside = false
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [ax, az] = points[j],
+        [bx, bz] = points[i]
+      if (
+        az > pos.z != bz > pos.z &&
+        pos.x < ((bx - ax) * (pos.z - az)) / (bz - az) + ax
+      )
+        inside = !inside
+    }
+    for (let i = 0; i < points.length; i++) {
+      const [ax, az] = points[i],
+        [bx, bz] = points[(i + 1) % points.length],
+        ex = bx - ax,
+        ez = bz - az,
+        length = ex * ex + ez * ez || 1,
+        t = clamp(((pos.x - ax) * ex + (pos.z - az) * ez) / length),
+        qx = ax + t * ex,
+        qz = az + t * ez,
+        d = Math.hypot(pos.x - qx, pos.z - qz)
+      if (
+        !best ||
+        (inside && !best.inside) ||
+        (inside === best.inside && d < best.d)
+      ) {
+        const len = Math.sqrt(length)
+        let nx = ez / len,
+          nz = -ex / len
+        if (area < 0) {
+          nx = -nx
+          nz = -nz
+        }
+        best = { inside, qx, qz, d, nx, nz }
+      }
+    }
+  }
+  if (!best) return
+  if (best.inside) {
+    pos.x = best.qx + best.nx * radius
+    pos.z = best.qz + best.nz * radius
+    return
+  }
+  if (best.d >= radius || best.d < 1e-6) return
+  pos.x = best.qx + ((pos.x - best.qx) / best.d) * radius
+  pos.z = best.qz + ((pos.z - best.qz) / best.d) * radius
+}
 export function turnaround(
   k,
   anim,
@@ -43,10 +99,11 @@ export function turnaround(
   size,
   color,
   reservations,
+  ref,
 ) {
   const plane = jet(color, false, true)
   k.group.add(plane)
-  const pose = turnaroundPose(plane, bridge, center, end, direction, size)
+  const pose = turnaroundPose(plane, bridge, center, end, direction, size, ref)
   const phase = reserve(reservations, plane, pose, center)
   let parked = false
   anim.push((t) => {
@@ -65,7 +122,15 @@ export function turnaround(
   return plane
 }
 
-export function turnaroundPose(plane, bridge, center, end, direction, size) {
+export function turnaroundPose(
+  plane,
+  bridge,
+  center,
+  end,
+  direction,
+  size,
+  ref,
+) {
   const join = junction(end, direction)
   const yaw = Math.atan2(-direction.x, -direction.z)
   const angle = join ? Math.atan2(join.axis.x, join.axis.z) - yaw : 0
@@ -92,6 +157,8 @@ export function turnaroundPose(plane, bridge, center, end, direction, size) {
         Math.min(5, join.limit) * ease(taxi),
       )
     }
+    if (ref === 'F50' && trip > 9 && trip < 172)
+      clearTerminals(plane.position, size * 6.95)
     plane.userData.elapsed = elapsed
     plane.rotation.y = yaw + turn * swing
     plane.scale.setScalar(size)

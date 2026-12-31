@@ -3,7 +3,7 @@ import { drives } from './basement.js'
 import { nearKerb } from './frontage.js'
 import { nearConnector } from './connector.js'
 import { onRoad } from './roads.js'
-import { Kit, white, glass, pi, cos, sin } from './kit.js'
+import { Kit, shine, white, glass, pi, cos, sin } from './kit.js'
 import map from '../data/geography.json' with { type: 'json' }
 import data from '../data/details.json' with { type: 'json' }
 
@@ -43,7 +43,7 @@ export function solar(k, i) {
     } else {
       bay.box(0xb6c9cb, 0, 0.036, 0, w, 0.07, d)
       bay.box(
-        j % 7 === 0 ? 0x65abc7 : j % 3 === 0 ? 0x385373 : 0x455e7c,
+        shine(j % 7 === 0 ? 0x65abc7 : j % 3 === 0 ? 0x385373 : 0x455e7c),
         0,
         0.078,
         0,
@@ -151,8 +151,8 @@ export function streetTrees() {
       wall.bottom + reach,
     )
   function add(x, z, scale, kind) {
-    // Palm fronds extend .11 + .38 + .51 from the trunk. The second
-    // cluster on a broadleaf is offset by .18, .21 times its scale.
+    // Palm fronds extend .11 + .38 + .51 from the trunk. A broadleaf
+    // crown is 1.65 times its scale across.
     const extent = kind === 'palm' ? 1 : 0.825
     let radius = scale * extent
     for (const wall of wallGrid.at(x, z)) {
@@ -195,16 +195,6 @@ export function streetTrees() {
 export function drawTree(k, { x, z, scale: s, kind }) {
   if (kind === 'palm') return palm(k, x, 0.035, z, s)
   k.tree(x, kind === 'single' ? 0.06 : 0.04, z, s)
-  if (kind !== 'single')
-    k.ball(
-      kind === 'light' ? 0x24935b : 0x62b749,
-      x + 0.18 * s,
-      0.74 * s,
-      z + 0.21 * s,
-      s,
-      s * 0.9,
-      s,
-    )
 }
 export function plant(k, crowns, roofAt) {
   for (const tree of crowns) drawTree(k, tree)

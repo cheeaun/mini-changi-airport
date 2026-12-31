@@ -49,6 +49,8 @@ const tints = new Map()
 // A field is visible only when its glow can be seen. Track every field so
 // a change of daylight does not need a full scene traversal.
 export const lightMaterials = new Set()
+// Glossy surfaces sample a small sky reflection. Scale it with daylight.
+export const glossMaterials = new Set()
 function tint(value) {
   if (typeof value !== 'number' && typeof value !== 'string')
     return new T.Color(value)
@@ -175,6 +177,8 @@ export function setSun(light) {
   shade.value = Math.sqrt(light.direct) * (0.16 + 0.38 * golden.value)
   night.value = light.night
   for (const material of lightMaterials) material.visible = night.value > 0
+  for (const material of glossMaterials)
+    material.envMapIntensity = 0.08 + 0.9 * light.daylight
   solar.direction.copy(light.direction)
   solar.direct = light.direct
 }

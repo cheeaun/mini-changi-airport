@@ -10,9 +10,11 @@ import {
   lightField,
   facadeGlow,
   facetLighting,
+  glossMaterials,
   solar,
 } from './lighting.js'
 import frontages from '../data/frontages.json' with { type: 'json' }
+import bridgeData from '../data/bridges.json' with { type: 'json' }
 import { heights as grade } from './grade.js'
 import { rainVortex, vortexRim } from './vortex.js'
 import { kerbs } from './kerbs.js'
@@ -44,7 +46,7 @@ import {
   jewelWall,
   jewelLink,
 } from './architecture.js'
-import outlines from '../data/excavations.json' with { type: 'json' }
+import footprints from '../data/footprints.json' with { type: 'json' }
 import {
   T,
   Kit,
@@ -94,7 +96,7 @@ export function landmark(floor) {
         ? ((p.x - x) / 10.6) ** 2 + ((p.z - z) / 8) ** 2 < 1
         : i === 5
           ? Math.abs(p.x - x) < 2.8 && Math.abs(p.z - z) < 5.7
-          : contains(i === 0 ? outlines.t1 : map.terminals[i], p.x, p.z)
+          : contains(footprints.terminals[i], p.x, p.z)
     )
       return i
   }
@@ -125,8 +127,187 @@ function polygon(k, points, c, y, h) {
   g.rotateX(-pi / 2)
   k.put(g, c, 0, y, 0, 1, 1, 1)
 }
+function mapDoor(k, root, tangent, width) {
+  const [tx, tz] = tangent,
+    nx = tz,
+    nz = -tx,
+    w = Math.max(0.32, width),
+    jamb = at(root, grade.L2 + 0.212).add(V(nx * 0.035, 0, nz * 0.035)),
+    yaw = Math.atan2(nx, nz)
+  k.box(0x386380, jamb.x, jamb.y, jamb.z, w, 0.425, 0.127, yaw)
+  k.box(
+    lit(0x9ac8cd, 0xdfd7c2),
+    jamb.x,
+    jamb.y,
+    jamb.z,
+    Math.max(0.2, w - 0.08),
+    0.37,
+    0.14,
+    yaw,
+  )
+  k.box(white, jamb.x, jamb.y + 0.214, jamb.z, w + 0.06, 0.052, 0.166, yaw)
+  k.box(0x34546e, jamb.x, jamb.y, jamb.z, 0.018, 0.376, 0.154, yaw)
+  k.box(0xf1ce7f, jamb.x, grade.L2 + 0.011, jamb.z, w, 0.02, 0.26, yaw)
+}
+function quadPrism(quad, y0, y1) {
+  const cx = quad.reduce((sum, q) => sum + q[0], 0) / 4,
+    cz = quad.reduce((sum, q) => sum + q[1], 0) / 4,
+    cy = (y0 + y1) / 2
+  const bottom = quad.map(([x, z]) => [x, y0, z]),
+    top = quad.map(([x, z]) => [x, y1, z]),
+    faces = [
+      bottom,
+      top,
+      [bottom[0], bottom[1], top[1], top[0]],
+      [bottom[1], bottom[2], top[2], top[1]],
+      [bottom[2], bottom[3], top[3], top[2]],
+      [bottom[3], bottom[0], top[0], top[3]],
+    ],
+    positions = []
+  for (let face of faces) {
+    const [a, b, c, d] = face,
+      nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+      ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+      nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+      fx = (a[0] + b[0] + c[0] + d[0]) / 4 - cx,
+      fy = (a[1] + b[1] + c[1] + d[1]) / 4 - cy,
+      fz = (a[2] + b[2] + c[2] + d[2]) / 4 - cz
+    if (nx * fx + ny * fy + nz * fz < 0) face = [a, d, c, b]
+    for (const index of [0, 1, 2, 0, 2, 3])
+      positions.push(
+        ...(index === 0 || index === 2 ? face[index] : face[index]),
+      )
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geometry.computeVertexNormals()
+  return geometry
+}
+function mergeGeometry(list) {
+  const positions = []
+  for (const geometry of list)
+    positions.push(...geometry.attributes.position.array)
+  if (!positions.length) return null
+  const merged = new T.BufferGeometry()
+  merged.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  merged.computeVertexNormals()
+  return merged
+}
 function eachSegment(points, fn) {
   for (let i = 1; i < points.length; i++) fn(points[i - 1], points[i], i)
+}
+const gateLane = 0.56,
+  gateRoof = 0.65
+// Roofs, facades and the L2 floor use the same Changi map floor plates.
+export const terminalFootprints = footprints.terminals
+export function nearestTerminal(x, z) {
+  let best = Infinity,
+    index = 0
+  for (const [i, points] of terminalFootprints.entries())
+    for (let j = 0; j < points.length; j++) {
+      const [a, b] = points[j],
+        [u, v] = points[(j + 1) % points.length]
+      const t = T.MathUtils.clamp(
+        ((x - a) * (u - a) + (z - b) * (v - b)) /
+          ((u - a) ** 2 + (v - b) ** 2 || 1),
+        0,
+        1,
+      )
+      const d = (x - a - t * (u - a)) ** 2 + (z - b - t * (v - b)) ** 2
+      if (d < best) {
+        index = i
+        best = d
+      }
+    }
+  return index
+}
+// Nearest wall point and tangent. Use the wall side, not the bridge axis.
+function nearestWall(points, [x, z]) {
+  let best = Infinity,
+    qx = 0,
+    qz = 0,
+    ux = 1,
+    uz = 0
+  for (let i = 0; i < points.length; i++) {
+    const [ax, az] = points[i],
+      [bx, bz] = points[(i + 1) % points.length],
+      ex = bx - ax,
+      ez = bz - az,
+      len = Math.hypot(ex, ez) || 1,
+      t = T.MathUtils.clamp(((x - ax) * ex + (z - az) * ez) / len ** 2, 0, 1),
+      px = ax + t * ex,
+      pz = az + t * ez,
+      d = (x - px) ** 2 + (z - pz) ** 2
+    if (d < best) {
+      best = d
+      qx = px
+      qz = pz
+      ux = ex / len
+      uz = ez / len
+    }
+  }
+  return { qx, qz, ux, uz, distance: Math.sqrt(best) }
+}
+// Match each gate prefix to the terminal floor that supplies its threshold.
+export function gateHall(ref) {
+  const c = ref[0]
+  return c === 'G'
+    ? 3
+    : c === 'A' || c === 'B'
+      ? 2
+      : c === 'C' || c === 'D'
+        ? 0
+        : 1
+}
+// The doorway follows the mapped L2 floor edge, not the simplified roof edge.
+export function gatePortal(ref, threshold, outward) {
+  const [, , ux, uz] = layout.gates[ref]
+  let nx = uz,
+    nz = -ux
+  if (nx * outward.x + nz * outward.z < 0) {
+    nx = -nx
+    nz = -nz
+  }
+  return {
+    nx,
+    nz,
+    yaw: Math.atan2(nx, nz),
+    wall: { qx: threshold[0], qz: threshold[1], ux, uz, distance: 0 },
+  }
+}
+// Some gate thresholds sit beyond the simplified exterior over mapped floor.
+// Extend the bridge throat to the facade at bridge height. The shell compresses
+// this throat in floor cutaways, so the L2 doorway stays on the floor edge.
+export function gateThroat(points, threshold) {
+  if (contains(points, threshold[0], threshold[1])) return null
+  const wall = nearestWall(points, threshold)
+  if (wall.distance < 0.02) return null
+  const [gx, gz] = threshold,
+    dx = gx - wall.qx,
+    dz = gz - wall.qz,
+    distance = Math.hypot(dx, dz),
+    nx = dx / distance,
+    nz = dz / distance,
+    start = -0.15,
+    end = distance + 0.16,
+    mid = (start + end) / 2
+  let ux = threshold[2],
+    uz = threshold[3]
+  if (ux * nz - uz * nx < 0) {
+    ux = -ux
+    uz = -uz
+  }
+  return {
+    x: wall.qx + nx * mid,
+    z: wall.qz + nz * mid,
+    ux,
+    uz,
+    nx,
+    nz,
+    w: gateRoof,
+    body: gateLane,
+    d: end - start,
+  }
 }
 
 // Runway strips are a few millimetres above the taxiway ribbons where they
@@ -721,26 +902,6 @@ function terminalPortals(group, i) {
   }
   group.add(k.finish())
 }
-// Recess the L1 facade along the covered walk. The full upper floors
-// continue over the passage to the coach bays and the arrivals doors.
-function t2PublicFront(face) {
-  const first = face.findIndex(([x, z]) => x === 8.71 && z === 11.03)
-  const last = face.findIndex(([x, z]) => x === 13.84 && z === 15.9741)
-  if (first < 0 || last <= first) return face
-  return [
-    ...face.slice(0, first + 1),
-    [8.94, 11.033],
-    [8.94, 10.22],
-    [9.56, 10.22],
-    [9.56, 11.04],
-    [12.87, 11.08],
-    [12.77, 13.04],
-    [13.96, 13.04],
-    [13.96, 15.9741],
-    ...face.slice(last),
-  ]
-}
-
 function t2Entrances(k) {
   const labels = shopSigns(k, [])
   const ink = 0x203b4a
@@ -772,28 +933,51 @@ function t2Entrances(k) {
 }
 
 function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
-  for (let [i, p] of map.terminals.entries()) {
+  for (const [i, p] of terminalFootprints.entries()) {
     const k = new Kit()
-    if (!i) p = outlines.t1
-    // The mapped T3 footprint includes the overhanging drop-off roof.
-    // Set the glazing back to the L1/L2 door line behind the carriageway.
-    if (i === 2)
-      p = p.map(([x, z]) =>
-        x > -11 && z >= -21 && z <= 10 ? [-12.32, z] : [x, z],
-      )
     const skin = new Kit()
+    const doorLanes =
+      i < 3
+        ? (bridgeData[['t1.l2', 't2.l2', 't3.l2'][i]] || []).map((item) => {
+            const [tx, tz] = item.tangent
+            return {
+              x: item.root[0],
+              z: item.root[1],
+              tx,
+              tz,
+              nx: -tz,
+              nz: tx,
+              half: 0.36 / 2 + 0.12,
+            }
+          })
+        : []
+    const doorClear = (x, z) =>
+      !doorLanes.some((door) => {
+        const dx = x - door.x,
+          dz = z - door.z
+        return (
+          Math.abs(dx * door.tx + dz * door.tz) < door.half &&
+          Math.abs(dx * door.nx + dz * door.nz) < 0.9
+        )
+      })
     // The upper roof spans drives and loading bays. Only extrude the
     // storeys below the lintel over the solid pieces beside the road.
-    for (const [face] of frontages.terminals[i]) {
-      const lower = i === 1 ? t2PublicFront(face) : face
-      if (lower !== face) {
-        polygon(skin, lower, glass, 0.06, 0.74)
+    if (i === 1) {
+      for (const [face] of frontages.public[1]) {
+        polygon(skin, face, glass, 0.06, 0.74)
+        polygon(k, face, 0xd9e5df, 0.18, 0.08)
+      }
+      for (const [face] of frontages.terminals[1]) {
         polygon(skin, face, glass, 0.8, 1.6)
-        t2Entrances(k)
-      } else polygon(skin, face, glass, 0.06, 2.34)
-      polygon(k, lower, 0xd9e5df, 0.18, 0.08)
-      polygon(k, face, white, 1.14, 0.15)
-    }
+        polygon(k, face, white, 1.14, 0.15)
+      }
+      t2Entrances(k)
+    } else
+      for (const [face] of frontages.terminals[i]) {
+        polygon(skin, face, glass, 0.06, 2.34)
+        polygon(k, face, 0xd9e5df, 0.18, 0.08)
+        polygon(k, face, white, 1.14, 0.15)
+      }
     panes(k, skin)
     polygon(k, p, 0xe6edf1, 2.4, 0.32)
     eachSegment([...p, p[0]], (a, b) => {
@@ -803,11 +987,111 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         let q = at(a, 1.3).lerp(at(b, 1.3), n / len)
         if (
           !onRoad(q.x, q.z, undefined, undefined, 0.105) &&
-          !nearConnector(q.x, q.z, 0.14)
+          !nearConnector(q.x, q.z, 0.14) &&
+          doorClear(q.x, q.z)
         )
           k.box(0xbcd3de, q.x, q.y, q.z, 0.18, 2.58, 0.18)
       }
     })
+    // Connect mapped bridge doors to the simplified terminal wall with a
+    // bridge-height throat. The shell compresses in floor cutaways.
+    if (i < 3)
+      for (const list of Object.values(bridgeData))
+        for (const item of list) {
+          if (nearestTerminal(item.root[0], item.root[1]) !== i) continue
+          if (contains(p, item.root[0], item.root[1])) continue
+          const wall = nearestWall(p, item.root)
+          if (wall.distance < 0.02) continue
+          const dx = item.root[0] - wall.qx,
+            dz = item.root[1] - wall.qz,
+            distance = Math.hypot(dx, dz),
+            nx = dx / distance,
+            nz = dz / distance,
+            start = -0.15,
+            end = distance + 0.12,
+            mid = (start + end) / 2,
+            x = wall.qx + nx * mid,
+            z = wall.qz + nz * mid
+          let ux = item.tangent[0],
+            uz = item.tangent[1]
+          if (ux * nz - uz * nx < 0) {
+            ux = -ux
+            uz = -uz
+          }
+          const ax = item.tip[0] - item.root[0],
+            az = item.tip[1] - item.root[1],
+            length = Math.hypot(ax, az) || 1,
+            cross = Math.max(
+              0.35,
+              Math.abs(ux * (az / length) - uz * (ax / length)),
+            ),
+            lane = Math.max(0.22, item.width),
+            perp = lane * cross,
+            height = Math.max(0.36, perp * 1.07)
+          k.shear(
+            lit(glass, 0xc4b9a6),
+            V(x, 0.9 + height / 2, z),
+            ux,
+            uz,
+            lane,
+            height,
+            nx,
+            nz,
+            end - start,
+          )
+          k.shear(
+            white,
+            V(x, 0.9 + height + 0.065, z),
+            ux,
+            uz,
+            lane + 0.06 / cross,
+            0.13,
+            nx,
+            nz,
+            end - start,
+          )
+        }
+    // Cover T4 gate thresholds that extend beyond the simplified footprint.
+    // The shell compresses in floor cutaways, so the bridge throat stays clear.
+    const covered = []
+    for (const entry of map.stands) {
+      const [[root], ref] = entry
+      if (i !== 3 || !/^[A-Z]/.test(ref)) continue
+      if (nearestTerminal(root[0], root[1]) !== i) continue
+      const threshold = layout.gates[ref]
+      if (!threshold) continue
+      if (
+        covered.some(
+          ([x, z]) => Math.hypot(x - threshold[0], z - threshold[1]) < 0.05,
+        )
+      )
+        continue
+      covered.push(threshold)
+      const throat = gateThroat(p, threshold)
+      if (!throat) continue
+      k.shear(
+        lit(glass, 0xc4b9a6),
+        V(throat.x, 1.2, throat.z),
+        throat.ux,
+        throat.uz,
+        throat.body,
+        0.6,
+        throat.nx,
+        throat.nz,
+        throat.d,
+      )
+      k.shear(
+        white,
+        V(throat.x, 1.55, throat.z),
+        throat.ux,
+        throat.uz,
+        throat.w,
+        0.13,
+        throat.nx,
+        throat.nz,
+        throat.d,
+      )
+    }
     // The roof modules sit over the main check-in halls. Piers follow the whole footprint.
     let [, x, , z] = places[i],
       [width, depth] = [
@@ -916,28 +1200,156 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
   for (const kit of new Set(annexes.values())) kit.finish()
   const k = base
   // Jet bridges stay attached to departures when cutting the roof away.
-  const connectors = map.terminals.map(() => new Kit())
-  function nearestHall([x, z]) {
-    let best = Infinity,
-      index
-    for (const [i, points] of map.terminals.entries()) {
-      for (let j = 0; j < points.length; j++) {
-        const [a, b] = points[j],
-          [u, v] = points[(j + 1) % points.length]
-        const t = T.MathUtils.clamp(
-          ((x - a) * (u - a) + (z - b) * (v - b)) /
-            ((u - a) ** 2 + (v - b) ** 2 || 1),
-          0,
-          1,
+  const connectors = map.terminals.map(() => new Kit()),
+    doorShells = map.terminals.map(() => ({ glass: [], roof: [] }))
+  const mapSets = [
+    bridgeData['t1.l2'],
+    bridgeData['t2.l2'],
+    bridgeData['t3.l2'],
+  ]
+  for (let hall = 0; hall < 3; hall++) {
+    const list = mapSets[hall],
+      link = connectors[hall]
+    if (!list?.length) continue
+    const doors = []
+    for (const item of list) {
+      if (
+        !doors.some(
+          ([x, z]) => Math.hypot(x - item.root[0], z - item.root[1]) < 0.05,
         )
-        const d = (x - a - t * (u - a)) ** 2 + (z - b - t * (v - b)) ** 2
-        if (d < best) {
-          index = i
-          best = d
+      ) {
+        doors.push(item.root)
+        mapDoor(link, item.root, item.tangent, item.width)
+      }
+      const [hx, hz] = item.tip,
+        ax = item.tip[0] - item.root[0],
+        az = item.tip[1] - item.root[1],
+        length = Math.hypot(ax, az) || 1,
+        dx = ax / length,
+        dz = az / length
+      let tx = item.tangent[0],
+        tz = item.tangent[1]
+      if (tx * dz - tz * dx < 0) {
+        tx = -tx
+        tz = -tz
+      }
+      const cross = Math.max(0.35, Math.abs(tx * dz - tz * dx)),
+        lane = Math.max(0.22, item.width),
+        perp = lane * cross,
+        height = Math.max(0.36, perp * 1.07),
+        r = Math.max(0.22, perp * 0.58),
+        bodyY = 0.9 + height / 2,
+        roofY = 0.9 + height + 0.065,
+        top = 0.9 + height,
+        roofWidth = lane + 0.06 / cross,
+        px = dz,
+        pz = -dx,
+        neck = Math.min(0.36, length * 0.22),
+        jointX = item.root[0] + ax * (neck / length),
+        jointZ = item.root[1] + az * (neck / length),
+        nearGlass = lane / 2,
+        farGlass = perp / 2,
+        nearRoof = roofWidth / 2,
+        farRoof = (perp + 0.06) / 2
+      doorShells[hall].glass.push(
+        quadPrism(
+          [
+            [item.root[0] + tx * nearGlass, item.root[1] + tz * nearGlass],
+            [jointX + px * farGlass, jointZ + pz * farGlass],
+            [jointX - px * farGlass, jointZ - pz * farGlass],
+            [item.root[0] - tx * nearGlass, item.root[1] - tz * nearGlass],
+          ],
+          bodyY - height / 2,
+          bodyY + height / 2,
+        ),
+      )
+      doorShells[hall].roof.push(
+        quadPrism(
+          [
+            [item.root[0] + tx * nearRoof, item.root[1] + tz * nearRoof],
+            [jointX + px * farRoof, jointZ + pz * farRoof],
+            [jointX - px * farRoof, jointZ - pz * farRoof],
+            [item.root[0] - tx * nearRoof, item.root[1] - tz * nearRoof],
+          ],
+          roofY - 0.065,
+          roofY + 0.065,
+        ),
+      )
+      link.deck(
+        lit(glass, 0xc4b9a6),
+        V(jointX, bodyY, jointZ),
+        V(hx, bodyY, hz),
+        px,
+        pz,
+        perp,
+        height,
+      )
+      link.deck(
+        white,
+        V(jointX, roofY, jointZ),
+        V(hx, roofY, hz),
+        px,
+        pz,
+        perp + 0.06,
+        0.13,
+      )
+      link.cyl(
+        lit(0x365772, 0xb9af9e),
+        hx,
+        0.9 + height * 0.62,
+        hz,
+        r,
+        height * 0.6,
+      )
+      link.cyl(white, hx, top + height * 0.083, hz, r + 0.036, height * 0.36)
+      link.cyl(0xacbfc4, hx, top + height * 0.3, hz, r * 0.55, height * 0.13)
+      link.cyl(
+        white,
+        hx,
+        (top + 0.06) / 2,
+        hz,
+        Math.max(0.14, r * 0.95),
+        top + 0.06,
+      )
+      if (length - neck > 0.3) {
+        const ribs = Math.max(1, Math.ceil((length - neck) / 0.49)),
+          trim = perp + 0.048,
+          sky = Math.min(
+            (perp + 0.06) * 0.85,
+            Math.min(0.45, Math.max(0.24, perp * 0.65)),
+          ),
+          depth = Math.min(0.57, (length - neck) * 0.3)
+        for (let j = 0; j < ribs; j++) {
+          const t = neck + ((j + 0.5) / ribs) * (length - neck),
+            p = V(
+              item.root[0] + ax * (t / length),
+              bodyY,
+              item.root[1] + az * (t / length),
+            )
+          link.shear(0xe0e9e9, p, px, pz, trim, height, dx, dz, 0.046)
+          if (j % 4 === 2 && t > depth / 2 && t < length - depth / 2)
+            link.shear(
+              0xa6b9c1,
+              V(p.x, roofY + 0.097, p.z),
+              px,
+              pz,
+              sky,
+              0.112,
+              dx,
+              dz,
+              depth,
+            )
         }
       }
     }
-    return connectors[index]
+  }
+  for (let hall = 0; hall < 3; hall++) {
+    const link = connectors[hall],
+      shells = doorShells[hall]
+    const glassMesh = mergeGeometry(shells.glass)
+    if (glassMesh) link.matrix(glassMesh, lit(glass, 0xc4b9a6), new T.Matrix4())
+    const roofMesh = mergeGeometry(shells.roof)
+    if (roofMesh) link.matrix(roofMesh, white, new T.Matrix4())
   }
   const ink = new Kit()
   // L/R positions occupy the same pavement as their parent stand. The
@@ -948,14 +1360,106 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
     if (!families.has(base)) families.set(base, [])
     families.get(base).push(at(a, 0.108))
   }
+  const bridgeMap = new Map(),
+    rawBaseTips = new Map()
+  for (const entry of map.stands) {
+    const [[, a], ref] = entry
+    if (!/^[A-Z]/.test(ref)) continue
+    const hall = gateHall(ref)
+    if (hall > 2) continue
+    const base = ref.replace(/[LR]$/, '')
+    if (rawBaseTips.has(base)) continue
+    const { start, direction, size } = standPose(entry)
+    const raw = start
+      .clone()
+      .addScaledVector(direction, size * 2.1)
+      .addScaledVector(V(-direction.z, 0, direction.x), 0.62 + size * 1.53)
+    const family = families.get(base)
+    if (family.length > 1) {
+      const setback = Math.max(
+        ...family.map((p) => raw.clone().sub(p).dot(direction)),
+      )
+      raw.addScaledVector(direction, -setback)
+    }
+    rawBaseTips.set(base, { hall, x: raw.x, z: raw.z })
+  }
+  const cutoff = 4.5
+  for (let hall = 0; hall < 3; hall++) {
+    const list = mapSets[hall],
+      bases = [...rawBaseTips]
+        .filter(([, point]) => point.hall === hall)
+        .map(([base]) => base),
+      choices = bases.map((base) => {
+        const point = rawBaseTips.get(base)
+        return {
+          base,
+          options: list
+            .map((item, i) => ({
+              i,
+              d: Math.hypot(item.tip[0] - point.x, item.tip[1] - point.z),
+            }))
+            .sort((a, b) => a.d - b.d),
+        }
+      }),
+      assigned = new Map(bases.map((base, i) => [base, choices[i].options[0]]))
+    for (let guard = 0; guard < 200; guard++) {
+      const used = new Set(
+          [...assigned.values()].filter(Boolean).map((option) => option.i),
+        ),
+        byBridge = new Map()
+      for (const [base, option] of assigned) {
+        if (!option) continue
+        if (!byBridge.has(option.i)) byBridge.set(option.i, [])
+        byBridge.get(option.i).push(base)
+      }
+      const duplicate = [...byBridge].find(([, group]) => group.length > 1)
+      if (!duplicate) break
+      const [index, group] = duplicate
+      let mover = null,
+        destination = null
+      for (const base of group) {
+        const option = choices
+          .find((choice) => choice.base === base)
+          .options.find(
+            (candidate) => !used.has(candidate.i) && candidate.d <= cutoff,
+          )
+        if (option && (!destination || option.d < destination.d)) {
+          mover = base
+          destination = option
+        }
+      }
+      if (mover) assigned.set(mover, destination)
+      else {
+        group.sort(
+          (a, b) =>
+            choices
+              .find((choice) => choice.base === a)
+              .options.find((option) => option.i === index).d -
+            choices
+              .find((choice) => choice.base === b)
+              .options.find((option) => option.i === index).d,
+        )
+        for (const base of group.slice(1)) assigned.set(base, null)
+      }
+    }
+    for (const [base, option] of assigned)
+      bridgeMap.set(base, option ? list[option.i] : null)
+  }
   const parked = [],
-    reservations = []
+    reservations = [],
+    entrances = []
   for (const entry of map.stands) {
     let [[root], ref] = entry
     const { start, end, size, direction, center } = standPose(entry)
     ink.stroke(paint, start, end, 0.097)
     const family = families.get(ref.replace(/[LR]$/, ''))
-    let tip, door, side, link
+    let tip,
+      door,
+      side,
+      link,
+      mapped = false,
+      oldTip = null,
+      mapItem = null
     if (/^[A-Z]/.test(ref)) {
       // The rotunda sits clear of the nose. Its sliding walkway
       // approaches the forward port door from the side of the aircraft.
@@ -976,53 +1480,143 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         tip.addScaledVector(direction, -setback)
       }
       tip.y = 1.17
-      link = nearestHall(root)
+      const hall = gateHall(ref)
+      link = connectors[hall]
+      const mapSet = mapSets[hall],
+        baseRef = ref.replace(/[LR]$/, '')
+      if (mapSet?.length) {
+        mapItem = bridgeMap.get(baseRef) || null
+        mapped = Boolean(mapItem)
+      }
       // Terminate on the passenger plan, whose edge can be over ten
       // metres away from the simplified apron stand anchor.
       const threshold = layout.gates[ref]
       if (threshold) {
-        root = threshold
+        root = [threshold[0], threshold[1]]
         // When a diagonal lead-in faces its own hall, keep the fixed
         // section ahead of the nose. Let the articulated arm span the rest.
         if (at(root, 0).sub(start).dot(direction) > 0)
           tip.addScaledVector(direction, -size * 2.1)
-        const delta = tip.clone().sub(at(root, tip.y)).normalize()
-        const jamb = at(root, grade.L2 + 0.212).addScaledVector(delta, 0.035)
-        const yaw = Math.atan2(delta.x, delta.z)
-        link.box(0x386380, jamb.x, jamb.y, jamb.z, 0.59, 0.425, 0.127, yaw)
-        link.box(
-          lit(0x9ac8cd, 0xdfd7c2),
-          jamb.x,
-          jamb.y,
-          jamb.z,
-          0.51,
-          0.37,
-          0.14,
-          yaw,
+      }
+      if (mapped) {
+        oldTip = tip.clone()
+        const gap = Math.hypot(
+          mapItem.tip[0] - oldTip.x,
+          mapItem.tip[1] - oldTip.z,
         )
-        link.box(white, jamb.x, jamb.y + 0.214, jamb.z, 0.65, 0.052, 0.166, yaw)
-        link.box(0x34546e, jamb.x, jamb.y, jamb.z, 0.018, 0.376, 0.154, yaw)
-        link.box(
-          0xf1ce7f,
-          jamb.x,
-          grade.L2 + 0.011,
-          jamb.z,
-          0.578,
-          0.02,
-          0.26,
-          yaw,
+        if (gap > 0.04) {
+          const ex = mapItem.tip[0] - mapItem.root[0],
+            ez = mapItem.tip[1] - mapItem.root[1],
+            el = Math.hypot(ex, ez) || 1,
+            cross = Math.max(
+              0.35,
+              Math.abs(
+                mapItem.tangent[0] * (ez / el) - mapItem.tangent[1] * (ex / el),
+              ),
+            ),
+            lane = Math.max(0.22, mapItem.width * cross),
+            height = Math.max(0.36, lane * 1.07),
+            from = V(mapItem.tip[0], 0.9 + height / 2, mapItem.tip[1]),
+            to = V(oldTip.x, 0.9 + height / 2, oldTip.z),
+            roofY = 0.9 + height + 0.065
+          link.line(lit(glass, 0xc4b9a6), from, to, lane, height)
+          link.line(
+            white,
+            V(from.x, roofY, from.z),
+            V(to.x, roofY, to.z),
+            lane + 0.06,
+            0.13,
+          )
+        }
+      } else if (threshold) {
+        const delta = tip.clone().sub(at(root, tip.y)).normalize()
+        const portal = gatePortal(ref, root, delta)
+        const shared = entrances.some(
+          ([x, z]) => Math.hypot(x - root[0], z - root[1]) < 0.05,
+        )
+        if (!shared) {
+          entrances.push(root)
+          const jamb = at(root, grade.L2 + 0.212).add(
+            V(portal.nx * 0.035, 0, portal.nz * 0.035),
+          )
+          const yaw = portal.yaw
+          link.box(0x386380, jamb.x, jamb.y, jamb.z, 0.59, 0.425, 0.127, yaw)
+          link.box(
+            lit(0x9ac8cd, 0xdfd7c2),
+            jamb.x,
+            jamb.y,
+            jamb.z,
+            0.51,
+            0.37,
+            0.14,
+            yaw,
+          )
+          link.box(
+            white,
+            jamb.x,
+            jamb.y + 0.214,
+            jamb.z,
+            0.65,
+            0.052,
+            0.166,
+            yaw,
+          )
+          link.box(0x34546e, jamb.x, jamb.y, jamb.z, 0.018, 0.376, 0.154, yaw)
+          link.box(
+            0xf1ce7f,
+            jamb.x,
+            grade.L2 + 0.011,
+            jamb.z,
+            0.578,
+            0.02,
+            0.26,
+            yaw,
+          )
+        }
+        let ux = portal.wall.ux,
+          uz = portal.wall.uz
+        if (ux * delta.z - uz * delta.x < 0) {
+          ux = -ux
+          uz = -uz
+        }
+        link.deck(
+          lit(glass, 0xc4b9a6),
+          at(root, 1.2),
+          tip,
+          ux,
+          uz,
+          gateLane,
+          0.6,
+        )
+        link.deck(
+          white,
+          at(root, 1.55),
+          tip.clone().add(V(0, 0.35, 0)),
+          ux,
+          uz,
+          gateRoof,
+          0.13,
+        )
+        bridge(link, root, tip, gateLane, ux, uz)
+      } else if (!mapped) {
+        link.line(lit(glass, 0xc4b9a6), at(root, 1.2), tip, 0.56, 0.6)
+        link.line(
+          white,
+          at(root, 1.55),
+          tip.clone().add(V(0, 0.35, 0)),
+          0.65,
+          0.13,
+        )
+        bridge(link, root, tip)
+        link.cyl(
+          white,
+          tip.x,
+          0.78,
+          tip.z,
+          Math.max(0.14, 0.56 * 0.58 * 0.95),
+          1.56,
         )
       }
-      link.line(lit(glass, 0xc4b9a6), at(root, 1.2), tip, 0.56, 0.6)
-      link.line(
-        white,
-        at(root, 1.55),
-        tip.clone().add(V(0, 0.35, 0)),
-        0.65,
-        0.13,
-      )
-      bridge(link, root, tip)
-      link.cyl(white, tip.x, 0.78, tip.z, 0.91, 1.56)
     } else if (random() < 0.8) continue
     const vacant =
       random() < 0.24 ||
@@ -1039,8 +1633,8 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       )
     let arm
     if (/^[A-Z]/.test(ref)) {
-      const slider = new Kit()
-      const elbow = door.clone().addScaledVector(side, 0.61)
+      const slider = new Kit(),
+        elbow = door.clone().addScaledVector(side, 0.61)
       slider.line(lit(0x5d839a, 0xc6bda9), tip, elbow, 0.34, 0.32)
       slider.line(
         white,
@@ -1093,6 +1687,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
           size,
           color,
           reservations,
+          ref,
         )
       : jet(color, false, true)
     if (!fixtures) {
@@ -1583,6 +2178,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
         m.stencilFuncMask = 1
         m.stencilWriteMask = 0
         recessed.set(source, m)
+        if (glossMaterials.has(source)) glossMaterials.add(m)
       }
       o.material = recessed.get(source)
     })

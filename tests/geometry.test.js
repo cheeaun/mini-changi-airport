@@ -6,22 +6,37 @@ import { porticos, t2Walk } from '../src/frontage.js'
 import { publicBus } from '../src/concourse.js'
 import outlines from '../data/outlines.json' with { type: 'json' }
 import { vortexView } from '../src/vortex.js'
-import { bridgeRise, inside } from '../src/inside.js'
+import { bridgeRise, inside, interior } from '../src/inside.js'
 import assert from 'node:assert/strict'
 import { OBB } from 'three/addons/math/OBB.js'
+import {
+  pickScannerZone,
+  openingHalf,
+  BOARDING_DOOR_WIDTH,
+} from '../src/gateway.js'
 import { T, V, Kit } from '../src/kit.js'
 import { campus, height, cuts } from '../src/campus.js'
 import { stairPairs, levels, levelName } from '../src/directory.js'
 import { streetTrees, drawTree, nearTaxiway } from '../src/landscape.js'
+import {
+  gateHall,
+  gatePortal,
+  gateThroat,
+  nearestTerminal,
+  terminalFootprints,
+} from '../src/airport.js'
 import { drives } from '../src/basement.js'
 import { onRoad } from '../src/roads.js'
 import { heights } from '../src/grade.js'
 import layout from '../data/layout.json' with { type: 'json' }
+import bridgeData from '../data/bridges.json' with { type: 'json' }
+import floors from '../data/floors.json' with { type: 'json' }
 import map from '../data/geography.json' with { type: 'json' }
 
 globalThis.document = {
   createElement: () => ({
     getContext: () => ({ fillRect() {}, fillText() {} }),
+    style: {},
   }),
 }
 const bus = publicBus()
@@ -470,6 +485,18 @@ const near = (a, b, label) =>
         v.fromBufferAttribute(positions, i).applyMatrix4(deck.mesh.matrixWorld)
       for (let i = 0; i < positions.count; i += 3)
         clear(at(a, i), at(b, i + 1), at(c, i + 2), deck.level + ' floor', true)
+      const baseEdges = deck.edges.filter((e) => e.kind === 'base')
+      if (deck.level.includes('.b'))
+        assert(
+          baseEdges.length && baseEdges.every((e) => e.wallStyle === 'solid'),
+          deck.level + ' underground exterior walls are not solid',
+        )
+      else
+        assert(
+          baseEdges.length &&
+            baseEdges.every((e) => ['glass', 'balcony'].includes(e.wallStyle)),
+          deck.level + ' exterior floor walls have no style',
+        )
       const guards = deck.group.getObjectByName('Balustrades and glazing')
       for (const mesh of guards?.children ?? []) {
         if (mesh.geometry.type !== 'BoxGeometry') continue
@@ -532,6 +559,11 @@ for (const tree of trees) {
       }
   }
   const where = ' at ' + x + ',' + z
+  if (tree.kind !== 'palm')
+    assert(
+      ![...k.parts.keys()].some((g) => g.type === 'SphereGeometry'),
+      'rounded understory cluster' + where,
+    )
   assert(
     radius > 0 && radius <= tree.radius + 0.0001,
     'crown outside reservation' + where,
@@ -1030,3 +1062,1105 @@ for (const level of ['Roof', ...levels[4]]) {
   }
 }
 console.log('Jewel basement casing, pool path, garden and roof seam checked')
+
+// Gate bridges come from the saved passenger-map tiles. Each root is the
+// terminal-side endpoint and each bridge points away from the hall.
+function nearestEdge(points, [x, z]) {
+  let best = { distance: Infinity, ux: 0, uz: 0, px: 0, pz: 0 }
+  for (let i = 0; i < points.length; i++) {
+    const [ax, az] = points[i],
+      [bx, bz] = points[(i + 1) % points.length],
+      ex = bx - ax,
+      ez = bz - az,
+      len = Math.hypot(ex, ez) || 1,
+      f = T.MathUtils.clamp(((x - ax) * ex + (z - az) * ez) / len ** 2, 0, 1),
+      px = ax + f * ex,
+      pz = az + f * ez,
+      d = Math.hypot(x - px, z - pz)
+    if (d < best.distance)
+      best = { distance: d, ux: ex / len, uz: ez / len, px, pz }
+  }
+  return best
+}
+function pointSegmentDistance([x, z], [ax, az], [bx, bz]) {
+  const ex = bx - ax,
+    ez = bz - az,
+    len = ex * ex + ez * ez || 1,
+    f = T.MathUtils.clamp(((x - ax) * ex + (z - az) * ez) / len, 0, 1)
+  return Math.hypot(x - ax - f * ex, z - az - f * ez)
+}
+const bridgeLevels = ['t1.l2', 't2.l2', 't3.l2']
+let bridgeCount = 0
+for (const level of bridgeLevels) {
+  const bases = floors[level].areas
+    .filter(([kind]) => kind === 'base')
+    .map(([, points]) => points)
+  for (const bridge of bridgeData[level]) {
+    bridgeCount++
+    assert(bridge.poly.length >= 3, level + ' bridge polygon')
+    let onEdge = Infinity
+    for (let i = 0; i < bridge.poly.length; i++)
+      onEdge = Math.min(
+        onEdge,
+        pointSegmentDistance(
+          bridge.root,
+          bridge.poly[i],
+          bridge.poly[(i + 1) % bridge.poly.length],
+        ),
+      )
+    const snappedWall = Math.min(
+      ...bases.map((points) => nearestEdge(points, bridge.root).distance),
+    )
+    assert(
+      onEdge < 0.01 || snappedWall < 0.01,
+      level + ' bridge root is not on its outline or mapped wall',
+    )
+    assert(
+      bridge.width > 0.18 && bridge.width < 0.9,
+      level + ' bridge lane width',
+    )
+    assert(
+      Math.abs(Math.hypot(...bridge.tangent) - 1) < 0.002,
+      level + ' bridge tangent is not unit length',
+    )
+    const [tx, tz] = bridge.tangent,
+      nx = tz,
+      nz = -tx,
+      ox = bridge.tip[0] - bridge.root[0],
+      oz = bridge.tip[1] - bridge.root[1]
+    assert(nx * ox + nz * oz > 0.05, level + ' bridge points into the hall')
+    const wall = bases
+      .map((points) => nearestEdge(points, bridge.root))
+      .sort((a, b) => a.distance - b.distance)[0]
+    assert(
+      Math.abs(tx * wall.ux + tz * wall.uz) > 0.999,
+      level + ' bridge doorway does not align with the mapped wall',
+    )
+    const rootWall = Math.min(
+        ...bases.map((points) => nearestEdge(points, bridge.root).distance),
+      ),
+      tipWall = Math.min(
+        ...bases.map((points) => nearestEdge(points, bridge.tip).distance),
+      )
+    assert(
+      rootWall < tipWall,
+      level + ' bridge root is not the terminal-side endpoint',
+    )
+  }
+}
+assert.equal(bridgeCount, 89, 'saved passenger-map bridges')
+// T4 has no mapped aerobridges. Its gates keep the wall-aligned fallback.
+let covered = 0
+for (const [ref, threshold] of Object.entries(layout.gates)) {
+  if (gateHall(ref) !== 3) continue
+  const base = floors['t4.l2'].areas
+    .filter(([kind]) => kind === 'base')
+    .map(([, points]) => nearestEdge(points, threshold))
+    .sort((a, b) => a.distance - b.distance)[0]
+  assert(base.distance < 0.01, ref + ' T4 threshold off floor wall')
+  const portal = gatePortal(ref, threshold, V(-1, 0, 0))
+  assert(
+    Math.abs(portal.wall.ux * base.ux + portal.wall.uz * base.uz) > 0.999,
+    ref + ' T4 doorway tangent does not follow floor wall',
+  )
+  assert(
+    Math.abs(portal.nx * portal.wall.ux + portal.nz * portal.wall.uz) < 1e-6,
+    ref + ' T4 doorway not square to floor wall',
+  )
+  const polygon = terminalFootprints[3]
+  const wall = nearestEdge(polygon, threshold)
+  if (
+    inside(
+      { p: polygon, l: -Infinity, r: Infinity, t: -Infinity, b: Infinity },
+      threshold[0],
+      threshold[1],
+    )
+  )
+    continue
+  if (!gateThroat(polygon, threshold)) {
+    assert(wall.distance < 0.02, ref + ' missing T4 throat')
+    covered++
+  } else covered++
+}
+assert(covered > 0)
+console.log(
+  'Broadleaf crowns have no rounded understory,',
+  bridgeCount,
+  'mapped bridges follow the L2 wall and T4 uses',
+  covered,
+  'gate throats',
+)
+// Gate approaches must stay clear of partition glass and fitted rooms.
+{
+  const pointIn = (points, x, z) => {
+    let l = Infinity,
+      r = -Infinity,
+      t = Infinity,
+      b = -Infinity
+    for (const [px, pz] of points) {
+      l = Math.min(l, px)
+      r = Math.max(r, px)
+      t = Math.min(t, pz)
+      b = Math.max(b, pz)
+    }
+    return inside({ p: points, l, r, t, b }, x, z)
+  }
+  const approaches = []
+  for (const level of bridgeLevels) {
+    const bases = floors[level].areas
+      .filter(([kind]) => kind === 'base')
+      .map(([, points]) => points)
+    for (const bridge of bridgeData[level]) {
+      const [gx, gz] = bridge.root,
+        [ux, uz] = bridge.tangent
+      approaches.push({
+        x: gx,
+        z: gz,
+        ux,
+        uz,
+        nx: -uz,
+        nz: ux,
+        half: Math.max(0.22, bridge.width / 2 + 0.04),
+        inner: Math.max(
+          0.1,
+          openingHalf(bridge.doorWidth ?? BOARDING_DOOR_WIDTH) - 0.02,
+        ),
+      })
+    }
+  }
+  for (const [ref, gate] of Object.entries(layout.gates)) {
+    if (gateHall(ref) !== 3) continue
+    const [gx, gz, ux, uz] = gate,
+      bases = floors['t4.l2'].areas
+        .filter(([kind]) => kind === 'base')
+        .map(([, points]) => points)
+    let nx = uz,
+      nz = -ux
+    if (
+      !bases.some((points) => pointIn(points, gx + nx * 0.08, gz + nz * 0.08))
+    ) {
+      nx = -nx
+      nz = -nz
+    }
+    approaches.push({
+      x: gx,
+      z: gz,
+      ux,
+      uz,
+      nx,
+      nz,
+      half: 0.36,
+      inner: Math.max(0.1, openingHalf(BOARDING_DOOR_WIDTH) - 0.07),
+    })
+  }
+  const blockers = new Set([0x438997, 0xe1f3f1])
+  world.slice('L2')
+  world.group.updateMatrixWorld(true)
+  const color = new T.Color(),
+    local = new T.Matrix4(),
+    worldMatrix = new T.Matrix4(),
+    hits = []
+  let checked = 0
+  world.group.traverse((mesh) => {
+    if (!mesh.isInstancedMesh || !mesh.instanceColor) return
+    for (let p = mesh; p; p = p.parent) if (!p.visible) return
+    const box = new T.Box3().setFromBufferAttribute(
+      mesh.geometry.attributes.position,
+    )
+    if (box.isEmpty()) return
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getColorAt(i, color)
+      if (!blockers.has(color.getHex())) continue
+      checked++
+      mesh.getMatrixAt(i, local)
+      worldMatrix.multiplyMatrices(mesh.matrixWorld, local)
+      const points = [
+        [(box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2],
+        [box.min.x, box.min.z],
+        [box.max.x, box.min.z],
+        [box.min.x, box.max.z],
+        [box.max.x, box.max.z],
+      ]
+      for (const [lx, lz] of points) {
+        const v = new T.Vector3(lx, 0, lz).applyMatrix4(worldMatrix),
+          p = approaches.find((a) => {
+            const dx = v.x - a.x,
+              dz = v.z - a.z,
+              depth = dx * a.nx + dz * a.nz
+            return (
+              depth > 0 &&
+              depth < 0.75 &&
+              Math.abs(dx * a.ux + dz * a.uz) < a.half
+            )
+          })
+        if (p) {
+          hits.push({ x: v.x, z: v.z, color: color.getHexString() })
+          break
+        }
+      }
+    }
+  })
+  assert(checked > 100, 'interior blocking structures checked')
+  assert.equal(hits.length, 0, 'gate approach blocked: ' + JSON.stringify(hits))
+  const glassColors = new Set([
+      0x75bed0, 0x648797, 0xdbf6fd, 0x426379, 0x5395b1,
+    ]),
+    glassHits = []
+  let glassChecked = 0
+  world.group.traverse((mesh) => {
+    if (!mesh.isInstancedMesh || !mesh.instanceColor) return
+    for (let p = mesh; p; p = p.parent) if (!p.visible) return
+    const box = new T.Box3().setFromBufferAttribute(
+      mesh.geometry.attributes.position,
+    )
+    if (box.isEmpty()) return
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getColorAt(i, color)
+      if (!glassColors.has(color.getHex())) continue
+      glassChecked++
+      mesh.getMatrixAt(i, local)
+      worldMatrix.multiplyMatrices(mesh.matrixWorld, local)
+      const e = worldMatrix.elements,
+        xLen = Math.hypot(e[0], e[1], e[2]),
+        zLen = Math.hypot(e[8], e[9], e[10]),
+        dirX = xLen > zLen ? e[0] / xLen : e[8] / zLen,
+        dirZ = xLen > zLen ? e[2] / xLen : e[10] / zLen,
+        points = [
+          [(box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2],
+          [box.min.x, box.min.z],
+          [box.max.x, box.min.z],
+          [box.min.x, box.max.z],
+          [box.max.x, box.max.z],
+        ]
+      for (const [lx, lz] of points) {
+        const v = new T.Vector3(lx, 0, lz).applyMatrix4(worldMatrix),
+          p = approaches.find((a) => {
+            const dx = v.x - a.x,
+              dz = v.z - a.z,
+              depth = dx * a.nx + dz * a.nz,
+              along = Math.abs(dirX * a.nx + dirZ * a.nz)
+            return (
+              along < 0.65 &&
+              depth > 0 &&
+              depth < 0.35 &&
+              Math.abs(dx * a.ux + dz * a.uz) < a.inner
+            )
+          })
+        if (p) {
+          glassHits.push({ x: v.x, z: v.z, color: color.getHexString() })
+          break
+        }
+      }
+    }
+  })
+  assert(glassChecked > 100, 'gate partition glass checked')
+  assert.equal(
+    glassHits.length,
+    0,
+    'gate passage blocked by glass: ' + JSON.stringify(glassHits),
+  )
+  {
+    const model = world.decks.find((m) => m?.level === 't2.l2')
+    for (const index of [28, 29]) {
+      const bridge = bridgeData['t2.l2'][index],
+        frame = openingHalf(bridge.doorWidth ?? BOARDING_DOOR_WIDTH),
+        [gx, gz] = bridge.root,
+        [ux, uz] = bridge.tangent,
+        nx = -uz,
+        nz = ux
+      if (index === 28)
+        assert(
+          !model.lounge.panels.some((p) => {
+            const dx = p.dx * p.r,
+              dz = p.dz * p.r,
+              samples = Math.max(2, Math.ceil((2 * p.r) / 0.03))
+            for (let i = 0; i <= samples; i++) {
+              const t = i / samples,
+                x = p.x - dx + 2 * dx * t - gx,
+                z = p.z - dz + 2 * dz * t - gz,
+                depth = x * nx + z * nz,
+                lateral = x * ux + z * uz
+              if (
+                depth >= 0 &&
+                depth < 0.35 &&
+                Math.abs(lateral) < frame - 0.002
+              )
+                return true
+            }
+            return false
+          }),
+          'T2 F37 glass wall enters the boarding doorway',
+        )
+      else
+        assert(
+          (layout.gateWalls?.['t2.l2']?.['230'] || []).length > 0,
+          'T2 F42 blocking wall is not trimmed',
+        )
+    }
+  }
+  world.slice('Roof')
+  console.log('Gate passages are clear of partition glass and fitted rooms')
+}
+
+// Every mapped bridge door must open onto clear floor, reach a screening
+// door without crossing glass, and leave no second copy of shared glazing.
+{
+  const models = {
+    't1.l2': interior(0, 't1.l2'),
+    't2.l2': interior(1, 't2.l2'),
+    't3.l2': interior(2, 't3.l2'),
+  }
+  const pointInRoom = (points, x, z) => {
+    let insideNow = false
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [xi, zi] = points[i],
+        [xj, zj] = points[j]
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi)
+        insideNow = !insideNow
+    }
+    return insideNow
+  }
+  const insideZone = (p, x, z) => {
+    let yes = false
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      const [xi, zi] = p[i],
+        [xj, zj] = p[j]
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi)
+        yes = !yes
+    }
+    return yes
+  }
+  const nearSegment = (x, z, ax, az, bx, bz) => {
+    const ex = bx - ax,
+      ez = bz - az,
+      len = ex * ex + ez * ez || 1,
+      t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / len))
+    return Math.hypot(x - ax - t * ex, z - az - t * ez)
+  }
+  const edgeDistance = (points, x, z) => {
+    let best = Infinity
+    for (let i = 0; i < points.length; i++) {
+      const [ax, az] = points[i],
+        [bx, bz] = points[(i + 1) % points.length]
+      best = Math.min(best, nearSegment(x, z, ax, az, bx, bz))
+    }
+    return best
+  }
+  let checked = 0
+  for (const [level, terminal, hall] of [
+    ['t1.l2', 'T1', 0],
+    ['t2.l2', 'T2', 1],
+    ['t3.l2', 'T3', 2],
+  ]) {
+    const model = models[level],
+      doors = model.lounge.doors,
+      panels = model.lounge.panels
+    // Holdroom glass must not cut through a lift car or its roof.
+    for (const lift of model.points.filter((p) => p.kind === 'lift'))
+      for (const panel of panels) {
+        const dx = panel.dx * panel.r,
+          dz = panel.dz * panel.r,
+          ax = panel.x - dx,
+          az = panel.z - dz,
+          ex = 2 * dx,
+          ez = 2 * dz
+        let t0 = 0,
+          t1 = 1,
+          hit = true
+        for (const [start, delta, min, max] of [
+          [ax, ex, lift.x - 0.25, lift.x + 0.25],
+          [az, ez, lift.z - 0.255, lift.z + 0.255],
+        ]) {
+          if (Math.abs(delta) < 1e-9) {
+            if (start < min || start > max) hit = false
+            continue
+          }
+          const u = (min - start) / delta,
+            v = (max - start) / delta
+          t0 = Math.max(t0, Math.min(u, v))
+          t1 = Math.min(t1, Math.max(u, v))
+        }
+        assert(
+          !hit || t0 > t1,
+          level + ' holdroom glass cuts a lift at ' + panel.x + ',' + panel.z,
+        )
+      }
+    if (level === 't3.l2')
+      for (const door of doors) {
+        const zone = door.zone || door.room.scanner || door.room.scannerZone
+        if (!zone) continue
+        const gap = edgeDistance(zone.p, door.x, door.z)
+        assert(
+          gap < 0.6 || insideZone(zone.p, door.x, door.z),
+          'T3 screening door sits away from its checkpoint zone',
+        )
+      }
+    // Shared holdroom glass keeps both gate desks reachable from each bridge
+    // and gives every checkpoint zone its own entrance.
+    {
+      const rooms = [...new Set(doors.map((d) => d.room))],
+        securityZones = floors[level].areas
+          .filter(([k]) => k === 'security')
+          .map(([, p]) => p),
+        rawPolys = (room) =>
+          (room.members ?? [room.sourceIndex]).map(
+            (i) => floors[level].areas[i][1],
+          ),
+        polyGap = (a, b) => {
+          let gap = Infinity
+          for (const [x, z] of b) gap = Math.min(gap, edgeDistance(a, x, z))
+          for (const [x, z] of a) gap = Math.min(gap, edgeDistance(b, x, z))
+          return gap
+        },
+        cleanRing = (p) => {
+          const q = []
+          for (const pt of p)
+            if (
+              !q.length ||
+              Math.hypot(pt[0] - q.at(-1)[0], pt[1] - q.at(-1)[1]) > 1e-4
+            )
+              q.push(pt)
+          if (
+            q.length > 1 &&
+            Math.hypot(q[0][0] - q.at(-1)[0], q[0][1] - q.at(-1)[1]) < 1e-4
+          )
+            q.pop()
+          return q
+        },
+        cross = (a, b, c) =>
+          (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+        hits = (a, b, c, d) =>
+          (Math.sign(cross(a, b, c)) !== Math.sign(cross(a, b, d)) &&
+            Math.sign(cross(c, d, a)) !== Math.sign(cross(c, d, b))) ||
+          (Math.abs(cross(a, b, c)) < 1e-9 &&
+            Math.min(a[0], b[0]) - 1e-6 <= c[0] &&
+            c[0] <= Math.max(a[0], b[0]) + 1e-6 &&
+            Math.min(a[1], b[1]) - 1e-6 <= c[1] &&
+            c[1] <= Math.max(a[1], b[1]) + 1e-6) ||
+          (Math.abs(cross(a, b, d)) < 1e-9 &&
+            Math.min(a[0], b[0]) - 1e-6 <= d[0] &&
+            d[0] <= Math.max(a[0], b[0]) + 1e-6 &&
+            Math.min(a[1], b[1]) - 1e-6 <= d[1] &&
+            d[1] <= Math.max(a[1], b[1]) + 1e-6) ||
+          (Math.abs(cross(c, d, a)) < 1e-9 &&
+            Math.min(c[0], d[0]) - 1e-6 <= a[0] &&
+            a[0] <= Math.max(c[0], d[0]) + 1e-6 &&
+            Math.min(c[1], d[1]) - 1e-6 <= a[1] &&
+            a[1] <= Math.max(c[1], d[1]) + 1e-6) ||
+          (Math.abs(cross(c, d, b)) < 1e-9 &&
+            Math.min(c[0], d[0]) - 1e-6 <= b[0] &&
+            b[0] <= Math.max(c[0], d[0]) + 1e-6 &&
+            Math.min(c[1], d[1]) - 1e-6 <= b[1] &&
+            b[1] <= Math.max(c[1], d[1]) + 1e-6),
+        simple = (p) => {
+          const ring = cleanRing(p),
+            n = ring.length
+          for (let i = 0; i < n; i++) {
+            const a = ring[i],
+              b = ring[(i + 1) % n]
+            if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-4) return false
+            for (let j = i + 2; j < n; j++) {
+              if (i === 0 && j === n - 1) continue
+              if (hits(a, b, ring[j], ring[(j + 1) % n])) return false
+            }
+          }
+          return true
+        },
+        ownedMap = new Map(rooms.map((room) => [room, []]))
+      for (const b of bridgeData[level]) {
+        let best = null,
+          bestGap = 0.35
+        for (const room of rooms) {
+          const gap = Math.min(
+            ...rawPolys(room).map((p) => edgeDistance(p, b.root[0], b.root[1])),
+          )
+          if (gap < bestGap) {
+            bestGap = gap
+            best = room
+          }
+        }
+        if (best) ownedMap.get(best).push(b)
+      }
+      for (const room of rooms) {
+        const labels = model.gates.filter(
+            (p) =>
+              p.title?.startsWith('Gate ') && pointInRoom(room.p, p.x, p.z),
+          ),
+          owned = ownedMap.get(room) || [],
+          zones = room.scanners ?? (room.scannerZone ? [room.scannerZone] : [])
+        assert(
+          simple(room.p),
+          level +
+            ' holdroom glass outline touches itself for ' +
+            labels.map((p) => p.title).join(','),
+        )
+        const connected = bridgeData[level].some((bridge) =>
+          rawPolys(room).some(
+            (p) =>
+              pointInRoom(p, bridge.root[0], bridge.root[1]) ||
+              edgeDistance(p, bridge.root[0], bridge.root[1]) <= 0.05,
+          ),
+        )
+        assert(
+          room.open ? !connected : connected,
+          level +
+            ' holding area connection mismatch for ' +
+            labels.map((p) => p.title).join(','),
+        )
+        if (
+          !room.open &&
+          Array.isArray(room.scanners) &&
+          !room.scanners.length
+        ) {
+          const ownRoots = bridgeData[level]
+              .map((b) => b.root)
+              .filter(([x, z]) =>
+                rawPolys(room).some(
+                  (p) => pointInRoom(p, x, z) || edgeDistance(p, x, z) <= 0.05,
+                ),
+              ),
+            points = room.p
+          let far = -1,
+            index = -1
+          for (let i = 0; i < points.length; i++) {
+            const d = Math.min(
+              ...ownRoots.map(([x, z]) =>
+                Math.hypot(points[i][0] - x, points[i][1] - z),
+              ),
+            )
+            if (d > far) {
+              far = d
+              index = i
+            }
+          }
+          const n = points.length,
+            edges = [
+              [points[(index - 1 + n) % n], points[index]],
+              [points[index], points[(index + 1) % n]],
+            ]
+          assert(
+            !panels.some((panel) =>
+              edges.some(
+                ([a, b]) =>
+                  nearSegment(panel.x, panel.z, a[0], a[1], b[0], b[1]) < 0.06,
+              ),
+            ),
+            level +
+              ' no-screening holding area has glass on the far side: ' +
+              labels.map((p) => p.title).join(','),
+          )
+        }
+        if (level === 't2.l2') {
+          const titles = labels.map((p) => p.title)
+          if (titles.some((title) => /^Gate F\d/.test(title))) {
+            assert(
+              owned.length >= 1,
+              'T2 F holding area has no boarding door: ' + titles.join(','),
+            )
+            assert(
+              (room.scanners || []).length >= 1,
+              'T2 F holding area has no screening area: ' + titles.join(','),
+            )
+            for (const zone of room.scanners)
+              assert(
+                Math.min(
+                  ...owned.map((b) =>
+                    edgeDistance(zone.p, b.root[0], b.root[1]),
+                  ),
+                ) >= 0.7,
+                'T2 F holding area owns a screening area near its boarding door: ' +
+                  titles.join(','),
+              )
+          }
+          if (titles.includes('Gate F58') || titles.includes('Gate F59'))
+            assert(
+              !(titles.includes('Gate F58') && titles.includes('Gate F59')),
+              'T2 F58 and F59 share one holding area',
+            )
+          if (titles.includes('Gate F58')) {
+            assert(
+              securityZones.some((p) => pointInRoom(p, 15.16, 48.89)),
+              'T2 F58 screening area is missing',
+            )
+            assert(
+              panels.some((p) => {
+                const dx = p.dx * p.r,
+                  dz = p.dz * p.r
+                return (
+                  nearSegment(
+                    15.5,
+                    48.28,
+                    p.x - dx,
+                    p.z - dz,
+                    p.x + dx,
+                    p.z + dz,
+                  ) < 0.05
+                )
+              }),
+              'T2 F58 holding area has no glass wall before the screening area',
+            )
+          }
+        }
+        for (const zone of securityZones) {
+          if (polyGap(room.p, zone) > 0.1) continue
+          const glass = panels.some((p) => {
+            const dx = p.dx * p.r,
+              dz = p.dz * p.r,
+              n = Math.max(2, Math.ceil((2 * p.r) / 0.03))
+            for (let i = 0; i <= n; i++) {
+              const t = i / n,
+                x = p.x - dx + 2 * dx * t,
+                z = p.z - dz + 2 * dz * t
+              if (pointInRoom(zone, x, z) && edgeDistance(zone, x, z) > 0.08)
+                return true
+            }
+            return false
+          })
+          assert(
+            !glass,
+            level +
+              ' glass wall crosses screening area for ' +
+              labels.map((p) => p.title).join(','),
+          )
+        }
+        for (const zone of zones) {
+          const glass = panels.some((p) => {
+            const dx = p.dx * p.r,
+              dz = p.dz * p.r,
+              n = Math.max(2, Math.ceil((2 * p.r) / 0.03))
+            for (let i = 0; i <= n; i++) {
+              const t = i / n,
+                x = p.x - dx + 2 * dx * t,
+                z = p.z - dz + 2 * dz * t
+              if (
+                pointInRoom(zone.p, x, z) &&
+                edgeDistance(zone.p, x, z) > 0.03
+              )
+                return true
+            }
+            return false
+          })
+          assert(
+            !glass,
+            level +
+              ' glass wall remains around an owned screening area for ' +
+              labels.map((p) => p.title).join(','),
+          )
+        }
+        if (level === 't3.l2' && labels.some((p) => p.title === 'Gate A15')) {
+          for (const t of [0.2, 0.4, 0.6, 0.8]) {
+            const x = -31.09 + (-29.72 + 31.09) * t,
+              z = 74.38 + (73.8 - 74.38) * t
+            assert(
+              panels.some((p) => {
+                const dx = p.dx * p.r,
+                  dz = p.dz * p.r
+                return (
+                  nearSegment(x, z, p.x - dx, p.z - dz, p.x + dx, p.z + dz) <
+                  0.04
+                )
+              }),
+              'T3 A15 side glass wall has a gap at ' + t,
+            )
+          }
+        }
+        if (room.scanners?.length) {
+          const roomDoors = doors.filter((d) => d.room === room)
+          assert.equal(
+            roomDoors.length,
+            room.scanners.length,
+            level + ' shared holdroom lacks a door per checkpoint',
+          )
+          for (const door of roomDoors) {
+            assert(
+              door.zone && room.scanners.includes(door.zone),
+              level + ' shared door has no matching checkpoint',
+            )
+            assert(
+              edgeDistance(door.zone.p, door.x, door.z) < 1 ||
+                insideZone(door.zone.p, door.x, door.z),
+              level + ' shared door sits away from its checkpoint',
+            )
+          }
+        } else if (room.scannerZone) {
+          const points = labels.length
+              ? labels.map((p) => [p.x, p.z])
+              : [[room.x, room.z]],
+            zones = floors[level].areas
+              .filter(([k]) => k === 'security')
+              .map(([, p]) => p),
+            expected = pickScannerZone(room.p, zones, points)
+          assert(expected >= 0, level + ' gate room has no checkpoint zone')
+          assert.deepEqual(
+            room.scannerZone.p,
+            zones[expected],
+            level +
+              ' gate room ' +
+              labels.map((p) => p.title).join(',') +
+              ' chose the wrong checkpoint zone',
+          )
+          for (const door of doors.filter((d) => d.room === room)) {
+            assert.equal(
+              door.zone,
+              room.scannerZone,
+              level + ' screening door has the wrong checkpoint zone',
+            )
+            if (pointInRoom(room.p, room.scannerZone.x, room.scannerZone.z))
+              assert(
+                edgeDistance(room.scannerZone.p, door.x, door.z) < 0.6 ||
+                  insideZone(room.scannerZone.p, door.x, door.z),
+                level +
+                  ' screening door sits far from its checkpoint: ' +
+                  door.x +
+                  ',' +
+                  door.z,
+              )
+          }
+        }
+        if (!labels.length) continue
+        assert(
+          owned.length <= labels.length,
+          level +
+            ' holdroom glass has more bridge doors than gates: ' +
+            labels.map((p) => p.title).join(','),
+        )
+        if (owned.length) continue
+        for (const other of rooms) {
+          if (other === room || polyGap(room.p, other.p) > 0.06) continue
+          for (const b of ownedMap.get(other) || [])
+            if (
+              edgeDistance(room.p, b.root[0], b.root[1]) < 2 ||
+              Math.min(
+                ...rawPolys(room).map((p) =>
+                  edgeDistance(p, b.root[0], b.root[1]),
+                ),
+              ) < 2
+            )
+              assert.fail(
+                level +
+                  ' glass divider separates ' +
+                  labels.map((p) => p.title).join(',') +
+                  ' from bridge ' +
+                  b.root.join(','),
+              )
+        }
+      }
+    }
+    // Adjacent rooms share one partition, never two parallel copies.
+    for (let i = 0; i < panels.length; i++) {
+      const a = panels[i],
+        adx = a.dx * a.r,
+        adz = a.dz * a.r,
+        a0 = [a.x - adx, a.z - adz],
+        a1 = [a.x + adx, a.z + adz]
+      for (let j = i + 1; j < panels.length; j++) {
+        const b = panels[j]
+        if (Math.abs(a.dx * b.dx + a.dz * b.dz) < 0.995) continue
+        if (Math.abs((b.x - a.x) * a.dz - (b.z - a.z) * a.dx) > 0.035) continue
+        const proj = (x, z) => (x - a.x) * a.dx + (z - a.z) * a.dz
+        const lo = Math.max(
+            -a.r,
+            Math.min(
+              proj(b.x - b.dx * b.r, b.z - b.dz * b.r),
+              proj(b.x + b.dx * b.r, b.z + b.dz * b.r),
+            ),
+          ),
+          hi = Math.min(
+            a.r,
+            Math.max(
+              proj(b.x - b.dx * b.r, b.z - b.dz * b.r),
+              proj(b.x + b.dx * b.r, b.z + b.dz * b.r),
+            ),
+          )
+        assert(
+          hi - lo < 0.08,
+          level + ' double glass wall at ' + a.x + ',' + a.z,
+        )
+      }
+      assert(a0 && a1)
+    }
+    for (const [i, bridge] of bridgeData[level].entries()) {
+      const id = terminal + '-' + String(i).padStart(2, '0'),
+        [gx, gz] = bridge.root,
+        [ux, uz] = bridge.tangent,
+        nx = -uz,
+        nz = ux,
+        start = [gx + nx * 0.16, gz + nz * 0.16]
+      if (terminal === 'T2' && gz > 0) {
+        const holdroomGap = Math.min(
+          ...floors[level].areas
+            .filter(([kind]) => kind === 'gate')
+            .map(([, p]) => edgeDistance(p, gx, gz)),
+        )
+        if (holdroomGap < 0.4)
+          assert(
+            holdroomGap < 0.05,
+            id + ' bridge door is off the holdroom wall',
+          )
+        assert(
+          !floors[level].areas
+            .filter(([kind]) => kind === 'security')
+            .some(
+              ([, p]) =>
+                insideZone(p, gx, gz) || edgeDistance(p, gx, gz) < 0.05,
+            ),
+          id + ' bridge door sits on a screening area',
+        )
+      }
+      let door = null,
+        best = Infinity,
+        bestDistance = Infinity
+      for (const candidate of doors) {
+        const raw = (
+            candidate.room.members ?? [candidate.room.sourceIndex]
+          ).map((i) => floors[level].areas[i][1]),
+          gap = Math.min(...raw.map((p) => edgeDistance(p, gx, gz))),
+          distance = Math.hypot(candidate.x - gx, candidate.z - gz)
+        if (
+          gap < 0.35 &&
+          (best === Infinity ||
+            gap < best - 1e-6 ||
+            (Math.abs(gap - best) <= 1e-6 && distance < bestDistance))
+        ) {
+          best = gap
+          bestDistance = distance
+          door = candidate
+        }
+      }
+      if (!door)
+        for (const candidate of doors) {
+          const distance = edgeDistance(candidate.room.p, gx, gz)
+          if (distance < best) {
+            best = distance
+            door = candidate
+          }
+        }
+      assert(door, id + ' has no screening door')
+      assert(
+        Math.hypot(door.x - gx, door.z - gz) >= 0.7,
+        id + ' screening door has no passage',
+      )
+      // Keep the bridge doorway clear of holdroom glass.
+      {
+        const frame = openingHalf(bridge.doorWidth ?? BOARDING_DOOR_WIDTH)
+        const blocked = panels.some((p) => {
+          const dx = p.dx * p.r,
+            dz = p.dz * p.r,
+            n = Math.max(2, Math.ceil((2 * p.r) / 0.03))
+          for (let i = 0; i <= n; i++) {
+            const t = i / n,
+              x = p.x - dx + 2 * dx * t,
+              z = p.z - dz + 2 * dz * t,
+              px = x - gx,
+              pz = z - gz,
+              depth = px * nx + pz * nz,
+              lateral = px * ux + pz * uz
+            if (
+              depth > -0.055 &&
+              depth < 0.39 &&
+              Math.abs(lateral) < frame - 0.002
+            )
+              return true
+          }
+          return false
+        })
+        assert(!blocked, id + ' doorway crosses holdroom glass')
+      }
+      // Near each bridge door the holdroom glass must stay closed except
+      // for the doorway opening, the clear lane behind the frame, lifts and
+      // screening zones.
+      {
+        const room = door.room.p,
+          frame = openingHalf(bridge.doorWidth ?? BOARDING_DOOR_WIDTH),
+          lifts = model.points.filter((p) => p.kind === 'lift'),
+          checkpoints = floors[level].areas
+            .filter(([k]) => k === 'security')
+            .map(([, p]) => p),
+          facade = floors[level].areas
+            .filter(([k]) => k === 'base')
+            .map(([, p]) => p)
+        let run = 0,
+          worst = 0
+        for (let i = 0; i < room.length; i++) {
+          const [ax, az] = room[i],
+            [bx, bz] = room[(i + 1) % room.length],
+            len = Math.hypot(bx - ax, bz - az),
+            steps = Math.max(1, Math.ceil(len / 0.04))
+          for (let j = 0; j < steps; j++) {
+            const t = (j + 0.5) / steps,
+              x = ax + (bx - ax) * t,
+              z = az + (bz - az) * t
+            const dx = x - gx,
+              dz = z - gz,
+              depth = dx * nx + dz * nz
+            if (Math.hypot(x - gx, z - gz) > 1.2 || depth > 0.5) {
+              run = 0
+              continue
+            }
+            const lateral = dx * ux + dz * uz,
+              doorway =
+                depth > -0.06 && depth < 0.39 && Math.abs(lateral) < frame,
+              lift = lifts.some(
+                (p) => Math.abs(x - p.x) < 0.271 && Math.abs(z - p.z) < 0.276,
+              ),
+              checkpoint = checkpoints.some(
+                (p) => pointInRoom(p, x, z) || edgeDistance(p, x, z) < 0.07,
+              ),
+              exterior = facade.some((p) => edgeDistance(p, x, z) < 0.06)
+            const panel = panels.some((p) => {
+              const px = p.dx * p.r,
+                pz = p.dz * p.r
+              return (
+                nearSegment(x, z, p.x - px, p.z - pz, p.x + px, p.z + pz) <
+                0.035
+              )
+            })
+            const screenDoor = doors.some(
+              (q) => Math.hypot(q.x - x, q.z - z) < 0.3,
+            )
+            if (
+              panel ||
+              doorway ||
+              lift ||
+              screenDoor ||
+              checkpoint ||
+              exterior
+            )
+              run = 0
+            else worst = Math.max(worst, ++run * 0.04)
+          }
+        }
+        if (!door.room.open)
+          assert(worst <= 0.09, id + ' has an open gap beside the bridge door')
+      }
+      if (id === 'T3-01') {
+        const side = panels.some((p) => {
+          const dx = p.dx * p.r,
+            dz = p.dz * p.r
+          for (const t of [0.25, 0.5, 0.75]) {
+            const sx = gx + nx * 0.6 + ux * 0.2,
+              sz = gz + nz * 0.6 + uz * 0.2
+            if (
+              nearSegment(sx, sz, p.x - dx, p.z - dz, p.x + dx, p.z + dz) < 0.06
+            )
+              return true
+          }
+          return false
+        })
+        assert(side, id + ' side glass wall is missing')
+      }
+      if (id === 'T3-04' || id === 'T3-05') {
+        const blocked = panels.some((p) => {
+          const dx = p.dx * p.r,
+            dz = p.dz * p.r
+          if (Math.hypot(p.x - gx, p.z - gz) > 3) return false
+          for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+            const px = p.x - dx + 2 * dx * t - gx,
+              pz = p.z - dz + 2 * dz * t - gz,
+              depth = px * nx + pz * nz,
+              lateral = px * ux + pz * uz
+            if (
+              depth > 0.35 &&
+              depth < 0.9 &&
+              Math.abs(lateral) < bridge.width / 2 - 0.02
+            )
+              return true
+          }
+          return false
+        })
+        assert(!blocked, id + ' doorway crosses holdroom glass')
+      }
+      assert(
+        model.support(...start) && model.clear(...start),
+        id + ' bridge doorway is blocked',
+      )
+      const minx = Math.min(start[0], door.x) - 3,
+        maxx = Math.max(start[0], door.x) + 3,
+        minz = Math.min(start[1], door.z) - 3,
+        maxz = Math.max(start[1], door.z) + 3,
+        step = 0.06,
+        W = Math.ceil((maxx - minx) / step) + 1,
+        H = Math.ceil((maxz - minz) / step) + 1,
+        seen = new Uint8Array(W * H),
+        index = (x, z) => z * W + x,
+        walls = []
+      for (const p of panels) {
+        const dx = p.dx * p.r,
+          dz = p.dz * p.r
+        if (Math.hypot(p.x - gx, p.z - gz) < 5)
+          walls.push([p.x - dx, p.z - dz, p.x + dx, p.z + dz])
+      }
+      const ok = (x, z) => {
+        const wx = minx + x * step,
+          wz = minz + z * step
+        if (Math.hypot(wx - door.x, wz - door.z) < 0.28) return true
+        if (!model.support(wx, wz) || !model.clear(wx, wz)) return false
+        return !walls.some((w) => nearSegment(wx, wz, ...w) < 0.032)
+      }
+      const sx = Math.round((start[0] - minx) / step),
+        sz = Math.round((start[1] - minz) / step),
+        dx = Math.round((door.x - minx) / step),
+        dz = Math.round((door.z - minz) / step),
+        queue = [[sx, sz]]
+      seen[index(sx, sz)] = 1
+      let head = 0,
+        found = false
+      while (head < queue.length) {
+        const [x, z] = queue[head++]
+        if (Math.hypot(x - dx, z - dz) <= 2) {
+          found = true
+          break
+        }
+        for (const [ox, oz] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const cx = x + ox,
+            cz = z + oz
+          if (cx < 0 || cz < 0 || cx >= W || cz >= H || seen[index(cx, cz)])
+            continue
+          const wx = minx + cx * step,
+            wz = minz + cz * step
+          if (Math.hypot(wx - door.x, wz - door.z) < 0.22 || ok(cx, cz)) {
+            seen[index(cx, cz)] = 1
+            queue.push([cx, cz])
+          }
+        }
+      }
+      assert(found, id + ' has no open path to its screening door')
+      checked++
+    }
+    // The rendered terminal shell must not cut through any bridge doorway.
+    const shell = world.field.shells[hall]
+    shell.updateWorldMatrix(true, true)
+    const ray = new T.Raycaster()
+    for (const bridge of bridgeData[level]) {
+      const [gx, gz] = bridge.root,
+        [ux, uz] = bridge.tangent,
+        nx = -uz,
+        nz = ux,
+        half = openingHalf(bridge.doorWidth ?? BOARDING_DOOR_WIDTH)
+      for (const lateral of [-half * 0.7, 0, half * 0.7]) {
+        ray.set(
+          new T.Vector3(
+            gx - nx * 0.35 + ux * lateral,
+            1.25,
+            gz - nz * 0.35 + uz * lateral,
+          ),
+          new T.Vector3(nx, 0, nz).normalize(),
+        )
+        ray.far = 1.2
+        const wallHit = ray
+          .intersectObject(shell, true)
+          .some((hit) => hit.object.material?.emissive?.getHex() !== 0xc4b9a6)
+        assert(!wallHit, level + ' terminal shell blocks a bridge door')
+      }
+    }
+  }
+  assert.equal(checked, 89, 'mapped gate passages checked')
+  console.log(
+    'Mapped bridge doors open to screening entries with single glazing',
+  )
+}

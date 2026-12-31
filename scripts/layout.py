@@ -1,14 +1,18 @@
-"""Fit escalators and belts to the published plans. Run after excavations.py."""
+"""Fit escalators and belts to the published plans. Run after excavations.py and bridges.py."""
 
-import json, subprocess, math
+import json
+import math
+import subprocess
 from pathlib import Path
 import numpy as np
 import shapely as s
 from shapely.ops import nearest_points
 
 root = Path(__file__).resolve().parents[1]
+BOARDING_DOOR_WIDTH = 0.36
 floors = json.loads((root / "data/floors.json").read_text())
 geo = json.loads((root / "data/geography.json").read_text())
+bridges = json.loads((root / "data/bridges.json").read_text())
 links = json.loads(
     subprocess.check_output(
         [
@@ -467,8 +471,224 @@ for level in ("t1.l2", "t2.l2", "t3.l2"):
         outline = a.union(b)
         assert outline.geom_type == "Polygon" and not outline.interiors
         shared.setdefault(level, []).append(
-            dict(rooms=[i, j], outline=rings(outline.exterior), scanner=p)
+            dict(rooms=[i, j], outline=rings(outline.exterior), scanners=[p])
         )
+
+# Some paired holdrooms split the screening annex and the bridge room into
+# two touching polygons. Merge a pair only when the union is one solid
+# polygon with two or three gate labels, and the pair acts as one holdroom.
+# The F57-F60 block is two adjacent holdrooms. Its four gate labels must stay
+# separate because the F58 and F59 boarding doors open to different rooms.
+for level in ("t1.l2", "t2.l2", "t3.l2"):
+    areas = floors[level]["areas"]
+    rooms = [
+        (i, s.Polygon(p).buffer(0))
+        for i, (kind, p) in enumerate(areas)
+        if kind == "gate"
+    ]
+    secs = [
+        (i, s.Polygon(p).buffer(0))
+        for i, (kind, p) in enumerate(areas)
+        if kind == "security"
+    ]
+    places = [
+        s.Point(x, z)
+        for kind, title, x, z in floors[level]["places"]
+        if kind == "gate" and title.startswith("Gate ")
+    ]
+    roots = [s.Point(item["root"]) for item in bridges.get(level, [])]
+    used = {i for item in shared.get(level, []) for i in item["rooms"]}
+    for a in range(len(rooms)):
+        i, A = rooms[a]
+        if i in used:
+            continue
+        for b in range(a + 1, len(rooms)):
+            j, B = rooms[b]
+            if j in used or A.distance(B) > 0.03:
+                continue
+            if A.intersection(B).area > 0.9 * min(A.area, B.area):
+                continue
+            inside_a = [si for si, S in secs if S.intersection(A).area > 0.9 * S.area]
+            inside_b = [si for si, S in secs if S.intersection(B).area > 0.9 * S.area]
+            if bool(inside_a) == bool(inside_b):
+                if not (len(inside_a) == 1 and len(inside_b) == 1):
+                    continue
+                bridges_a = sum(A.exterior.distance(p) <= 0.1 for p in roots)
+                bridges_b = sum(B.exterior.distance(p) <= 0.1 for p in roots)
+                if not (
+                    (bridges_a == 0 and bridges_b >= 2)
+                    or (bridges_b == 0 and bridges_a >= 2)
+                ):
+                    continue
+            elif len(inside_a or inside_b) != 1:
+                continue
+            outline = A.union(B).buffer(0)
+            if outline.geom_type != "Polygon" or outline.interiors:
+                if A.distance(B) > 0.025:
+                    continue
+                outline = (
+                    A.buffer(0.011, join_style=2)
+                    .union(B.buffer(0.011, join_style=2))
+                    .buffer(-0.011, join_style=2)
+                )
+            if outline.geom_type != "Polygon" or outline.interiors:
+                continue
+            labels = [p for p in places if outline.contains(p)]
+            if len(labels) < 2 or len(labels) > 3:
+                continue
+            scans = [
+                areas[si][1]
+                for si, S in secs
+                if S.intersection(outline).area > 0.9 * S.area
+            ]
+            if not scans:
+                continue
+            shared.setdefault(level, []).append(
+                dict(
+                    rooms=[i, j],
+                    outline=rings(outline.exterior),
+                    scanners=scans,
+                )
+            )
+            used.update((i, j))
+
+# Each holdroom owns its adjacent screening areas. A screening area belongs
+# to the holdroom whose boarding doors are farther from it. This keeps a
+# screening area next to one boarding door with the next gate instead.
+for level in ("t1.l2", "t2.l2", "t3.l2"):
+    areas = floors[level]["areas"]
+    rooms = [
+        (i, s.Polygon(p).buffer(0))
+        for i, (kind, p) in enumerate(areas)
+        if kind == "gate"
+    ]
+    zones = [
+        (i, s.Polygon(p).buffer(0), p)
+        for i, (kind, p) in enumerate(areas)
+        if kind == "security"
+    ]
+    places = [
+        (title, s.Point(x, z))
+        for kind, title, x, z in floors[level]["places"]
+        if kind == "gate" and title.startswith("Gate ")
+    ]
+    roots = [s.Point(item["root"]) for item in bridges.get(level, [])]
+
+    def clean_union(a, b):
+        outline = (
+            a.buffer(0.02, join_style=2)
+            .union(b.buffer(0.02, join_style=2))
+            .buffer(-0.02, join_style=2)
+        )
+        if outline.geom_type == "Polygon" and outline.interiors and all(
+            s.Polygon(h).area < 0.02 for h in outline.interiors
+        ):
+            outline = s.Polygon(outline.exterior)
+        if (
+            outline.geom_type != "Polygon"
+            or outline.interiors
+            or not outline.is_valid
+            or not outline.exterior.is_simple
+        ):
+            return None
+        return outline
+
+    entries = shared.get(level, [])
+    used = {i for item in entries for i in item["rooms"]}
+    units = []
+    for item in entries:
+        outline = s.Polygon(item["outline"]).buffer(0)
+        units.append(
+            dict(
+                rooms=list(item["rooms"]),
+                poly=outline,
+                labels=[title for title, p in places if outline.covers(p)],
+            )
+        )
+    for i, outline in rooms:
+        if i in used:
+            continue
+        if any(
+            outline.intersection(unit["poly"]).area
+            > 0.9 * min(outline.area, unit["poly"].area)
+            for unit in units
+        ):
+            continue
+        units.append(
+            dict(
+                rooms=[i],
+                poly=outline,
+                labels=[title for title, p in places if outline.covers(p)],
+            )
+        )
+    for unit in units:
+        unit["doors"] = [
+            p
+            for p in roots
+            if unit["poly"].contains(p)
+            or unit["poly"].exterior.distance(p) <= 0.05
+        ]
+        unit["connected"] = any(
+            unit["poly"].distance(root) <= 0.05 for root in roots
+        )
+        unit["zones"] = []
+
+    for si, zone, raw in zones:
+        candidates = []
+        for ui, unit in enumerate(units):
+            if unit["poly"].distance(zone) > 0.05:
+                continue
+            inside = zone.intersection(unit["poly"]).area / zone.area if zone.area else 0
+            door_gap = min(
+                (zone.distance(p) for p in unit["doors"]),
+                default=99,
+            )
+            label_gap = min(
+                (
+                    zone.distance(p)
+                    for title, p in places
+                    if title in unit["labels"]
+                ),
+                default=99,
+            )
+            near = max(0, 0.7 - door_gap) if unit["doors"] else 0
+            score = (
+                0 if inside >= 0.5 else 1,
+                round(near, 4),
+                round(label_gap, 4),
+                -round(inside, 4),
+                -round(min(door_gap, 9), 4),
+                ui,
+            )
+            candidates.append((score, ui))
+        if not candidates:
+            continue
+        score, ui = min(candidates)
+        units[ui]["zones"].append((score, si, zone, raw))
+
+    for unit in units:
+        outline = unit["poly"]
+        scanners = []
+        for _, si, zone, raw in sorted(unit["zones"], key=lambda item: item[0]):
+            if zone.intersection(outline).area >= 0.9 * zone.area:
+                scanners.append((si, raw))
+                continue
+            joined = clean_union(outline, zone)
+            if joined is None:
+                continue
+            outline = joined
+            scanners.append((si, raw))
+        unit["poly"] = outline
+        unit["scanners"] = [raw for _, raw in sorted(scanners)]
+    shared[level] = [
+        dict(
+            rooms=unit["rooms"],
+            outline=rings(unit["poly"].exterior),
+            scanners=unit["scanners"],
+            open=not unit["connected"],
+        )
+        for unit in units
+    ]
 
 # The passenger map occasionally repeats a boarding lounge, or draws
 # neighbouring lease lines across each other. Keep one finish per patch.
@@ -527,7 +747,7 @@ pits = [
 ]
 
 # Match each apron bridge to the closest point on the outer departures
-# facade. The apron and passenger plans have independent simplification.
+# facade. Keep the wall tangent so the doorway follows the mapped floor edge.
 gates = {}
 for (r, a, b), ref in geo["stands"]:
     for i, letters in enumerate(["CD", "EF", "AB", "G"]):
@@ -535,10 +755,61 @@ for (r, a, b), ref in geo["stands"]:
             continue
         level = f"t{i + 1}.l2"
         pt = s.Point(r)
-        line = s.unary_union([g.exterior for g in s.get_parts(bounds[level])])
-        snap = nearest_points(pt, line)[1]
-        assert snap.distance(pt) < 2, (ref, snap.distance(pt))
-        gates[ref] = [round(snap.x, 5), round(snap.y, 5)]
+        best = None
+        for part in s.get_parts(bounds[level]):
+            ring = list(part.exterior.coords)
+            for a, b in zip(ring, ring[1:]):
+                snap = nearest_points(pt, s.LineString([a, b]))[1]
+                d = pt.distance(snap)
+                if best is None or d < best[0]:
+                    dx, dz = b[0] - a[0], b[1] - a[1]
+                    length = math.hypot(dx, dz) or 1
+                    best = (d, snap, dx / length, dz / length)
+        assert best[0] < 2, (ref, best[0])
+        snap, tx, tz = best[1], best[2], best[3]
+        gates[ref] = [
+            round(snap.x, 5),
+            round(snap.y, 5),
+            round(tx, 5),
+            round(tz, 5),
+        ]
+# Trim floor walls at every mapped bridge door.
+gate_walls = {}
+for level in ("t1.l2", "t2.l2", "t3.l2"):
+    cuts = []
+    for item in bridges[level]:
+        x, z = item["root"]
+        tx, tz = item["tangent"]
+        nx, nz = -tz, tx
+        half = item.get("doorWidth", BOARDING_DOOR_WIDTH) / 2 + 0.07
+        depth = 0.9
+        cuts.append(
+            s.Polygon(
+                [
+                    [x - tx * half - nx * depth, z - tz * half - nz * depth],
+                    [x + tx * half - nx * depth, z + tz * half - nz * depth],
+                    [x + tx * half + nx * depth, z + tz * half + nz * depth],
+                    [x - tx * half + nx * depth, z - tz * half + nz * depth],
+                ]
+            )
+        )
+    cut = s.unary_union(cuts) if cuts else None
+    level_walls = {}
+    if cut is not None:
+        for index, (kind, p) in enumerate(floors[level]["areas"]):
+            if kind != "wall":
+                continue
+            wall = s.Polygon(p).buffer(0)
+            if not wall.intersects(cut):
+                continue
+            trimmed = wall.difference(cut)
+            level_walls[str(index)] = [
+                rings(part.exterior)
+                for part in s.get_parts(trimmed)
+                if part.geom_type == "Polygon" and part.area > 0.0005
+            ]
+    gate_walls[level] = level_walls
+
 print(len(gates), "gate links")
 for l, lanes in belts.items():
     lanes2 = []
@@ -562,6 +833,7 @@ for l, lanes in belts.items():
             extensions=extensions,
             belts=belts,
             gates=gates,
+            gateWalls=gate_walls,
             finishes=finishes,
             shared=shared,
             pits=pits,

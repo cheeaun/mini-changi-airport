@@ -27,7 +27,8 @@
     "test:feed": "node --test tests/feed.test.js",
     "test:live": "node tests/live.js",
     "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format:check": "oxfmt --check",
+    "audit:gates": "node scripts/gate-audit.mjs"
   },
   "license": "UNLICENSED",
   "type": "module",

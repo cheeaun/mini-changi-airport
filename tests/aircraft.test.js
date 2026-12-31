@@ -219,7 +219,7 @@ for (const entry of map.stands) {
   const { center, end, direction, size } = standPose(entry)
   const arm = stands.get(id)?.arm
   const plane = new T.Object3D()
-  const pose = turnaroundPose(plane, arm, center, end, direction, size)
+  const pose = turnaroundPose(plane, arm, center, end, direction, size, id)
   // Pushback, turn and tow. The return follows the same poses in reverse.
   for (let t = 0; t <= 76; t += 0.5) {
     pose(t)

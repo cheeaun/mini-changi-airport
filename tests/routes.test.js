@@ -16,6 +16,8 @@ import {
 } from '../src/frontage.js'
 import { kerbs } from '../src/kerbs.js'
 import map from '../data/geography.json' with { type: 'json' }
+import bridgeData from '../data/bridges.json' with { type: 'json' }
+import layout from '../data/layout.json' with { type: 'json' }
 import frontages from '../data/frontages.json' with { type: 'json' }
 import { ways, cargoWays, roads, onRoad, loops, ribbons } from '../src/roads.js'
 import { Kit, T } from '../src/kit.js'
@@ -34,6 +36,36 @@ globalThis.document = {
   }),
 }
 const world = campus(aircraftFixtures)
+const gateLane = (level, x, z) => {
+  for (const bridge of bridgeData[level] || []) {
+    const [gx, gz] = bridge.root,
+      [ux, uz] = bridge.tangent,
+      nx = -uz,
+      nz = ux,
+      dx = x - gx,
+      dz = z - gz,
+      depth = dx * nx + dz * nz
+    if (
+      depth > -0.06 &&
+      depth < 0.8 &&
+      Math.abs(dx * ux + dz * uz) < Math.max(0.2, bridge.width / 2 + 0.06)
+    )
+      return true
+  }
+  if (level === 't4.l2')
+    for (const [ref, g] of Object.entries(layout.gates)) {
+      if (!ref.startsWith('G')) continue
+      const [gx, gz, ux, uz] = g,
+        dx = x - gx,
+        dz = z - gz
+      if (
+        Math.abs(dx * ux + dz * uz) < 0.38 &&
+        Math.abs(dx * uz - dz * ux) < 0.8
+      )
+        return true
+    }
+  return false
+}
 // Compare the shader palette with the original linear RGB buffers.
 {
   const direct = ribbons()
@@ -96,30 +128,6 @@ for (const x of jewelCrossings)
       )
 
 // Stay within the shared lounge so the search cannot escape via the corridor.
-function sharedGates(m, d) {
-  const g = d.room,
-    scan = g.scanner
-  assert(d.x > scan.x && d.z > scan.t && d.z < scan.b)
-  const gates = m.gates.filter((p) => inside(g, p.x, p.z))
-  assert.equal(gates.length, 2)
-  const queue = [[0, 0]],
-    seen = new Set(),
-    reached = new Set()
-  for (const [i, j] of queue) {
-    const key = i + ',' + j
-    if (seen.has(key)) continue
-    seen.add(key)
-    const x = d.x - 0.1 + i * 0.05,
-      z = d.z + j * 0.05
-    if (!inside(g, x, z) || !m.clear(x, z) || !m.support(x, z)) continue
-    for (const p of gates)
-      if (Math.hypot(p.x - x, p.z - z) < 0.45) reached.add(p.title.slice(5))
-    if (reached.size === 2) break
-    queue.push([i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1])
-  }
-  assert.equal(reached.size, 2, 'unreachable ' + gates.map((p) => p.title))
-  return [...reached].sort().join('/')
-}
 function reach(m, p, door, direction) {
   const walk = door && sidewalk(m.level)
   const step = 0.065,
@@ -195,7 +203,6 @@ let rows = 0,
   reclaimCount = 0,
   ticketDesks = 0
 let rooms = 0,
-  screened = 0,
   perimeters = 0
 const failures = []
 function check(ok, what, p) {
@@ -935,49 +942,16 @@ for (const label of cuts) {
     rooms += m.rooms.length + m.bathrooms.length
     if (m.level === 't4.l2') assert(!m.lounge)
     if (m.lounge) {
-      assert.equal(
-        m.gateRooms.length - (m.level === 't3.l2' ? 4 : 0),
-        m.lounge.doors.length,
-      )
-      const pairs = m.lounge.doors
-        .filter((d) => d.room.scanner)
-        .map((d) => sharedGates(m, d))
-        .sort()
-      assert.deepEqual(
-        pairs,
-        m.level === 't3.l2' ? ['A10/A9', 'A11/A12', 'A13/A14', 'B5/B6'] : [],
-      )
-      for (const d of m.lounge.doors) {
-        screened++
-        for (const side of [-1, 1]) {
-          const normal = { x: side * d.dz, z: -side * d.dx }
-          const start = {
-            x: d.x + normal.x * 0.105,
-            z: d.z + normal.z * 0.105,
-          }
-          check(
-            reach(m, start, null, normal),
-            m.level + ' isolated screening entrance',
-            start,
-          )
-          const x = d.x + side * 0.26 * d.dx,
-            z = d.z + side * 0.26 * d.dz
-          check(
-            rail(x, z, 0.09) && m.lounge.blocked(x, z, 0.09),
-            m.level + ' missing screening glass',
-            { x, z },
-          )
-        }
-        for (let j = -5; j <= 5; j++) {
-          const x = d.x + j * 0.04 * d.dz,
-            z = d.z - j * 0.04 * d.dx
-          check(
-            !rail(x, z) && m.clear(x, z) && m.support(x, z),
-            m.level + ' blocked screening door',
-            { x, z },
-          )
-        }
-      }
+      const covered = new Set()
+      for (const room of new Set(m.lounge.doors.map((d) => d.room)))
+        for (const id of room.members ?? [room.sourceIndex]) covered.add(id)
+      for (const room of m.gateRooms)
+        assert(
+          covered.has(room.sourceIndex),
+          m.level +
+            ' gate room without a holdroom outline: ' +
+            room.sourceIndex,
+        )
     }
     // Check the actual rendered guard at regular intervals along the
     // finished floor contours, including the short sides of stair wells.
@@ -989,7 +963,10 @@ for (const label of cuts) {
         for (let j = 0; j < count; j++) {
           const u = x + ((a - x) * (j + 0.5)) / count,
             v = z + ((b - z) * (j + 0.5)) / count
-          if (rail(u, v, 0.081)) {
+          if (
+            rail(u, v, 0.081) ||
+            (edge.kind === 'base' && edge.wallStyle === 'solid')
+          ) {
             perimeters++
             continue
           }
@@ -998,6 +975,7 @@ for (const label of cuts) {
             edge.crossing(u, v) ||
             edge.street(u, v) ||
             edge.gates.some(([l, r]) => Math.hypot(u - l, v - r) < 0.38) ||
+            gateLane(m.level, u, v) ||
             edge.landings?.some((q) => q.open(u, v))
           )
             continue
@@ -1252,7 +1230,6 @@ for (const x of jewelCrossings) {
 }
 console.log({
   rooms,
-  screened,
   perimeters,
   escalatorLandings: flights,
   movingWalks: belts,
@@ -1263,15 +1240,14 @@ assert.equal(rows, 47)
 assert.equal(ticketDesks, 1)
 assert.equal(reclaimCount, 33)
 // Jewel L3 has one shared entrance. Count compact fixtures separately.
-assert.equal(rooms, 196)
-assert.equal(screened, 70)
+assert.equal(rooms, 195)
 assert.equal(flights, 496)
 assert.equal(
   doors,
   porticos.reduce((n, p) => n + p.doors.length, 0),
 )
 assert.equal(belts, 142)
-assert.equal(readers, 356)
+assert.equal(readers, 357)
 assert.equal(failures.length, 0, failures.slice(0, 20).join('\n'))
 
 // Cross-check the shipped ground-storey geometry, independently of the

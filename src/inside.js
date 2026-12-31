@@ -1,4 +1,12 @@
 import wallPlans from '../data/shared-walls.json' with { type: 'json' }
+import {
+  openingHalf,
+  doorwayOpenings,
+  BOARDING_DOOR_WIDTH,
+  clipSegment,
+  pickScannerZone,
+  pointToEdges,
+} from './gateway.js'
 import roomPlans from '../data/restrooms.json' with { type: 'json' }
 import { amenities } from './amenities.js'
 import { heritage } from './heritage.js'
@@ -33,6 +41,7 @@ import {
 } from './skytrain.js'
 import { sidewalk, jewelCrossings } from './frontage.js'
 import layout from '../data/layout.json' with { type: 'json' }
+import bridgeData from '../data/bridges.json' with { type: 'json' }
 import { heights } from './grade.js'
 import { carousel } from './carousel.js'
 import { spatialGrid } from './spatial.js'
@@ -478,6 +487,42 @@ function stationWalls(p) {
 // The floor plans have long continuous perimeter lines across the station openings.
 // Keep the stretches of glass on either side of each platform.
 function railing(area, draw) {
+  const openings = (area.gates || []).flatMap(
+    ([x, z, ux, uz, width, doorWidth]) => {
+      let nx = uz,
+        nz = -ux
+      if (!inside(area, x + nx * 0.08, z + nz * 0.08)) {
+        nx = -nx
+        nz = -nz
+      }
+      return doorwayOpenings(
+        x,
+        z,
+        ux,
+        uz,
+        nx,
+        nz,
+        doorWidth ?? BOARDING_DOOR_WIDTH,
+      )
+    },
+  )
+  const segments = []
+  const safeDraw = (a, b, collect = true) => {
+    if (!openings.length) {
+      if (collect) segments.push([a[0], a[1], b[0], b[1]])
+      return draw(a, b)
+    }
+    for (const [ax, az, bx, bz] of clipSegment(
+      a[0],
+      a[1],
+      b[0],
+      b[1],
+      openings,
+    )) {
+      if (collect) segments.push([ax, az, bx, bz])
+      draw([ax, az], [bx, bz])
+    }
+  }
   along(area.p, (a, b) => {
     const dx = b[0] - a[0],
       dz = b[1] - a[1]
@@ -509,15 +554,14 @@ function railing(area, draw) {
         area.crossing?.(x, z) ||
         (area.stationLevel && (platformAt(x, z) || trainOpening(x, z))) ||
         (area.railOpening && onGuideway(x, z)) ||
-        area.gates?.some(([a, b]) => Math.hypot(a - x, b - z) < 0.33) ||
         area.adjoining?.some((other) => inside(other, x, z)) ||
         area.landings?.some((p) => p.open(x, z))
       ) {
-        if (start < j) draw(point(start), point(j))
+        if (start < j) safeDraw(point(start), point(j))
         start = j + 1
       }
     }
-    if (start < n) draw(point(start), b)
+    if (start < n) safeDraw(point(start), b)
   })
 }
 // The map polygons describe the space used by a row, including its queues.
@@ -683,6 +727,23 @@ function furnish(k, s, area, accent, anim, rows) {
         balustrade(k, s, a, b)
         return
       }
+      if (area.wallStyle === 'solid') {
+        k.line(0xd9e5df, vec(a, 0.17), vec(b, 0.17), 0.052, 0.34)
+        return
+      }
+      if (area.wallStyle === 'glass') {
+        s.glass.line(0x75bed0, vec(a, 0.169), vec(b, 0.169), 0.02, 0.32)
+        k.line(0x6f8d9b, vec(a, 0.014), vec(b, 0.014), 0.036, 0.028)
+        const start = vec(a, 0),
+          end = vec(b, 0),
+          len = start.distanceTo(end),
+          panes = Math.max(1, Math.round(len / 1.2))
+        for (let j = 1; j < panes; j++) {
+          const v = start.clone().lerp(end, j / panes)
+          k.box(0x6f8d9b, v.x, 0.17, v.z, 0.012, 0.32, 0.012)
+        }
+        return
+      }
       s.glass.line(0x5395b1, vec(a, 0.15), vec(b, 0.15), 0.044, 0.222)
       k.line(0x7a9bab, vec(a, 0.039), vec(b, 0.039), 0.069, 0.077)
       k.line(white, vec(a, 0.265), vec(b, 0.265), 0.09, 0.04)
@@ -697,7 +758,7 @@ function furnish(k, s, area, accent, anim, rows) {
       kind === 'food'
         ? pick([0xfaa455, 0xed7754, 0xe8a86d])
         : pick([0x7199ce, 0xb997d6, 0x64bba9, 0x619fb0, 0xeb9696])
-    const h = 0.36 + random() * 0.12
+    const h = 0.36 + (area.sourceIndex % 5) * 0.038 + random() * 0.003
     plate(p, 0.01, h, tint, 0x45647c)
     plate(p, h + 0.01, 0.095, kind === 'food' ? 0xffdbaf : 0xe1eaf3, tint)
     along(p, (a, b) => {
@@ -812,9 +873,6 @@ function furnish(k, s, area, accent, anim, rows) {
     railing(area, (a, b) => {
       balustrade(k, s, a, b)
     })
-  } else if (kind === 'bridge') {
-    plate(p, 0.02, 0.076, 0xb9dbeb)
-    along(p, (a, b) => k.line(white, vec(a, 0.124), vec(b, 0.124), 0.055, 0.14))
   } else if (kind === 'parking') {
     s.floorFill(area, 0x98a9b3)
   } else if (kind === 'wall') plate(p, 0.01, 0.27, white, 0xc1cbd2)
@@ -1329,12 +1387,23 @@ export function interior(
   const markedRooms = roomPlans[level]
     .filter((q) => q.marked && !fitRooms)
     .map(({ p }) => ({ p, ...bounds(p) }))
+  const baseShapes = floors[level].areas
+      .filter(([kind]) => kind === 'base')
+      .map(([, points]) => ({ p: points, ...bounds(points) })),
+    baseWall = (points) =>
+      baseShapes.some((base) =>
+        points.every(([x, z]) => pointToEdges(x, z, base.p) <= 0.06),
+      )
   const areas = floors[level].areas.flatMap(([kind, ring], i) => {
-    const unit = clippedUnit(level, i)
-    const polygons =
-      kind === 'wall' && index < 3 && level.endsWith('.l2')
+    const unit = clippedUnit(level, i),
+      rawRing = unit?.ring ?? ring,
+      gateWall = kind === 'wall' ? layout.gateWalls?.[level]?.[i] : null
+    if (kind === 'wall' && baseWall(rawRing)) return []
+    const polygons = gateWall
+      ? gateWall
+      : kind === 'wall' && index < 3 && level.endsWith('.l2')
         ? stationWalls(ring)
-        : [unit?.ring ?? ring]
+        : [rawRing]
     return polygons.map((p) => ({
       sourceIndex: i,
       finish: unit?.finish ?? layout.finishes[level][i],
@@ -1372,13 +1441,37 @@ export function interior(
   const partitions = gateRooms.filter(
     (g) => !shared.some((q) => q.rooms.includes(g.sourceIndex)),
   )
-  for (const { outline, scanner } of shared)
+  for (const { outline, scanners, scanner, rooms: members, open } of shared) {
+    const list = scanners || (scanner ? [scanner] : []),
+      zones = list.map((p) => ({ p, ...bounds(p) }))
     partitions.push({
       kind: 'gate',
       p: outline,
       ...bounds(outline),
-      scanner: { p: scanner, ...bounds(scanner) },
+      scanners: zones,
+      scanner: zones[0],
+      members,
+      open,
     })
+  }
+  const screenZones = areas.filter((a) => a.kind === 'security')
+  for (const g of partitions) {
+    if (g.scanner || g.scanners?.length) continue
+    const labels = directory.filter(
+      (p) =>
+        p.level === level &&
+        p.kind === 'gate' &&
+        p.title.startsWith('Gate ') &&
+        inside(g, p.x, p.z),
+    )
+    const points = labels.length ? labels.map((p) => [p.x, p.z]) : [[g.x, g.z]],
+      nearest = pickScannerZone(
+        g.p,
+        screenZones.map((zone) => zone.p),
+        points,
+      )
+    if (nearest >= 0) g.scannerZone = screenZones[nearest]
+  }
   const bases = areas.filter((a) => a.kind === 'base')
   let adjoining
   const joint = []
@@ -1573,11 +1666,21 @@ export function interior(
 
   const ranks = interchange(k, signs, level, points, arrivals)
   const valley = level === 'jewel.l3'
-  const thresholds = gates.length
-    ? Object.entries(layout.gates)
-        .filter(([ref]) => ['CD', 'EF', 'AB', 'G'][index]?.includes(ref[0]))
-        .map(([, p]) => p)
-    : []
+  const bridgeRows = bridgeData[level]?.map((item) => [
+    item.root[0],
+    item.root[1],
+    item.tangent[0],
+    item.tangent[1],
+    item.width,
+    item.doorWidth ?? BOARDING_DOOR_WIDTH,
+  ])
+  const thresholds = bridgeRows?.length
+    ? bridgeRows
+    : gates.length
+      ? Object.entries(layout.gates)
+          .filter(([ref]) => ['CD', 'EF', 'AB', 'G'][index]?.includes(ref[0]))
+          .map(([, p]) => p)
+      : []
   function seatBlocked(x, z) {
     return (
       thresholds.some(([a, b]) => Math.hypot(x - a, z - b) < 0.73) ||
@@ -1627,6 +1730,158 @@ export function interior(
           inside(outer, x, z) && !holes.some((h) => inside(h, x, z)),
       )
   const support = (x, z) => supportedBy(faceGrid, x, z)
+  // Keep a clear corridor inside every gate entrance. Partition glass and
+  // furniture must not cross the lane behind a doorway.
+  const gatePaths = []
+  const nearLift = (x, z) =>
+    points.some(
+      (p) =>
+        p.kind === 'lift' &&
+        Math.abs(x - p.x) < 0.27 &&
+        Math.abs(z - p.z) < 0.275,
+    )
+  function gateApproach(x, z) {
+    for (const [ax, az, bx, bz] of gatePaths) {
+      const ex = bx - ax,
+        ez = bz - az,
+        len = ex * ex + ez * ez || 1,
+        t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / len))
+      if (Math.hypot(x - ax - t * ex, z - az - t * ez) < 0.16) return true
+    }
+    for (const [gx, gz, ux, uz, width] of thresholds) {
+      let nx = width === undefined ? uz : -uz,
+        nz = width === undefined ? -ux : ux
+      if (width === undefined && !support(gx + nx * 0.08, gz + nz * 0.08)) {
+        nx = -nx
+        nz = -nz
+      }
+      const dx = x - gx,
+        dz = z - gz,
+        depth = dx * nx + dz * nz
+      if (depth < -0.06 || depth > 0.8) continue
+      const half = width === undefined ? 0.45 : Math.max(0.22, width / 2 + 0.06)
+      if (Math.abs(dx * ux + dz * uz) < half) return true
+    }
+    return false
+  }
+  function gatePanelCut(x, z, ex, ez) {
+    if (nearLift(x, z)) return true
+    for (const [gx, gz, ux, uz, width, doorWidth] of thresholds) {
+      let nx = width === undefined ? uz : -uz,
+        nz = width === undefined ? -ux : ux
+      if (width === undefined && !support(gx + nx * 0.08, gz + nz * 0.08)) {
+        nx = -nx
+        nz = -nz
+      }
+      const dx = x - gx,
+        dz = z - gz,
+        depth = dx * nx + dz * nz
+      if (depth < -0.06 || depth > 1.2) continue
+      const half = openingHalf(doorWidth ?? BOARDING_DOOR_WIDTH) + 0.015
+      if (Math.abs(dx * ux + dz * uz) >= half) continue
+      if (depth <= 0.35) return true
+    }
+    return false
+  }
+  const thresholdOwners = thresholds.map(([gx, gz]) => {
+    let best = null,
+      bestDistance = Infinity
+    for (const raw of gateRooms) {
+      const d = pointToEdges(gx, gz, raw.p)
+      if (d < bestDistance) {
+        bestDistance = d
+        best = raw.sourceIndex
+      }
+    }
+    return (
+      partitions.find(
+        (g) => g.sourceIndex === best || g.members?.includes(best),
+      ) ?? null
+    )
+  })
+  const gateOpenings = thresholds.flatMap(
+    ([gx, gz, ux, uz, width, doorWidth], index) => {
+      let nx = width === undefined ? uz : -uz,
+        nz = width === undefined ? -ux : ux
+      if (width === undefined && !support(gx + nx * 0.08, gz + nz * 0.08)) {
+        nx = -nx
+        nz = -nz
+      }
+      const owner = thresholdOwners[index]
+      return doorwayOpenings(
+        gx,
+        gz,
+        ux,
+        uz,
+        nx,
+        nz,
+        doorWidth ?? BOARDING_DOOR_WIDTH,
+      ).map((o) => ({
+        ...o,
+        owner,
+      }))
+    },
+  )
+  const gateOpeningsByRoom = new Map(
+    partitions.map((room) => [
+      room,
+      gateOpenings.map((o) =>
+        o.owner === room ? o : { ...o, d1: Math.max(o.d1, 0.4) },
+      ),
+    ]),
+  )
+  function gateHit(frame) {
+    for (const [gx, gz, ux, uz, width] of thresholds) {
+      let nx = width === undefined ? uz : -uz,
+        nz = width === undefined ? -ux : ux
+      if (width === undefined && !support(gx + nx * 0.08, gz + nz * 0.08)) {
+        nx = -nx
+        nz = -nz
+      }
+      const half =
+          width === undefined ? 0.45 : Math.max(0.22, width / 2 + 0.06),
+        local = ([x, z]) => {
+          const dx = x - gx,
+            dz = z - gz
+          return [dx * nx + dz * nz, dx * ux + dz * uz]
+        }
+      for (let index = 0; index < frame.p.length; index++) {
+        const a = local(frame.p[index]),
+          b = local(frame.p[(index + 1) % frame.p.length])
+        let enter = 0,
+          leave = 1
+        for (const [start, end, min, max] of [
+          [a[0], b[0], -0.06, 0.8],
+          [a[1], b[1], -half, half],
+        ]) {
+          const delta = end - start
+          if (Math.abs(delta) < 1e-9) {
+            if (start < min || start > max) {
+              enter = 2
+              break
+            }
+            continue
+          }
+          const t0 = (min - start) / delta,
+            t1 = (max - start) / delta
+          enter = Math.max(enter, Math.min(t0, t1))
+          leave = Math.min(leave, Math.max(t0, t1))
+        }
+        if (enter <= leave) return true
+      }
+      for (const [depth, side] of [
+        [-0.06, -half],
+        [-0.06, half],
+        [0.8, -half],
+        [0.8, half],
+      ]) {
+        const x = gx + nx * depth + ux * side,
+          z = gz + nz * depth + uz * side
+        if (inside(frame, x, z)) return true
+      }
+    }
+    return false
+  }
   const sharedFloor = (x, z) =>
     joint.length > 0 &&
     (extension(x, z) || baseGrid.at(x, z).some((b) => inside(b, x, z))) &&
@@ -1654,21 +1909,48 @@ export function interior(
   }
   // Trace the finished slab, including stair wells, infill and extensions.
   // Original hole outlines can end well away from a newly cut edge.
+  const underground = level.includes('.b'),
+    parkingAreas = areas.filter((a) => a.kind === 'parking'),
+    parkingDeck = (area) => {
+      if (!parkingAreas.length) return false
+      let hit = 0,
+        total = 0
+      for (let i = 0; i < 10; i++)
+        for (let j = 0; j < 10; j++) {
+          const x = area.l + ((i + 0.5) * (area.r - area.l)) / 10,
+            z = area.t + ((j + 0.5) * (area.b - area.t)) / 10
+          if (!inside(area, x, z)) continue
+          total++
+          if (parkingAreas.some((q) => inside(q, x, z))) hit++
+        }
+      return total > 0 && hit / total > 0.6
+    }
   const edges = faces.flatMap((rings) =>
-    rings.map((a, i) => ({
-      ...a,
-      kind: i ? 'void' : 'base',
-      shaftEdge: shafts.length
-        ? (x, z) =>
-            inShaft(x + 0.002, z) ||
-            inShaft(x - 0.002, z) ||
-            inShaft(x, z + 0.002) ||
-            inShaft(x, z - 0.002)
-        : null,
-      gates: thresholds,
-      pavement,
-      adjoining,
-    })),
+    rings.map((a, i) => {
+      const kind = i ? 'void' : 'base'
+      return {
+        ...a,
+        kind,
+        wallStyle:
+          kind === 'base'
+            ? underground
+              ? 'solid'
+              : parkingDeck(a)
+                ? 'balcony'
+                : 'glass'
+            : undefined,
+        shaftEdge: shafts.length
+          ? (x, z) =>
+              inShaft(x + 0.002, z) ||
+              inShaft(x - 0.002, z) ||
+              inShaft(x, z + 0.002) ||
+              inShaft(x, z - 0.002)
+          : null,
+        gates: thresholds,
+        pavement,
+        adjoining,
+      }
+    }),
   )
   const trees = []
   for (let area of [
@@ -1820,7 +2102,11 @@ export function interior(
     area.underSkytrain = level === 'jewel.l2'
     area.trees = trees
     area.reserved = (x, z) =>
-      seatBlocked(x, z) || nearStore(x, z) || pavement(x, z) || crossing(x, z)
+      seatBlocked(x, z) ||
+      nearStore(x, z) ||
+      pavement(x, z) ||
+      crossing(x, z) ||
+      points.some((p) => p.kind === 'wc' && Math.hypot(x - p.x, z - p.z) < 0.9)
     furnish(k, s, area, accent, anim, rows)
   }
   const waterfall = index === 4 && rainVortex(k, anim, resources, level)
@@ -2017,12 +2303,11 @@ export function interior(
         )
       }
     })
-  const reservedPath = (x, z) =>
+  const reservedBase = (x, z) =>
     inLanding(x, z) ||
     nearStore(x, z) ||
     pavement(x, z) ||
     crossing(x, z) ||
-    thresholds.some(([a, b]) => Math.hypot(a - x, b - z) < 0.33) ||
     belts.some(({ center, axis, width, length }) => {
       const u = x - center.x,
         v = z - center.z
@@ -2031,6 +2316,106 @@ export function interior(
         Math.abs(u * axis.x + v * axis.z) < length / 2 + 0.17
       )
     })
+  const thresholdCut = (x, z) =>
+    thresholds.some(([a, b]) => Math.hypot(a - x, b - z) < 0.33)
+  const reservedPath = (x, z) =>
+    reservedBase(x, z) || thresholdCut(x, z) || gateApproach(x, z)
+  const exteriorWall = (x, z) => {
+    if (!bases.some((base) => pointToEdges(x, z, base.p) < 0.04)) return false
+    return [
+      [0.06, 0],
+      [-0.06, 0],
+      [0, 0.06],
+      [0, -0.06],
+    ].some(([dx, dz]) => !bases.some((base) => inside(base, x + dx, z + dz)))
+  }
+  const farScreeningOpen = new WeakMap()
+  const opensFarSide = (room, x, z) => {
+    let segments = farScreeningOpen.get(room)
+    if (segments === undefined) {
+      segments = []
+      if (
+        room?.kind === 'gate' &&
+        !room.open &&
+        Array.isArray(room.scanners) &&
+        !room.scanners.length
+      ) {
+        const roots = thresholds
+          .filter((_, index) => thresholdOwners[index] === room)
+          .map(([rx, rz]) => [rx, rz])
+        if (roots.length) {
+          const points = room.p
+          let far = -1,
+            index = -1
+          for (let i = 0; i < points.length; i++) {
+            const [vx, vz] = points[i],
+              d = Math.min(
+                ...roots.map(([rx, rz]) => Math.hypot(vx - rx, vz - rz)),
+              )
+            if (d > far) {
+              far = d
+              index = i
+            }
+          }
+          if (index >= 0) {
+            const n = points.length
+            segments = [
+              [
+                points[(index - 1 + n) % n][0],
+                points[(index - 1 + n) % n][1],
+                points[index][0],
+                points[index][1],
+              ],
+              [
+                points[index][0],
+                points[index][1],
+                points[(index + 1) % n][0],
+                points[(index + 1) % n][1],
+              ],
+            ]
+          }
+        }
+      }
+      farScreeningOpen.set(room, segments)
+    }
+    return segments.some(
+      ([ax, az, bx, bz]) =>
+        pointToEdges(x, z, [
+          [ax, az],
+          [bx, bz],
+        ]) < 0.02,
+    )
+  }
+  const gateWallOpen = (x, z, room) => {
+    if (room?.open || exteriorWall(x, z)) return true
+    if (opensFarSide(room, x, z)) return true
+    const owned = Array.isArray(room?.scanners)
+      ? room.scanners
+      : room?.scannerZone
+        ? [room.scannerZone]
+        : room?.scanner
+          ? [room.scanner]
+          : []
+    if (
+      owned.some(
+        (zone) => inside(zone, x, z) || pointToEdges(x, z, zone.p) < 0.07,
+      )
+    )
+      return true
+    return (
+      inLanding(x, z) ||
+      nearStore(x, z) ||
+      nearLift(x, z) ||
+      belts.some(({ center, axis, width, length }) => {
+        const u = x - center.x,
+          v = z - center.z
+        return (
+          Math.abs(u * axis.z - v * axis.x) < width / 2 + 0.06 &&
+          Math.abs(u * axis.x + v * axis.z) < length / 2 + 0.17
+        )
+      })
+    )
+  }
   let lounge,
     rooms = [],
     bathrooms = []
@@ -2067,7 +2452,7 @@ export function interior(
       inside,
       support,
       clear,
-      reservedPath,
+      reservedBase,
       fitRooms
         ? []
         : roomPlans[level]
@@ -2076,8 +2461,55 @@ export function interior(
               const edge = roomEdges(q.p, (x, z) => inside(q, x, z))[q.edge]
               return { at: (t) => edge.at(q.u + t), yaw: edge.yaw }
             }),
+      gatePanelCut,
+      (ax, az, bx, bz, room) =>
+        clipSegment(
+          ax,
+          az,
+          bx,
+          bz,
+          gateOpeningsByRoom.get(room) ?? gateOpenings,
+        ),
+      thresholds.map(([x, z]) => [x, z]),
+      roomPlans[level].filter((q) => q.p).map((q) => q.p),
+      gateWallOpen,
     )
+  if (lounge?.doors.length) {
+    // Keep the passage from every bridge door to its screening entry open.
+    for (const [gx, gz, ux, uz] of thresholds) {
+      const nx = -uz,
+        nz = ux,
+        start = [gx + nx * 0.16, gz + nz * 0.16]
+      let door = null,
+        best = Infinity
+      for (const d of lounge.doors) {
+        if (!inside(d.room, start[0], start[1])) continue
+        const distance = Math.hypot(d.x - gx, d.z - gz)
+        if (distance < best) {
+          best = distance
+          door = d
+        }
+      }
+      if (!door)
+        for (const d of lounge.doors) {
+          const distance = Math.hypot(d.x - gx, d.z - gz)
+          if (distance < best) {
+            best = distance
+            door = d
+          }
+        }
+      if (door) gatePaths.push([gx, gz, door.x, door.z])
+    }
+  }
   let selected = roomPlans[level]
+  if (!fitRooms) {
+    // Drop fitted rooms that overlap a gate lane. The floor label can fall
+    // back to a smaller room clear of the doorway.
+    selected = selected.filter((q) => {
+      if (!q.p) return true
+      return !gateHit({ p: q.p, ...bounds(q.p) })
+    })
+  }
   if (fitRooms) {
     const empty = crowdSpace(0.06, 0.31, [k, s.glass, boards, bed], true)
     const free = (x, z) =>
@@ -2240,7 +2672,7 @@ export function interior(
       !reservedPath(x, z) &&
       !approach(x, z) &&
       !bathrooms.some((q) => distance(q, { x, z }) < 0.35) &&
-      !rooms.some((q) => Math.hypot(x - q.x, z - q.z) < 0.55 * q.scale) &&
+      !rooms.some((q) => Math.hypot(x - q.x, z - q.z) < 0.8 * q.scale) &&
       !storeGrid.at(x, z).some((a) => inside(a, x, z)) &&
       !lounge?.doors.some((q) => distance(q, { x, z }) < 0.36) &&
       clear(x, z),
@@ -2322,8 +2754,8 @@ export function interior(
     })
     for (const part of guards.children) part.material = glass
     resources.push(glass)
-    k.group.add(guards)
   }
+  k.group.add(guards)
   const crowd = new Kit()
   const people = crowds(
     crowd,
@@ -2443,6 +2875,7 @@ export function interior(
           (b) =>
             inside(b, x, z) &&
             !drive(b) &&
+            !gateApproach(x, z) &&
             !(
               b.kind === 'wc' &&
               (rooms.some((q) => q.entry(x, z)) ||

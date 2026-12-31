@@ -13,12 +13,30 @@ export function lounges(
   clear,
   reserved,
   entrances = [],
+  gateCut = () => false,
+  gateClip = null,
+  gateDoors = [],
+  roomObstacles = [],
+  wallOpen = () => false,
 ) {
   const gates = areas.filter((a) => a.kind === 'gate')
   const scanners = areas.filter((a) => a.kind === 'security')
   const doors = [],
     panels = []
   const panelGrid = spatialGrid(2)
+  const edgeDistance = (x, z, p) => {
+    let best = Infinity
+    for (let i = 0; i < p.length; i++) {
+      const [ax, az] = p[i],
+        [bx, bz] = p[(i + 1) % p.length],
+        ex = bx - ax,
+        ez = bz - az,
+        len = ex * ex + ez * ez || 1,
+        t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / len))
+      best = Math.min(best, Math.hypot(x - ax - t * ex, z - az - t * ez))
+    }
+    return best
+  }
   const blocked = (x, z, pad = 0.036) =>
     panelGrid.at(x, z).some((p) => {
       const u = x - p.x,
@@ -30,8 +48,60 @@ export function lounges(
         Math.abs(u * p.dz - v * p.dx) < pad
       )
     })
+  // Overlapping room outlines share one wall. Remove the second copy so
+  // adjacent holdrooms do not render double glazing.
+  function segment(a, b) {
+    const d = a.distanceTo(b)
+    if (d < 0.008) return
+    const dx = (b.x - a.x) / d,
+      dz = (b.z - a.z) / d
+    let intervals = [[0, d]]
+    for (const q of panels) {
+      if (Math.abs(q.dx * dx + q.dz * dz) < 0.995) continue
+      if (Math.abs((q.x - a.x) * dz - (q.z - a.z) * dx) > 0.035) continue
+      const proj = (x, z) => (x - a.x) * dx + (z - a.z) * dz
+      const t0 = proj(q.x - q.dx * q.r, q.z - q.dz * q.r),
+        t1 = proj(q.x + q.dx * q.r, q.z + q.dz * q.r),
+        o0 = Math.max(0, Math.min(t0, t1)),
+        o1 = Math.min(d, Math.max(t0, t1))
+      if (o1 - o0 <= 0.01) continue
+      const next = []
+      for (const [s0, s1] of intervals) {
+        if (o1 <= s0 || o0 >= s1) {
+          next.push([s0, s1])
+          continue
+        }
+        if (o0 > s0) next.push([s0, o0])
+        if (o1 < s1) next.push([o1, s1])
+      }
+      intervals = next
+      if (!intervals.length) return
+    }
+    for (const [s0, s1] of intervals) {
+      if (s1 - s0 < 0.012) continue
+      addPanel(a.clone().lerp(b, s0 / d), a.clone().lerp(b, s1 / d))
+    }
+  }
+  const inPoly = (p, x, z) => {
+    let insideNow = false
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      const [xi, zi] = p[i],
+        [xj, zj] = p[j]
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi)
+        insideNow = !insideNow
+    }
+    return insideNow
+  }
+  const inRoom = (x, z) => roomObstacles.some((p) => inPoly(p, x, z))
   // Turn the partition into the two jambs. The room stays on the gate side.
-  function panel(a, b) {
+  function panel(a, b, room) {
+    if (!gateClip) return panelCore(a, b)
+    for (const [ax, az, bx, bz] of gateClip(a.x, a.z, b.x, b.z, room)) {
+      if (Math.hypot(bx - ax, bz - az) < 0.008) continue
+      panelCore(V(ax, 0, az), V(bx, 0, bz))
+    }
+  }
+  function panelCore(a, b) {
     const length = a.distanceTo(b)
     if (length > 0.25)
       for (const { at, yaw } of entrances) {
@@ -62,7 +132,7 @@ export function lounges(
       }
     segment(a, b)
   }
-  function segment(a, b) {
+  function addPanel(a, b) {
     const d = a.distanceTo(b)
     if (d < 0.008) return
     const panel = {
@@ -88,10 +158,11 @@ export function lounges(
       k.box(0x789ba4, p.x, 0.171, p.z, 0.019, 0.323, 0.019)
     }
   }
+  const rooms = []
   for (const g of gates) {
-    const targets = g.scanner ? [g.scanner] : scanners
-    let door,
-      best = Infinity
+    const targetSets = g.scanners?.length
+      ? g.scanners.map((q) => [q])
+      : [g.scanner ? [g.scanner] : g.scannerZone ? [g.scannerZone] : scanners]
     // Smooth short sawtooth edges on the seating polygons. The
     // glass follows the aisle rather than folding around each seat.
     const outline = g.p.map(([x, z], j, p) => {
@@ -107,99 +178,161 @@ export function lounges(
       const dx = (u - x) / d,
         dz = (v - z) / d
       const at = (t, h = 0) => V(x + dx * t - dz * h, 0, z + dz * t + dx * h)
-      for (let t = 0.22; t < d - 0.215; t += 0.085) {
-        const p = at(t)
-        const score =
-          Math.min(...targets.map((q) => Math.hypot(q.x - p.x, q.z - p.z))) +
-          0.032 / Math.min(t, d - t)
-        if (score >= best) continue
-        const good = [-0.23, -0.11, 0, 0.11, 0.23].every((h) => {
-          const q = at(t, h)
-          return (
-            support(q.x, q.z) &&
-            clear(q.x, q.z) &&
-            !blocked(q.x, q.z, 0.08) &&
-            !reserved(q.x, q.z)
-          )
-        })
-        if (
-          !good ||
-          gates.some(
-            (other) =>
-              other !== g &&
-              [-0.15, 0.15].some((h) => {
-                const q = at(t, h)
-                return inside(other, q.x, q.z)
-              }),
-          )
-        )
-          continue
-        best = score
-        door = { x: p.x, z: p.z, dx, dz, room: g }
-      }
-      return { at, d }
+      const bridge = gateDoors.some(([gx, gz]) => {
+        const t = Math.max(0, Math.min(1, ((gx - x) * dx + (gz - z) * dz) / d))
+        return Math.hypot(gx - (x + dx * d * t), gz - (z + dz * d * t)) < 0.15
+      })
+      return { at, d, dx, dz, bridge }
     })
-    if (!door) continue
-    doors.push(door)
-    const { x, z, dx, dz } = door
-    const yaw = Math.atan2(-dz, dx)
-    for (const { at, d } of edges) {
-      const n = Math.ceil(d / 0.054)
-      let start = 0
-      for (let j = 0; j < n; j++) {
-        const p = at(((j + 0.5) * d) / n)
-        // Leave the jet bridge throat, public travelators and stair approaches open.
-        if (
-          !support(p.x, p.z) ||
-          reserved(p.x, p.z) ||
-          blocked(p.x, p.z, 0.012) ||
-          doors.some((q) => {
-            const u = p.x - q.x,
-              v = p.z - q.z
+    const placed = []
+    for (const targets of targetSets) {
+      let door,
+        best = Infinity,
+        fallback = null,
+        fallbackBest = Infinity,
+        loose = null,
+        looseBest = Infinity
+      for (const { at, d, dx, dz, bridge } of edges) {
+        for (let t = 0.31; t < d - 0.305; t += 0.085) {
+          const p = at(t)
+          // Keep a short screening passage between the entry and every bridge door.
+          if (
+            gateDoors.some(([gx, gz]) => Math.hypot(gx - p.x, gz - p.z) < 0.7)
+          )
+            continue
+          if (placed.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.5))
+            continue
+          const zoneGap = Math.min(
+              ...targets.map((q) =>
+                inside(q, p.x, p.z) ? 0 : edgeDistance(p.x, p.z, q.p),
+              ),
+            ),
+            roomDistance = Math.hypot(p.x - g.x, p.z - g.z),
+            score =
+              zoneGap * 4 +
+              roomDistance * 0.25 +
+              (bridge ? 0.5 : 0) +
+              0.032 / Math.min(t, d - t)
+          const center = at(t, 0),
+            looseOk =
+              support(center.x, center.z) &&
+              clear(center.x, center.z) &&
+              !blocked(center.x, center.z, 0.08) &&
+              !(
+                inside(g, center.x, center.z) && reserved(center.x, center.z)
+              ) &&
+              !gateCut(center.x, center.z, dx, dz) &&
+              !inRoom(center.x, center.z) &&
+              !gates.some(
+                (other) => other !== g && inside(other, center.x, center.z),
+              )
+          if (looseOk && score < looseBest) {
+            looseBest = score
+            loose = { x: p.x, z: p.z, dx, dz, score }
+          }
+          const good = [-0.23, -0.11, 0, 0.11, 0.23].every((h) => {
+            const q = at(t, h)
             return (
-              Math.abs(u * q.dx + v * q.dz) < 0.177 &&
-              Math.abs(u * q.dz - v * q.dx) < 0.31
+              support(q.x, q.z) &&
+              clear(q.x, q.z) &&
+              !blocked(q.x, q.z, 0.08) &&
+              !(inside(g, q.x, q.z) && reserved(q.x, q.z)) &&
+              !inRoom(q.x, q.z)
             )
           })
-        ) {
-          if (start < j) panel(at((start * d) / n), at((j * d) / n))
-          start = j + 1
+          if (
+            !good ||
+            gates.some(
+              (other) =>
+                other !== g &&
+                [-0.15, 0.15].some((h) => {
+                  const q = at(t, h)
+                  return inside(other, q.x, q.z)
+                }),
+            )
+          )
+            continue
+          if (score < fallbackBest) {
+            fallbackBest = score
+            fallback = { x: p.x, z: p.z, dx, dz, score }
+          }
+          const sideOk = [-0.26, 0.26].every((side) =>
+            [-0.11, 0, 0.11].every((h) => {
+              const q = at(t + side, h)
+              return (
+                support(q.x, q.z) &&
+                clear(q.x, q.z) &&
+                !blocked(q.x, q.z, 0.08) &&
+                !(inside(g, q.x, q.z) && reserved(q.x, q.z)) &&
+                !gateCut(q.x, q.z, dx, dz) &&
+                !inRoom(q.x, q.z)
+              )
+            }),
+          )
+          if (!sideOk || score >= best) continue
+          best = score
+          door = { x: p.x, z: p.z, dx, dz, score }
         }
       }
-      if (start < n) panel(at((start * d) / n), at(d))
+      const chosen = door || fallback || loose
+      if (!chosen) continue
+      const entry = {
+        x: chosen.x,
+        z: chosen.z,
+        dx: chosen.dx,
+        dz: chosen.dz,
+        room: g,
+        zone: targets[0],
+      }
+      placed.push(entry)
+      doors.push(entry)
+      rooms.push({ door: entry, edges, room: g })
     }
-    for (const s of [-1, 1]) {
-      k.box(
-        dark,
-        x + s * 0.18 * dx,
-        0.183,
-        z + s * 0.18 * dz,
-        0.033,
-        0.344,
-        0.055,
-        yaw,
-      )
-      k.box(
-        0x4ef3a4,
-        x + s * 0.18 * dx,
-        0.234,
-        z + s * 0.18 * dz,
-        0.035,
-        0.038,
-        0.059,
-        yaw,
-      )
-      signs.sign(
-        'Screening',
-        dark,
-        x - s * 0.036 * dz,
-        0.384,
-        z + s * 0.036 * dx,
-        yaw + (s < 0 ? pi : 0),
-        0.48,
-      )
+  }
+  const shown = new Set()
+  for (const { edges, room } of rooms) {
+    const outline = shown.has(edges) ? [] : edges
+    shown.add(edges)
+    for (const { at, d } of outline) {
+      const a = at(0),
+        b = at(d)
+      const pieces = gateClip
+        ? gateClip(a.x, a.z, b.x, b.z, room)
+        : [[a.x, a.z, b.x, b.z]]
+      for (const [ax, az, bx, bz] of pieces) {
+        const len = Math.hypot(bx - ax, bz - az)
+        if (len < 0.012) continue
+        const steps = Math.max(1, Math.ceil(len / 0.025))
+        let start = 0
+        for (let j = 0; j < steps; j++) {
+          const t = (j + 0.5) / steps,
+            x = ax + (bx - ax) * t,
+            z = az + (bz - az) * t
+          if (!wallOpen(x, z, room)) continue
+          if (start < j)
+            panel(
+              V(
+                ax + (bx - ax) * (start / steps),
+                0,
+                az + (bz - az) * (start / steps),
+              ),
+              V(ax + (bx - ax) * (j / steps), 0, az + (bz - az) * (j / steps)),
+              room,
+            )
+          start = j + 1
+        }
+        if (start < steps)
+          panel(
+            V(
+              ax + (bx - ax) * (start / steps),
+              0,
+              az + (bz - az) * (start / steps),
+            ),
+            V(bx, 0, bz),
+            room,
+          )
+      }
     }
-    k.box(dark, x, 0.384, z, 0.5, 0.108, 0.066, yaw)
   }
   return { doors, panels, blocked }
 }

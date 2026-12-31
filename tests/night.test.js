@@ -1,6 +1,7 @@
 import { aircraftFixtures } from './aircraft-fixtures.js'
 import assert from 'node:assert/strict'
 import { T, illuminateTraffic } from '../src/kit.js'
+import bridgeData from '../data/bridges.json' with { type: 'json' }
 import {
   night,
   Illuminated,
@@ -10,11 +11,13 @@ import {
   streetLight,
   streetBounds,
   trafficLight,
+  glossMaterials,
 } from '../src/lighting.js'
 import { runwayDistance } from '../src/roads.js'
 import { nearTaxiway } from '../src/landscape.js'
 import map from '../data/geography.json' with { type: 'json' }
-import { airport } from '../src/airport.js'
+import layout from '../data/layout.json' with { type: 'json' }
+import { airport, gateHall } from '../src/airport.js'
 import { sheltered, canopyGlow } from '../src/pavement.js'
 import { heights } from '../src/grade.js'
 
@@ -150,6 +153,24 @@ for (const [h, strength] of [
     assert.equal(f.material.emissiveIntensity, strength)
   }
 }
+let solarCells = 0
+const glossUsed = new Set()
+root.traverse((o) => {
+  if (o.isInstancedMesh && glossMaterials.has(o.material)) {
+    solarCells += o.count
+    glossUsed.add(o.material)
+  }
+})
+assert(solarCells > 150, 'solar cells use a glossy finish')
+assert(glossUsed.size > 0)
+for (const material of glossUsed)
+  assert(material.envMap && material.roughness < 0.3 && material.metalness > 0)
+const [gloss] = glossUsed
+setSun(sunlight(Date.UTC(2026, 2, 20, 4), map.bearing))
+const daylightGloss = gloss.envMapIntensity
+setSun(sunlight(Date.UTC(2026, 2, 20, 16), map.bearing))
+assert(daylightGloss > gloss.envMapIntensity + 0.3, 'night sky reflection')
+setSun(sunlight(Date.UTC(2026, 2, 20, 4), map.bearing))
 for (const shell of field.shells.slice(0, 4)) {
   assert(
     shell.children.some((g) =>
@@ -626,15 +647,133 @@ const emission = (group, tint) =>
   group.children
     .filter((o) => o.material?.emissive?.getHex() === tint)
     .reduce((n, o) => n + o.count, 0)
-let bridges = 0
-for (const terminal of field.connectors) {
-  const fixed = emission(terminal, 0xc4b9a6)
-  assert(fixed > 15)
-  assert.equal(emission(terminal, 0xb9af9e), fixed)
-  assert.equal(emission(terminal, 0xdfd7c2), fixed)
-  bridges += fixed
+const thresholds = map.terminals.map(() => [])
+for (const entry of map.stands) {
+  const [[root], ref] = entry
+  if (!/^[A-Z]/.test(ref)) continue
+  const threshold = layout.gates[ref]
+  if (threshold) thresholds[gateHall(ref)].push(threshold)
 }
-assert.equal(bridges, field.traffic.stands.size)
+const gateColor = new T.Color(),
+  gateMatrix = new T.Matrix4()
+const columnLength = (m, c) =>
+  Math.hypot(m.elements[c * 4], m.elements[c * 4 + 1], m.elements[c * 4 + 2])
+const gateDet = (m) => {
+  const e = m.elements
+  return e[5] * (e[0] * e[10] - e[2] * e[8])
+}
+function insideDeck(deck, item, margin) {
+  const inverse = deck.clone().invert()
+  for (const x of [-0.5, 0.5])
+    for (const z of [-0.5, 0.5]) {
+      const p = new T.Vector3(x, 0, z).applyMatrix4(item).applyMatrix4(inverse)
+      const half = 0.5
+      if (p.z < -1e-4 || p.z > 1 + 1e-4 || Math.abs(p.x) > half + margin)
+        return false
+    }
+  return true
+}
+let bridges = 0,
+  mapBridgeCount = 0,
+  t4Bridges = 0,
+  ribsChecked = 0,
+  skylightsChecked = 0
+for (const [i, terminal] of field.connectors.entries()) {
+  const mapList = bridgeData[['t1.l2', 't2.l2', 't3.l2'][i]] || []
+  if (mapList.length) {
+    const roots = mapList.filter(
+      (item, j) =>
+        !mapList
+          .slice(0, j)
+          .some(
+            (prior) =>
+              Math.hypot(
+                prior.root[0] - item.root[0],
+                prior.root[1] - item.root[1],
+              ) < 0.05,
+          ),
+    )
+    assert(emission(terminal, 0xc4b9a6) >= 1, 'mapped bridge glass walls')
+    assert(
+      emission(terminal, 0xb9af9e) >= mapList.length,
+      'mapped bridge rotundas',
+    )
+    assert(emission(terminal, 0xdfd7c2) >= roots.length, 'mapped bridge doors')
+    bridges += mapList.length
+    mapBridgeCount += mapList.length
+    continue
+  }
+  const fixed = emission(terminal, 0xc4b9a6),
+    supplied = thresholds[i],
+    unique = supplied.filter(
+      ([x, z], j) =>
+        !supplied.slice(0, j).some(([u, v]) => Math.hypot(u - x, v - z) < 0.05),
+    )
+  const decks = [],
+    roofs = [],
+    ribs = [],
+    skylights = []
+  terminal.traverse((o) => {
+    if (!o.isInstancedMesh) return
+    const deckGeometry = o.geometry.name === 'BridgeDeckGeometry',
+      box = o.geometry.type === 'BoxGeometry'
+    if (!deckGeometry && !box) return
+    for (let j = 0; j < o.count; j++) {
+      o.getMatrixAt(j, gateMatrix)
+      o.getColorAt(j, gateColor)
+      const hex = gateColor.getHexString(),
+        m = gateMatrix.clone()
+      if (deckGeometry) {
+        o.geometry.computeBoundingBox()
+        assert(
+          Math.abs(
+            o.geometry.boundingBox.max.x - o.geometry.boundingBox.min.x - 1,
+          ) < 1e-6,
+          'gate lane width must not shrink',
+        )
+        assert(gateDet(m) > 0, 'bridge deck is mirrored')
+        if (hex === '4986a2') decks.push(m)
+        else if (hex === 'fffdf3') roofs.push(m)
+      } else if (
+        hex === 'e0e9e9' &&
+        Math.abs(columnLength(m, 1) - 0.6) < 0.001 &&
+        Math.abs(columnLength(m, 2) - 0.046) < 0.001
+      )
+        ribs.push(m)
+      else if (
+        hex === 'a6b9c1' &&
+        Math.abs(columnLength(m, 1) - 0.112) < 0.001 &&
+        Math.abs(columnLength(m, 2) - 0.57) < 0.001
+      )
+        skylights.push(m)
+    }
+  })
+  assert.equal(decks.length, fixed, 'bridge decks must span')
+  assert.equal(roofs.length, fixed, 'bridge roofs must span')
+  assert.equal(emission(terminal, 0xb9af9e), fixed)
+  assert.equal(emission(terminal, 0xdfd7c2), unique.length)
+  assert.equal(gateDet(roofs[0]) > 0, true)
+  for (const rib of ribs)
+    assert(
+      decks.some((deck) => insideDeck(deck, rib, 0.05)),
+      'bridge rib crosses the wall or deck',
+    )
+  for (const sky of skylights)
+    assert(
+      roofs.some((roof) => insideDeck(roof, sky, 0.01)),
+      'bridge skylight leaves its roof',
+    )
+  ribsChecked += ribs.length
+  skylightsChecked += skylights.length
+  assert(fixed > 15)
+  bridges += fixed
+  t4Bridges += fixed
+}
+assert.equal(mapBridgeCount, 89)
+assert(t4Bridges > 0)
+assert(ribsChecked >= t4Bridges * 3)
+assert(skylightsChecked > 0)
+assert.equal(bridges, mapBridgeCount + t4Bridges)
 for (const { arm } of field.traffic.stands.values()) {
   assert.equal(emission(arm, 0xc6bda9), 1)
   assert.equal(emission(arm, 0xb4ad92), 1)

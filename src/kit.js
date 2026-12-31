@@ -4,6 +4,7 @@ import {
   hallLight,
   gardenLight,
   trafficLight,
+  glossMaterials,
 } from './lighting.js'
 import { painted } from './livery.js'
 import { schemes } from './paint.js'
@@ -89,6 +90,57 @@ function trafficShading(shader) {
 }
 const trafficMat = mat.clone()
 trafficMat.onBeforeCompile = trafficShading
+function skyReflection() {
+  const width = 64,
+    height = 32,
+    data = new Uint8Array(width * height * 4),
+    zenith = [144, 186, 234],
+    horizon = [226, 237, 246],
+    ground = [104, 122, 108]
+  for (let y = 0; y < height; y++) {
+    const up = ((y + 0.5) / height) * 2 - 1,
+      t = Math.abs(up) ** 0.65,
+      from = up >= 0 ? horizon : ground,
+      to = up >= 0 ? zenith : horizon,
+      c = from.map((v, i) => Math.round(v + (to[i] - v) * t))
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4
+      data[i] = c[0]
+      data[i + 1] = c[1]
+      data[i + 2] = c[2]
+      data[i + 3] = 255
+    }
+  }
+  const texture = new T.DataTexture(data, width, height, T.RGBAFormat)
+  texture.mapping = T.EquirectangularReflectionMapping
+  texture.colorSpace = T.SRGBColorSpace
+  texture.magFilter = T.LinearFilter
+  texture.minFilter = T.LinearFilter
+  texture.needsUpdate = true
+  return texture
+}
+const polished = new WeakMap()
+let glossMat
+function polishedGeometry(g) {
+  if (!glossMat) {
+    glossMat = new T.MeshStandardMaterial({
+      roughness: 0.22,
+      metalness: 0.3,
+      envMap: skyReflection(),
+      envMapIntensity: 0.85,
+    })
+    glossMat.onBeforeCompile = contactWall
+    glossMat.ambientShade = true
+    glossMaterials.add(glossMat)
+  }
+  if (!polished.has(g)) {
+    const geometry = g.clone()
+    geometry.name = g.name
+    finishes.set(geometry, glossMat)
+    polished.set(g, geometry)
+  }
+  return polished.get(g)
+}
 // Painted markings are thin decals above their pavement. Offset their depth
 // so they do not fight the surface below at any zoom or depth precision.
 function decal(material, compile) {
@@ -126,6 +178,11 @@ export function lit(color, emission = color) {
   c.emission = emission
   return c
 }
+export function shine(color) {
+  const c = new T.Color(color)
+  c.gloss = true
+  return c
+}
 function glowing(g, emission) {
   if (!emitters.has(g)) emitters.set(g, new Map())
   const variants = emitters.get(g)
@@ -141,6 +198,62 @@ function glowing(g, emission) {
   return variants.get(emission)
 }
 const surface = new T.PlaneGeometry().rotateX(-Math.PI / 2)
+// Unit sheared prism. Both edges have width 1. Shear aligns the near edge
+// with a wall without narrowing the gate lane. Height runs from -.5 to .5.
+const deck = (() => {
+  const a = [-0.5, -0.5, 0],
+    b = [0.5, -0.5, 0],
+    c = [-0.5, 0.5, 0],
+    d = [0.5, 0.5, 0],
+    e = [-0.5, -0.5, 1],
+    f = [0.5, -0.5, 1],
+    g = [-0.5, 0.5, 1],
+    h = [0.5, 0.5, 1]
+  const points = [
+    a,
+    c,
+    d,
+    a,
+    d,
+    b,
+    e,
+    f,
+    h,
+    e,
+    h,
+    g,
+    c,
+    g,
+    h,
+    c,
+    h,
+    d,
+    a,
+    b,
+    f,
+    a,
+    f,
+    e,
+    a,
+    e,
+    g,
+    a,
+    g,
+    c,
+    b,
+    d,
+    h,
+    b,
+    h,
+    f,
+  ].flat()
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(points, 3))
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
+  geometry.name = 'BridgeDeckGeometry'
+  return geometry
+})()
 const dummy = new T.Object3D()
 const palette = new Map()
 function paintColor(c) {
@@ -154,18 +267,41 @@ export class Kit {
     this.parts = new Map()
     this.group = new T.Group()
   }
-  put(g, c, x, y, z, w, h, d, ry = 0, rz = 0, rx = 0) {
+  matrix(g, c, m) {
     if (c?.emission !== undefined) g = glowing(g, c.emission)
+    else if (c?.gloss) g = polishedGeometry(g)
+    if (!this.parts.has(g)) this.parts.set(g, [])
+    this.parts.get(g).push([m, paintColor(c)])
+  }
+  put(g, c, x, y, z, w, h, d, ry = 0, rz = 0, rx = 0) {
     dummy.position.set(x, y, z)
     dummy.rotation.set(rx, ry, rz, 'YXZ')
     dummy.scale.set(w, h, d)
-    const matrix = new T.Matrix4().compose(
-      dummy.position,
-      dummy.quaternion,
-      dummy.scale,
+    this.matrix(
+      g,
+      c,
+      new T.Matrix4().compose(dummy.position, dummy.quaternion, dummy.scale),
     )
-    if (!this.parts.has(g)) this.parts.set(g, [])
-    this.parts.get(g).push([matrix, paintColor(c)])
+  }
+  deck(c, a, b, ux, uz, width, height) {
+    const m = new T.Matrix4()
+      .makeBasis(
+        V(ux * width, 0, uz * width),
+        V(0, height, 0),
+        b.clone().sub(a),
+      )
+      .setPosition(a)
+    this.matrix(deck, c, m)
+  }
+  shear(c, p, ux, uz, width, height, vx, vz, depth) {
+    const m = new T.Matrix4()
+      .makeBasis(
+        V(ux * width, 0, uz * width),
+        V(0, height, 0),
+        V(vx * depth, 0, vz * depth),
+      )
+      .setPosition(p)
+    this.matrix(cube, c, m)
   }
   box(...a) {
     this.put(cube, ...a)
