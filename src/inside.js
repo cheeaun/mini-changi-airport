@@ -1240,7 +1240,7 @@ function crowdSpace(radius, height, kits, oriented = false) {
           (!b.axes || b.axes.every((test) => test(x, z, r))),
       )
 }
-function crowds(k, points, clear, anim, level, boundary, blocks, space, walkersParent) {
+function crowds(k, points, clear, anim, level, boundary, blocks, space) {
   // Crowd placement is repeatable even if the user visits floors out of order.
   let seed = 1,
     walking = 0
@@ -1388,7 +1388,7 @@ function crowds(k, points, clear, anim, level, boundary, blocks, space, walkersP
       group.add(mesh)
       batches.push({ mesh, piece })
     }
-    walkersParent.add(group)
+    k.group.add(group)
     const matrix = new T.Matrix4()
     const update = (t) => {
       for (const walker of walkers) {
@@ -2826,7 +2826,6 @@ export function interior(
     boundary,
     blocks,
     space,
-    k.group,
   )
   if (level === 't3.l2') slopeParts(crowd)
   crowd.group.name = 'Travellers'
@@ -2877,6 +2876,7 @@ export function interior(
   // Larger bins keep a floor to a small set of instanced draw calls.
   const finished = k.finish(true, 1024)
   mergeInstances(finished)
+  const detailMeshes = finished.userData.detailMeshes ?? []
   group.add(finished, player)
   illuminateHall(group)
   if (waterfall) lightValley(group, waterfall, resources, mesh)
@@ -3117,6 +3117,7 @@ export function interior(
     busLane,
     offset,
     waterfall,
+    detailMeshes,
     mesh,
     decals,
     slabFaces: s.slabFaces,

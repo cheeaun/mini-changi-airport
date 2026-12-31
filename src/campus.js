@@ -253,6 +253,7 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     for (const m of decks)
       if (m) {
         m.group.visible = true
+        if (m.crowd) m.crowd.visible = true
         stackPlan(m, [])
         shadeLower(m, false)
         if (m.waterfall) m.waterfall.visible = true
@@ -309,6 +310,7 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
           gardenShown = true
         }
         if (model.waterfall) model.waterfall.visible = false
+        if (model.crowd) model.crowd.visible = true
         stackPlan(model, above)
         shadeLower(model, true)
         above.unshift(model)

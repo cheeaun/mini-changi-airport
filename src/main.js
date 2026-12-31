@@ -267,8 +267,46 @@ const indoor = guide(
   },
 )
 const fade = levelFade(canvas)
+let detailMeshes = [],
+  crowdModels = [],
+  detailShown = null
+function collectInteriorLods() {
+  const meshes = [],
+    models = [],
+    seen = new Set()
+  for (const model of [
+    ...world.decks,
+    ...world.lower.map(({ model }) => model),
+  ]) {
+    if (!model || seen.has(model)) continue
+    seen.add(model)
+    if (model.detailMeshes) meshes.push(...model.detailMeshes)
+    if (model.crowd) models.push(model)
+  }
+  detailMeshes = meshes
+  crowdModels = models
+  detailShown = null
+}
+function updateInteriorLod(span, focus) {
+  const showDetail = span <= 75
+  if (detailShown !== showDetail) {
+    detailShown = showDetail
+    for (const mesh of detailMeshes) mesh.visible = showDetail
+  }
+  for (const model of crowdModels) {
+    const e = model.extent
+    let show = span <= 72
+    if (show && e) {
+      const dx = Math.max(0, Math.abs(focus.x - e.x) - e.w / 2),
+        dz = Math.max(0, Math.abs(focus.z - e.z) - e.d / 2)
+      show = Math.hypot(dx, dz) <= span * 0.85
+    }
+    if (model.crowd.visible !== show) model.crowd.visible = show
+  }
+}
 function refresh() {
   revision = world.revision
+  collectInteriorLods()
   $('xray').hidden = !world.lower.length
   indoor.set(world.decks)
   renderer.shadowMap.needsUpdate = true
@@ -1650,6 +1688,7 @@ function render(now) {
   let changed = lastView !== view
   lastView = view
   updateStaticCulling(culling, span, innerHeight)
+  updateInteriorLod(span, focus)
   updateExteriorDetail(
     exteriorDetail,
     world.cut !== 'Roof' &&

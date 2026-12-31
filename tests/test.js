@@ -46,7 +46,15 @@ import {
 import assert from 'node:assert/strict'
 import { pack } from '../scripts/pack-paths.js'
 import { unpack, unpackPlans } from '../src/unpack-paths.js'
-import { T, V, Kit, jet, airframe, fitAirframe } from '../src/kit.js'
+import {
+  T,
+  V,
+  Kit,
+  jet,
+  airframe,
+  fitAirframe,
+  mergeInstances,
+} from '../src/kit.js'
 import { campus, cuts } from '../src/campus.js'
 import {
   interior,
@@ -110,6 +118,23 @@ import { airport, places, landmark } from '../src/airport.js'
       if (/^(Door|Entrance) [0-9]/.test(title))
         expected.push([level, title, x, z])
   assert.deepEqual(doors, expected, 'data/doors.json is out of date')
+}
+
+// Small static details get separate tile batches for interior LOD.
+{
+  const kit = new Kit()
+  kit.box(0xffffff, 0, 0, 0, 4, 4, 4)
+  kit.box(0xffffff, 1, 0, 0, 0.05, 0.05, 0.05)
+  const root = kit.finish(true, 1024)
+  mergeInstances(root)
+  assert(root.userData.detailMeshes.length >= 1)
+  assert(root.userData.detailMeshes.every((m) => m.userData.detail))
+  const all = root.children.filter((o) => o.isInstancedMesh)
+  assert(all.every((m) => m.isInstancedMesh))
+  assert.equal(
+    all.reduce((sum, m) => sum + m.count, 0),
+    2,
+  )
 }
 
 // Search must work before the first visit to a floor. Keep its decoded

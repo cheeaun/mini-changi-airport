@@ -402,11 +402,26 @@ function partsOrCells(partsMap, cellSize) {
   return result
 }
 // Combine static instanced meshes that share geometry and material.
-// Keep dynamic groups and transparent passes separate.
+// Small details go into per-tile batches so close views draw fewer of them.
+const DETAIL_SIZE = 0.3,
+  DETAIL_TILE = 18
+function footprint(box, matrix) {
+  const e = matrix.elements,
+    sx = Math.hypot(e[0], e[1], e[2]) * (box.max.x - box.min.x),
+    sy = Math.hypot(e[4], e[5], e[6]) * (box.max.y - box.min.y),
+    sz = Math.hypot(e[8], e[9], e[10]) * (box.max.z - box.min.z)
+  const a = Math.min(sx, sy, sz),
+    c = Math.max(sx, sy, sz),
+    b = sx + sy + sz - a - c
+  return Math.sqrt(Math.max(0, b * c))
+}
 export function mergeInstances(root) {
   root.updateMatrixWorld(true)
-  const inverse = root.matrixWorld.clone().invert()
-  const groups = new Map()
+  const inverse = root.matrixWorld.clone().invert(),
+    groups = new Map(),
+    sources = [],
+    matrix = new T.Matrix4(),
+    color = new T.Color()
   function blocked(object) {
     for (let p = object; p; p = p.parent) {
       if (p.userData.dynamic) return true
@@ -421,7 +436,8 @@ export function mergeInstances(root) {
     if (o.material.transparent || o.material.isShaderMaterial) return
     if (blocked(o)) return
     if (Object.hasOwn(o, 'onBeforeRender')) return
-    const key = [
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
+    const base = [
       o.geometry.uuid,
       o.material.uuid,
       o.castShadow,
@@ -431,42 +447,77 @@ export function mergeInstances(root) {
       o.frustumCulled,
       !!o.instanceColor,
     ].join('|')
-    let entry = groups.get(key)
-    if (!entry) groups.set(key, (entry = { meshes: [], total: 0 }))
-    entry.meshes.push(o)
-    entry.total += o.count
+    sources.push({
+      mesh: o,
+      box: o.geometry.boundingBox,
+      base,
+      rel: inverse.clone().multiply(o.matrixWorld),
+    })
   })
-  const rel = new T.Matrix4(),
-    matrix = new T.Matrix4(),
-    color = new T.Color()
-  for (const { meshes, total } of groups.values()) {
-    if (meshes.length < 2) continue
-    const first = meshes[0],
-      merged = new T.InstancedMesh(first.geometry, first.material, total)
-    merged.name = first.name
-    merged.castShadow = first.castShadow
-    merged.receiveShadow = first.receiveShadow
-    merged.layers.mask = first.layers.mask
-    merged.renderOrder = first.renderOrder
-    merged.frustumCulled = first.frustumCulled
-    let index = 0
-    for (const mesh of meshes) {
-      rel.copy(inverse).multiply(mesh.matrixWorld)
-      const matrices = mesh.instanceMatrix.array,
-        colors = mesh.instanceColor?.array
-      for (let i = 0; i < mesh.count; i++) {
-        matrix.fromArray(matrices, i * 16).premultiply(rel)
-        merged.setMatrixAt(index, matrix)
-        if (colors) merged.setColorAt(index, color.fromArray(colors, i * 3))
-        index++
-      }
-      mesh.parent.remove(mesh)
+  function classify(source, i) {
+    matrix
+      .fromArray(source.mesh.instanceMatrix.array, i * 16)
+      .premultiply(source.rel)
+    const detail = footprint(source.box, matrix) < DETAIL_SIZE
+    let key = source.base
+    if (detail) {
+      const tx = Math.floor(matrix.elements[12] / DETAIL_TILE),
+        tz = Math.floor(matrix.elements[14] / DETAIL_TILE)
+      key += '|d|' + tx + '|' + tz
     }
+    return { key, detail }
+  }
+  for (const source of sources)
+    for (let i = 0; i < source.mesh.count; i++) {
+      const { key, detail } = classify(source, i)
+      let entry = groups.get(key)
+      if (!entry)
+        groups.set(
+          key,
+          (entry = { count: 0, source: source.mesh, detail, index: 0 }),
+        )
+      entry.count++
+    }
+  for (const entry of groups.values()) {
+    const source = entry.source,
+      merged = new T.InstancedMesh(
+        source.geometry,
+        source.material,
+        entry.count,
+      )
+    merged.name = source.name
+    merged.castShadow = source.castShadow
+    merged.receiveShadow = source.receiveShadow
+    merged.layers.mask = source.layers.mask
+    merged.renderOrder = source.renderOrder
+    merged.frustumCulled = source.frustumCulled
+    merged.userData.detail = entry.detail
+    entry.merged = merged
+  }
+  for (const source of sources) {
+    const mesh = source.mesh,
+      colors = mesh.instanceColor?.array
+    for (let i = 0; i < mesh.count; i++) {
+      const { key } = classify(source, i),
+        entry = groups.get(key),
+        merged = entry.merged
+      merged.setMatrixAt(entry.index, matrix)
+      if (colors)
+        merged.setColorAt(entry.index, color.fromArray(colors, i * 3))
+      entry.index++
+    }
+  }
+  for (const source of sources) source.mesh.parent.remove(source.mesh)
+  const details = []
+  for (const entry of groups.values()) {
+    const merged = entry.merged
     merged.instanceMatrix.needsUpdate = true
     if (merged.instanceColor) merged.instanceColor.needsUpdate = true
     merged.computeBoundingSphere()
+    if (entry.detail) details.push(merged)
     root.add(merged)
   }
+  root.userData.detailMeshes = details
   return root
 }
 export function slab(k, c, x, y, z, w, h, d, r) {
