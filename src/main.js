@@ -146,6 +146,7 @@ function prepareShaders(...groups) {
 }
 const building = buildCampus(prepareShaders)
 const world = await building
+world.setCacheLimit(quality.coarse ? 2 : Infinity)
 scene.add(world.group, sun.target)
 world.field.updateShadow()
 const flags = new URLSearchParams(location.search)

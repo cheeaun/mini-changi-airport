@@ -117,6 +117,42 @@ async function sample(page, ms) {
   )
 }
 
+async function soak(page, cdp) {
+  const metrics = async () => {
+    const values = (await cdp.send('Performance.getMetrics')).metrics
+    const value = Object.fromEntries(
+      values.map(({ name, value }) => [name, value]),
+    )
+    return {
+      heapMB: +(value.JSHeapUsedSize / 1048576).toFixed(1),
+      nodes: value.Nodes,
+    }
+  }
+  await cdp.send('Performance.enable')
+  await cdp.send('HeapProfiler.collectGarbage')
+  await page.waitForTimeout(300)
+  const before = await metrics()
+  for (const level of ['L1', 'L2', 'L3', 'L4', 'B1', 'B2', 'B3', 'Roof']) {
+    await page.evaluate((level) => {
+      const b = [...document.querySelectorAll('#levels button')].find(
+        (b) => b.textContent === level,
+      )
+      if (b && !b.disabled) b.click()
+    }, level)
+    await page.waitForTimeout(350)
+  }
+  await page.waitForTimeout(800)
+  await cdp.send('HeapProfiler.collectGarbage')
+  await page.waitForTimeout(400)
+  const after = await metrics()
+  return {
+    beforeHeapMB: before.heapMB,
+    heapMB: after.heapMB,
+    beforeNodes: before.nodes,
+    nodes: after.nodes,
+  }
+}
+
 async function profile(page, engine) {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -203,8 +239,9 @@ async function profile(page, engine) {
   }
   await page.waitForTimeout(500)
   const closeZoom = await sample(page, 1200)
+  const cache = cdp ? await soak(page, cdp) : null
   if (errors.length) throw Error(engine + ' page errors: ' + errors.join('\n'))
-  return { engine, startup, firstLevel, floorFit, closeZoom }
+  return { engine, startup, firstLevel, floorFit, closeZoom, cache }
 }
 
 try {
@@ -246,6 +283,13 @@ try {
           throw Error(engine + ' canvas size is wrong')
         if (outcome.firstLevel.clickMs > 15000)
           throw Error(engine + ' first floor click exceeded 15s')
+        if (outcome.cache && outcome.cache.heapMB > 120)
+          throw Error(
+            engine +
+              ' floor cache heap exceeded 120MB: ' +
+              outcome.cache.heapMB +
+              'MB',
+          )
       }
       await context.close()
     } finally {

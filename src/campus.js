@@ -203,7 +203,10 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     revision = 0,
     lastDoor,
     chosenEntrance
+  const lastUsed = new Map()
+  let useTick = 0
   function load(i, level) {
+    lastUsed.set(level, ++useTick)
     if (!cache.has(level)) {
       const m = interior(i, level)
       m.index = i
@@ -225,7 +228,11 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     }
     return cache.get(level)
   }
-  let sliceVersion = 0
+  let sliceVersion = 0,
+    cacheKeep = Infinity
+  function setCacheLimit(keep) {
+    cacheKeep = keep
+  }
   function deckPlan(label) {
     if (label === 'Roof') return []
     const plan = levels.map((list) => {
@@ -346,6 +353,7 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     applyDecks(label, plan)
     for (const _ of lowerSteps(label));
     revision++
+    trimCache()
   }
   async function sliceChunks(label, wait, beforeCommit) {
     if (label === cut) return true
@@ -381,6 +389,7 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
       } else dirty = true
     }
     if (dirty) revision++
+    if (token === sliceVersion) trimCache()
     return token === sliceVersion
   }
   slice('Roof')
@@ -780,8 +789,36 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     avatar.stride(active.riding ? 0 : distance(before, avatar.position))
     return hint
   }
+  function trimCache(keep = cacheKeep) {
+    if (keep === Infinity) return
+    const active = new Set()
+    for (const m of decks) if (m) active.add(m.level)
+    for (const { model } of lower) active.add(model.level)
+    const spare = [...cache.keys()]
+      .filter((level) => !active.has(level))
+      .sort((a, b) => (lastUsed.get(a) ?? 0) - (lastUsed.get(b) ?? 0))
+    while (spare.length > keep) {
+      const level = spare.shift(),
+        model = cache.get(level)
+      if (!model) continue
+      cache.delete(level)
+      lastUsed.delete(level)
+      model.group.visible = false
+      model.group.removeFromParent()
+      model.group.traverse((object) => {
+        if (object.isInstancedMesh) object.dispose()
+      })
+      model.dispose?.()
+    }
+  }
+  function cacheLevels() {
+    return [...cache.keys()]
+  }
   return {
     group,
+    setCacheLimit,
+    trimCache,
+    cacheLevels,
     faceEntrance,
     field,
     bankFor,

@@ -267,3 +267,29 @@ console.log(
   comparisons,
   'stacked comparisons checked against slabs and fixtures',
 )
+
+// Stable variant keys must not keep old floor models alive.
+world.slice('L3')
+const activeModels = [
+  ...world.decks,
+  ...world.lower.map(({ model }) => model),
+].filter(Boolean)
+assert(activeModels.length > 0, 'stacked floors are present')
+for (const model of activeModels)
+  assert.equal(
+    typeof model.stackTop,
+    'string',
+    model.level + ' uses a stable stack key',
+  )
+// The mobile cache keeps one spare floor after an empty cut.
+world.setCacheLimit(1)
+world.slice('L4')
+world.slice('Roof')
+assert(
+  world.cacheLevels().length <= 1,
+  'spare floor cache is bounded: ' + world.cacheLevels().join(', '),
+)
+// A rebuilt floor must survive disposal and become active again.
+world.slice('L2')
+assert(world.decks.length > 0, 'rebuilt floor is active')
+console.log('Bounded floor cache and stable stack keys checked')

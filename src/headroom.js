@@ -3,8 +3,7 @@ import { T, V } from './kit.js'
 // Use the footprint of each real slab, including holes and partial mezzanines.
 // A narrow beam can span a corner even if its centre and both ends are clear.
 const indices = new WeakMap()
-function ceiling(deck) {
-  if (indices.has(deck)) return indices.get(deck)
+function headroomCells(deck) {
   const cells = new Map(),
     step = 3
   const visit = (box, fn) => {
@@ -63,7 +62,27 @@ function ceiling(deck) {
       })
     }
   })
-  const footprint = new T.Box3()
+  return { cells, base }
+}
+function ceiling(deck) {
+  if (indices.has(deck)) return indices.get(deck)
+  const { cells, base } = headroomCells(deck),
+    footprint = new T.Box3(),
+    step = 3
+  function visit(box, fn) {
+    for (
+      let x = Math.floor(box.min.x / step);
+      x <= Math.floor(box.max.x / step);
+      x++
+    )
+      for (
+        let z = Math.floor(box.min.z / step);
+        z <= Math.floor(box.max.z / step);
+        z++
+      )
+        if (fn(x * 65536 + z)) return true
+    return false
+  }
   function limit(box) {
     if (box.max.y < base - 0.105) return Infinity
     footprint.copy(box)
@@ -92,18 +111,22 @@ function ceiling(deck) {
 // revisiting the plan restores its original buffers without rounding drift.
 const variants = new WeakMap()
 export function stackPlan(plan, above) {
-  if (plan.stackTop === above.at(-1)) return
+  // Key each variant by stable level names, not by model objects. Model
+  // objects hold whole floors, so using them as keys keeps old floors alive.
+  const top = above.at(-1),
+    topKey = top ? top.index + ':' + top.level : ''
+  if (plan.stackTop === topKey) return
   plan.applyStack?.(false)
   plan.applyStack = null
-  plan.stackTop = above.at(-1)
+  plan.stackTop = topKey
   if (!above.length) return
   // Capture original overhangs before this plan can itself be trimmed.
   // Otherwise opening L5 first can change the clearance seen from L3.
   ceiling(plan)
   if (!variants.has(plan)) variants.set(plan, new Map())
   const cache = variants.get(plan)
-  if (cache.has(plan.stackTop)) {
-    plan.applyStack = cache.get(plan.stackTop)
+  if (cache.has(topKey)) {
+    plan.applyStack = cache.get(topKey)
     plan.applyStack(true)
     return
   }
@@ -244,6 +267,6 @@ export function stackPlan(plan, above) {
   plan.applyStack = (lower) => {
     for (const apply of edits) apply(lower)
   }
-  cache.set(plan.stackTop, plan.applyStack)
+  cache.set(topKey, plan.applyStack)
   plan.applyStack(true)
 }
