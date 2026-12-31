@@ -1,0 +1,1 @@
+export{t as default}from"./floor-areas-CQM1ayEr.js";
