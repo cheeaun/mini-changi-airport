@@ -643,9 +643,25 @@ for (const label of cuts) {
       for (const p of m.ranks)
         check(m.clear(p.x, -67.79) && !rail(p.x, -67.89), 'taxi entrance', p)
     }
-    if (m.level === 't3.l2')
+    if (m.level === 't3.l2') {
       for (let x = -15.4; x < -12.35; x += 0.05)
         check(!rail(x, 8.99), 'first class drive', { x, z: 8.99 })
+      // Toilets, baby care rooms and the accessible toilet at Gate A21
+      // share one purple service area and one fitted room.
+      const shared = m.bathrooms.filter((q) =>
+        q.pins.some((p) => Math.hypot(p.x + 29.15, p.z - 78.2) < 0.05),
+      )
+      assert.equal(shared.length, 1, 'T3 L2 shared toilet room')
+      assert.equal(shared[0].pins.length, 5)
+      for (const [x, z] of [
+        [-28, 77.5],
+        [-27.5, 76.5],
+      ])
+        assert(
+          shared[0].contains(x, z),
+          'T3 L2 shared toilet contains ' + [x, z],
+        )
+    }
     if (m.level === 't2.l2')
       assert(
         [...m.rooms, ...m.bathrooms].some((q) =>
@@ -1240,7 +1256,7 @@ assert.equal(rows, 47)
 assert.equal(ticketDesks, 1)
 assert.equal(reclaimCount, 33)
 // Jewel L3 has one shared entrance. Count compact fixtures separately.
-assert.equal(rooms, 195)
+assert.equal(rooms, 197)
 assert.equal(flights, 496)
 assert.equal(
   doors,

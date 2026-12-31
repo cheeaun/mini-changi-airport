@@ -215,7 +215,7 @@ Run `npm run test:access` to check shop approaches, transfer landings, zone boun
 
 ## Reading the cutaways
 
-The passenger map supplies the position of each label. The size and shape of each new fixture are estimates. The model can move a fixture up to 13 m to keep a route clear. The label and search result follow the fixture. If no location fits, the label stays at the map position.
+The passenger map supplies the position of each label. The size and shape of each new fixture are estimates. Labels inside one unnamed purple service room share one fitted room. The model can move a fixture up to 13 m to keep a route clear. The label and search result follow the fixture. If no location fits, the label stays at the map position.
 
 - The [Free internet photo](https://skift.com/wp-content/uploads/2016/03/IMG_6552-e1458922005876.jpg) shows three computers on a curved counter.
 - The T1 transit play area uses the [Bloom and Bird design](https://playpoint.asia/projects/hospitality/changi-airport-terminal-1-transit-area/). The T3 basement play area uses the [aeroplane and cloud design](https://playpoint.asia/projects/ppe-hos/changi-airport-terminal-3-basement-level/).

@@ -265,10 +265,13 @@ export function guide(locate, pan) {
           (px < 56 && rank(p) > 7))
       )
         continue
-      const anchor = markerPosition(
+      // The passenger map places each facility label. Keep that position
+      // when several labels share one fitted room.
+      const room = markerPosition(
         p,
         decks.find((m) => m.level === p.level),
       )
+      const anchor = room.pins?.length > 1 ? p : room
       let v = V(anchor.x, 0, anchor.z + (p.title === 'Petalclouds' ? 8.91 : 0))
       v.y = /Rain Vortex/i.test(p.title)
         ? vortexView(p.level).label
