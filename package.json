@@ -17,6 +17,7 @@
     "test:startup": "node tests/startup.js",
     "test:culling": "node tests/culling.test.js",
     "test:runtime": "node tests/runtime.js",
+    "test:mobile": "node tests/mobile.js",
     "test:interactions": "node tests/interactions.js",
     "test:night": "node tests/night.test.js",
     "test:stack": "node tests/stack.test.js",
