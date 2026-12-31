@@ -224,24 +224,31 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     }
     return cache.get(level)
   }
-  function slice(label) {
-    if (label === cut) return
+  let sliceVersion = 0
+  function deckPlan(label) {
+    if (label === 'Roof') return []
+    const plan = levels.map((list) => {
+      const level = list.findLast((l) => height(l) <= heights[label])
+      return level || null
+    })
+    if (heights[label] >= heights.L2)
+      plan.push(
+        heights[label] >= heights.L3 ? terraceLift.level : hotelDoor.level,
+      )
+    return plan
+  }
+  function applyShadowTo(model, buried) {
+    if (!model) return
+    model.group.traverse((o) => {
+      if (!o.isMesh) return
+      o.userData.shadow ??= o.castShadow
+      o.castShadow = !buried && o.userData.shadow
+    })
+  }
+  function applyDecks(label, plan) {
     cut = label
     for (const m of decks) if (m) m.group.visible = false
-    decks =
-      label === 'Roof'
-        ? []
-        : levels.map((list, i) => {
-            const level = list.findLast((l) => height(l) <= heights[label])
-            return level ? load(i, level) : null
-          })
-    if (heights[label] >= heights.L2)
-      decks.push(
-        load(
-          5,
-          heights[label] >= heights.L3 ? terraceLift.level : hotelDoor.level,
-        ),
-      )
+    decks = plan.map((level, i) => (level ? load(i, level) : null))
     for (const m of decks)
       if (m) {
         m.group.visible = true
@@ -254,16 +261,47 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     if (cache.has(hotelDoor.level))
       cache.get(hotelDoor.level).group.visible = heights[label] >= heights.L2
     lower.length = 0
+    const buried = heights[label] < 0
+    for (const m of decks) applyShadowTo(m, buried)
+    for (const b of visibleBanks) b.group.visible = false
+    visibleBanks.clear()
+    if (label !== 'Roof' && !banks.size) {
+      // Resolve shared landings in a stable order, independent of the first
+      // search or cut the visitor chooses.
+      for (const links of stairPairs.values())
+        for (const link of links)
+          if (link.up) bankFor(link).group.visible = false
+    }
+    for (const m of decks) {
+      if (!m?.links) continue
+      if (!m.mechanisms.length) m.mechanisms.push(...m.links.map(bankFor))
+      for (const bank of m.mechanisms) {
+        bank.cutHeight.value = m.group.position.y
+        visibleBanks.add(bank)
+        bank.group.visible = true
+      }
+    }
+    field.slice(decks, label, heights[label] ?? 2)
+    revision++
+  }
+  // Yield once after each lower floor. The active floor stays visible while
+  // X-ray plans and open-atrium views fill in over later frames.
+  function* lowerSteps(label) {
+    const buried = heights[label] < 0
     for (const top of decks) {
       if (!top || top.index === 5) continue
       const list = levels[top.index]
       const above = [top]
       let gardenShown = !!top.garden
-      let opacity = 0.5
+      let opacity = 0.5,
+        fresh = false,
+        any = false
       for (let j = list.indexOf(top.level) - 1; j >= 0; j--) {
         // Exposed lower plans render at full height. Tall overhead signs
         // belong only to their own cut, including through the X-ray pass.
+        if (!cache.has(list[j])) fresh = true
         const model = load(top.index, list[j])
+        any = true
         if (model.overhead) model.overhead.visible = false
         if (model.garden) {
           model.garden.visible = !gardenShown
@@ -280,51 +318,67 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
           clearance: height(list[j + 1]) - height(list[j]),
         })
         opacity *= 0.52
+        applyShadowTo(model, buried)
+        // Keep through flights on the selected cut even at wide zoom, where
+        // the renderer culls basement decks. They have no stop on this deck.
+        const y = decks[model.index].group.position.y
+        for (const link of model.links) {
+          if (!link.up || height(link.q.level) <= y) continue
+          const bank = bankFor(link)
+          bank.cutHeight.value = y
+          visibleBanks.add(bank)
+          bank.group.visible = true
+        }
+        if (!model.mechanisms.length)
+          model.mechanisms.push(...model.links.map(bankFor))
       }
+      if (any) yield fresh
     }
-    // Basement cuts must not cast plan shadows onto the excavated soil.
-    const buried = heights[label] < 0
-    for (const m of [...decks, ...lower.map((l) => l.model)])
-      if (m)
-        m.group.traverse((o) => {
-          if (!o.isMesh) return
-          o.userData.shadow ??= o.castShadow
-          o.castShadow = !buried && o.userData.shadow
-        })
-    for (const b of visibleBanks) b.group.visible = false
-    visibleBanks.clear()
-    if (label !== 'Roof' && !banks.size) {
-      // Resolve shared landings in a stable order, independent of the first
-      // search or cut the visitor chooses.
-      for (const links of stairPairs.values())
-        for (const link of links)
-          if (link.up) bankFor(link).group.visible = false
-    }
-    for (const { model } of lower) {
-      // Keep through flights on the selected cut even at wide zoom, where
-      // the renderer culls basement decks. They have no stop on this deck.
-      const y = decks[model.index].group.position.y
-      for (const link of model.links) {
-        if (!link.up || height(link.q.level) <= y) continue
-        const bank = bankFor(link)
-        bank.cutHeight.value = y
-        visibleBanks.add(bank)
-        bank.group.visible = true
-      }
-      if (!model.mechanisms.length)
-        model.mechanisms.push(...model.links.map(bankFor))
-    }
-    for (const m of decks) {
-      if (!m?.links) continue
-      if (!m.mechanisms.length) m.mechanisms.push(...m.links.map(bankFor))
-      for (const bank of m.mechanisms) {
-        bank.cutHeight.value = m.group.position.y
-        visibleBanks.add(bank)
-        bank.group.visible = true
-      }
-    }
-    field.slice(decks, label, heights[label] ?? 2)
+  }
+  function slice(label) {
+    if (label === cut) return
+    sliceVersion++
+    const plan = deckPlan(label)
+    for (const [i, level] of plan.entries()) if (level) load(i, level)
+    applyDecks(label, plan)
+    for (const _ of lowerSteps(label));
     revision++
+  }
+  async function sliceChunks(label, wait, beforeCommit) {
+    if (label === cut) return true
+    const token = ++sliceVersion
+    const plan = deckPlan(label)
+    let freshActive = false
+    for (const [i, level] of plan.entries()) {
+      if (!level) continue
+      const fresh = !cache.has(level)
+      load(i, level)
+      if (fresh) {
+        freshActive = true
+        await wait()
+        if (token !== sliceVersion) return false
+      }
+    }
+    if (token !== sliceVersion) return false
+    beforeCommit?.()
+    applyDecks(label, plan)
+    if (freshActive) {
+      await wait()
+      if (token !== sliceVersion) return false
+    }
+    const steps = lowerSteps(label)
+    let dirty = false
+    while (token === sliceVersion) {
+      const step = steps.next()
+      if (step.done) break
+      if (step.value) {
+        revision++
+        dirty = false
+        await wait()
+      } else dirty = true
+    }
+    if (dirty) revision++
+    return token === sliceVersion
   }
   slice('Roof')
   function onFloor(deck, local) {
@@ -733,6 +787,7 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     avatar,
     cabin,
     slice,
+    sliceChunks,
     place,
     move,
     rides,

@@ -212,7 +212,7 @@ function visitConnector(p) {
 const indoor = guide(
   async (p) => {
     if (p.level === 'outdoors') return visitConnector(p)
-    await slice(levelName(p.level))
+    if (!(await slice(levelName(p.level)))) return
     const { x, z } = markerPosition(p, world.decks[p.index])
     target.set(x, target.y, z)
     zoom = outdoorSpan() / fit(p.kind === 'fun' ? 9 : 5.6)
@@ -272,39 +272,61 @@ function preloadFloors() {
     })
   return floorLoad
 }
-async function slice(label) {
+async function runSlice(label) {
   if (!$('airpanel').hidden) closeTracking()
   if (label !== 'Roof') {
     try {
       await preloadFloors()
     } catch {
       toast('Floor plans did not load')
-      return
+      return false
     }
   }
-  if (!reduced && !walking && span && world.cut !== label)
-    fade.capture(
-      () =>
-        drawScene(
-          singaporeMinutes(simulation.timestamp),
-          true,
-          0,
-          simulation.speed,
-        ),
-      focus,
-      span,
-      viewYaw ?? yaw,
-      viewPitch ?? pitch,
-    )
-  world.slice(label)
-  refresh()
+  const shown = await world.sliceChunks(
+    label,
+    () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    () => {
+      if (!reduced && !walking && span && world.cut !== label)
+        fade.capture(
+          () =>
+            drawScene(
+              singaporeMinutes(simulation.timestamp),
+              true,
+              0,
+              simulation.speed,
+            ),
+          focus,
+          span,
+          viewYaw ?? yaw,
+          viewPitch ?? pitch,
+        )
+    },
+  )
+  if (shown) refresh()
+  return shown
+}
+let sliceTask = null,
+  sliceTarget = ''
+function slice(label) {
+  if (sliceTask && sliceTarget === label) return sliceTask
+  sliceTarget = label
+  const task = runSlice(label).finally(() => {
+    if (sliceTask === task) {
+      sliceTask = null
+      sliceTarget = ''
+    }
+  })
+  sliceTask = task
+  return task
 }
 async function visit(i) {
   if (drop) return
-  if (!world.decks[i]) await slice(i === 4 ? 'L1' : i === 5 ? 'L3' : 'L2')
-  else indoor.clear()
+  if (!world.decks[i]) {
+    if (!(await slice(i === 4 ? 'L1' : i === 5 ? 'L3' : 'L2'))) return
+  } else indoor.clear()
   const [, x, , z] = places[i]
   const m = world.decks[i]
+  if (!m) return
   const center = m.contains(x, z) || i === 5 ? { x, z } : m.extent
   target.set(center.x, target.y, center.z)
   zoom = outdoorSpan() / fit(i === 5 ? 10 : i === 4 ? 19 : 34)
@@ -353,7 +375,7 @@ function toggleMatches(toggle) {
   )
 }
 async function applySavedView(view, session) {
-  if (world.cut !== view.cut) await slice(view.cut)
+  if (world.cut !== view.cut && !(await slice(view.cut))) return false
   if (session !== viewSession) return false
   target.copy(view.target)
   yaw = view.yaw
@@ -383,7 +405,7 @@ for (const l of cuts) {
       stop()
     }
     if (l === 'Roof' && drop) stop()
-    await slice(l)
+    if (!(await slice(l))) return
     toast(l === 'Roof' ? 'Roofs shown' : 'Viewing ' + l)
     if (l !== 'Roof' && span > 200) {
       // Keep the current heading. Frame the relevant hall for one-site levels.
@@ -1072,7 +1094,7 @@ $('person').onclick = async () => {
   )
     return
   if (world.cut === 'Roof') {
-    await slice('L2')
+    if (!(await slice('L2'))) return
     if (span > 160) {
       target.set(-4, world.y, -49)
       zoom = outdoorSpan() / fit(95)
@@ -1631,7 +1653,7 @@ async function restoreView() {
   if (!view) reset()
   else {
     if (walking || drop) stop()
-    if (world.cut !== view.level) await slice(view.level)
+    if (world.cut !== view.level && !(await slice(view.level))) return
     if (view.timestamp !== undefined) {
       simulation.setTimestamp(view.timestamp)
       play()

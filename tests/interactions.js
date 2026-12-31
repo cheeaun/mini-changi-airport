@@ -65,6 +65,7 @@ try {
         longFrames: gaps.filter((gap) => gap > budget * 1.5).length,
         longTasks: state.long.length,
         longTaskMs: state.long.reduce((sum, ms) => sum + ms, 0),
+        maxTask: state.long.length ? Math.max(...state.long) : 0,
       }
     })
   }
@@ -228,6 +229,14 @@ try {
       outcome.outdoorZoom = await stopFrames(page)
 
       if (strict) {
+        const first = round(outcome.firstLevel)
+        if (first.maxGap > first.clickToActive * 0.75)
+          throw Error(
+            timing +
+              ' first floor did not yield: ' +
+              JSON.stringify(first) +
+              ' (limit 75% of click time)',
+          )
         if (outcome.cachedLevel.clickToActive > 400)
           throw Error(
             timing +
