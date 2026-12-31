@@ -293,3 +293,13 @@ assert(
 world.slice('L2')
 assert(world.decks.length > 0, 'rebuilt floor is active')
 console.log('Bounded floor cache and stable stack keys checked')
+
+// A far view can skip lower floors. A later call fills them in.
+world.slice('Roof')
+await world.sliceChunks('L2', async () => {}, undefined, { lower: false })
+assert.equal(world.lower.length, 0, 'deferred lower floors stay empty')
+assert.equal(world.lowerComplete, false, 'deferred lower floors are pending')
+await world.fillLower(async () => {})
+assert(world.lower.length > 0, 'deferred lower floors are built')
+assert.equal(world.lowerComplete, true, 'deferred lower floors complete')
+console.log('Deferred lower floor builds checked')

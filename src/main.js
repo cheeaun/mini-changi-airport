@@ -186,6 +186,10 @@ let homeToggle = null,
   viewSession = 0
 const aspect = () => innerWidth / innerHeight
 const fit = (size) => Math.max(size, (size * 0.92) / aspect())
+// Far phone views skip lower-floor render passes. Do not build them until
+// the camera is close enough to show them.
+const FAR_VIEW = 80
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
 const outdoorSpan = () =>
   Math.max(374, (aspect() < 0.88 ? 513 : 590) / aspect())
 const labelList = [
@@ -343,7 +347,7 @@ async function runSlice(label) {
   }
   const shown = await world.sliceChunks(
     label,
-    () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    nextFrame,
     () => {
       if (!reduced && !walking && span && world.cut !== label)
         fade.capture(
@@ -360,6 +364,7 @@ async function runSlice(label) {
           viewPitch ?? pitch,
         )
     },
+    { lower: !(quality.coarse && span > FAR_VIEW) },
   )
   if (shown) refresh()
   return shown
@@ -376,6 +381,26 @@ function slice(label) {
     }
   })
   sliceTask = task
+  return task
+}
+let lowerTask = null
+function buildLower() {
+  if (!quality.coarse || world.cut === 'Roof' || world.lowerComplete)
+    return null
+  if (lowerTask) return lowerTask
+  const cut = world.cut
+  const task = world
+    .fillLower(
+      nextFrame,
+      () => (zooming && zoomDirection < 0) || span <= FAR_VIEW,
+    )
+    .then(() => {
+      if (world.cut === cut && world.lower.length) refresh()
+    })
+    .finally(() => {
+      if (lowerTask === task) lowerTask = null
+    })
+  lowerTask = task
   return task
 }
 async function visit(i) {
@@ -545,7 +570,8 @@ $('tags').onclick = () => {
 $('help').onclick = () => document.querySelector('dialog').showModal()
 $('close').onclick = () => document.querySelector('dialog').close()
 let viewInput = false,
-  zooming = false
+  zooming = false,
+  zoomDirection = 0
 function scale(f) {
   viewInput = true
   zoom = T.MathUtils.clamp(
@@ -1289,7 +1315,7 @@ function drawScene(clock, paused, dt, speed, settled = true) {
   // Real sightlines through atria and around setbacks work with X-ray
   // switched off too. Only the active floor writes the X-ray stencil.
   // At far mobile views drop lower-floor overlays and cut mechanisms.
-  const far = quality.coarse && span > 80
+  const far = quality.coarse && span > FAR_VIEW
   const exposed = []
   for (const { model } of world.lower) {
     if (far) break
@@ -1623,6 +1649,7 @@ function render(now) {
     if (focus.distanceTo(target) < 0.0005) focus.copy(target)
   }
   zooming = span !== dest
+  zoomDirection = dest < span ? -1 : dest > span ? 1 : 0
   if (!walking && !mode) syncHash(now)
   $('labels').hidden =
     span > 850 ||
@@ -1636,6 +1663,15 @@ function render(now) {
     Math.min(345, 2 ** Math.ceil(Math.log2(span * Math.max(1, aspect) * 0.8))),
   )
   const moving = input || fade.active || zooming || !focus.equals(target)
+  // Start lower-floor work when a zoom starts, so the cost overlaps the
+  // gesture. Do not build them for an untouched far view.
+  if (
+    quality.coarse &&
+    !walking &&
+    ((!fade.active && zooming && dest < span && dest <= FAR_VIEW) ||
+      (!moving && span <= FAR_VIEW))
+  )
+    buildLower()
   const busy = !walking && moving
   const settled = !quality.coarse || !(moving || walking)
   const stale =
@@ -1710,7 +1746,7 @@ function render(now) {
   )
   updateExteriorDetail(
     farDetail,
-    world.cut !== 'Roof' && quality.coarse && span > 80,
+    world.cut !== 'Roof' && quality.coarse && span > FAR_VIEW,
   )
   if (
     fade.active ||

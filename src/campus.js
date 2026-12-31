@@ -229,7 +229,9 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     return cache.get(level)
   }
   let sliceVersion = 0,
-    cacheKeep = Infinity
+    cacheKeep = Infinity,
+    lowerJob = null,
+    lowerComplete = true
   function setCacheLimit(keep) {
     cacheKeep = keep
   }
@@ -270,6 +272,8 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     if (cache.has(hotelDoor.level))
       cache.get(hotelDoor.level).group.visible = heights[label] >= heights.L2
     lower.length = 0
+    lowerJob = label === 'Roof' ? null : lowerSteps(label)
+    lowerComplete = label === 'Roof'
     const buried = heights[label] < 0
     for (const m of decks) applyShadowTo(m, buried)
     for (const b of visibleBanks) b.group.visible = false
@@ -351,11 +355,35 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     const plan = deckPlan(label)
     for (const [i, level] of plan.entries()) if (level) load(i, level)
     applyDecks(label, plan)
-    for (const _ of lowerSteps(label));
+    if (lowerJob) for (const _ of lowerJob);
+    lowerJob = null
+    lowerComplete = true
     revision++
     trimCache()
   }
-  async function sliceChunks(label, wait, beforeCommit) {
+  // Build lower floors one chunk at a time. Stop when the caller says the
+  // view no longer needs them. A later call resumes the same generator.
+  async function drainLower(token, wait, keep) {
+    if (lowerComplete) return true
+    let dirty = false
+    while (token === sliceVersion && lowerJob && (!keep || keep())) {
+      const step = lowerJob.next()
+      if (step.done) {
+        lowerJob = null
+        lowerComplete = true
+        break
+      }
+      if (step.value) {
+        revision++
+        dirty = false
+        await wait()
+      } else dirty = true
+    }
+    if (dirty) revision++
+    if (token === sliceVersion) trimCache()
+    return token === sliceVersion
+  }
+  async function sliceChunks(label, wait, beforeCommit, { lower = true } = {}) {
     if (label === cut) return true
     const token = ++sliceVersion
     const plan = deckPlan(label)
@@ -377,20 +405,14 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
       await wait()
       if (token !== sliceVersion) return false
     }
-    const steps = lowerSteps(label)
-    let dirty = false
-    while (token === sliceVersion) {
-      const step = steps.next()
-      if (step.done) break
-      if (step.value) {
-        revision++
-        dirty = false
-        await wait()
-      } else dirty = true
-    }
-    if (dirty) revision++
-    if (token === sliceVersion) trimCache()
+    if (lower) return drainLower(token, wait)
+    trimCache()
     return token === sliceVersion
+  }
+  async function fillLower(wait, keep) {
+    if (cut === 'Roof' || lowerComplete) return true
+    if (!lowerJob) lowerJob = lowerSteps(cut)
+    return drainLower(sliceVersion, wait, keep)
   }
   slice('Roof')
   function onFloor(deck, local) {
@@ -828,6 +850,7 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     cabin,
     slice,
     sliceChunks,
+    fillLower,
     place,
     move,
     rides,
@@ -840,6 +863,9 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     stop,
     get cut() {
       return cut
+    },
+    get lowerComplete() {
+      return lowerComplete
     },
     get decks() {
       return decks
