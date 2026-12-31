@@ -3,6 +3,7 @@
 // reaches the control tower, and skips horizontal surfaces.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
+import { launchOptions } from '../scripts/browser.js'
 import { createServer } from 'vite'
 
 const server = await createServer({
@@ -14,10 +15,7 @@ const server = await createServer({
 let browser
 try {
   await server.listen()
-  browser = await chromium.launch({
-    channel: 'chrome',
-    args: ['--enable-unsafe-swiftshader'],
-  })
+  browser = await chromium.launch(launchOptions)
   const page = await browser.newPage()
   const errors = []
   page.on('console', (m) => {

@@ -1,13 +1,11 @@
 import { chromium } from 'playwright'
+import { launchOptions } from './browser.js'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 
 const source = 'https://www.changiairport.com/en/at-changi/map.html'
-const browser = await chromium.launch({
-  channel: 'chrome',
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await chromium.launch(launchOptions)
 async function fetchMap() {
   const page = await browser.newPage()
   const prefix =

@@ -1,15 +1,13 @@
 // Run after npm run build. Measures main-thread work while the map is idle
 // and during a drag. Supply a previous build directory for comparison.
 import { chromium } from 'playwright'
+import { launchOptions } from '../scripts/browser.js'
 import { preview } from 'vite'
 
 const args = process.argv.slice(2)
 const builds = args.filter((arg) => !arg.startsWith('--')).concat('dist')
 const servers = new Map()
-const browser = await chromium.launch({
-  channel: 'chrome',
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await chromium.launch(launchOptions)
 const results = new Map(builds.map((name) => [name, {}]))
 try {
   for (const outDir of builds) {

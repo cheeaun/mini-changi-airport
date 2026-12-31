@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
+import { launchOptions } from './browser.js'
 import { preview } from 'vite'
 
 // Serve only the local build. The screenshot needs no live data.
@@ -9,10 +10,7 @@ const server = await preview({
 })
 let browser
 try {
-  browser = await chromium.launch({
-    channel: 'chrome',
-    args: ['--enable-unsafe-swiftshader'],
-  })
+  browser = await chromium.launch(launchOptions)
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,

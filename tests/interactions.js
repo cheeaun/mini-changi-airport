@@ -2,6 +2,7 @@
 // main map interactions. The test gates frame pacing by default. Add --report
 // to print the results without the gate.
 import { chromium } from 'playwright'
+import { launchOptions } from '../scripts/browser.js'
 import { preview } from 'vite'
 
 const args = process.argv.slice(2)
@@ -16,10 +17,7 @@ const times = {
   sunrise: { timestamp: Date.UTC(2026, 11, 9, 23, 10), clock: '07:10' },
 }
 const servers = new Map()
-const browser = await chromium.launch({
-  channel: 'chrome',
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await chromium.launch(launchOptions)
 const results = new Map(builds.map((name) => [name, {}]))
 try {
   for (const outDir of builds)

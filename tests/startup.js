@@ -1,5 +1,6 @@
 // Run after npm run build. Supply a previous build directory for comparison.
 import { chromium } from 'playwright'
+import { launchOptions } from '../scripts/browser.js'
 import { preview } from 'vite'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -20,10 +21,7 @@ if (budget) console.log('Budget', budget, 'ms')
 const servers = new Map()
 const output = await mkdtemp(join(tmpdir(), 'changi-startup-'))
 console.log('Screenshots', output)
-const browser = await chromium.launch({
-  channel: 'chrome',
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await chromium.launch(launchOptions)
 
 // Compare the screenshots in Chrome. This avoids an image dependency and
 // still catches layout, color and missing-geometry changes.

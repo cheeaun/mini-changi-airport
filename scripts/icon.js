@@ -1,11 +1,9 @@
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
+import { launchOptions } from './browser.js'
 
 // Use the same local Three.js files for all three sizes.
-const browser = await chromium.launch({
-  channel: 'chrome',
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await chromium.launch(launchOptions)
 try {
   const page = await browser.newPage()
   await page.route('http://icon.local/**', (route) => {

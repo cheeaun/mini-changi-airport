@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { launchOptions } from './browser.js'
 import { mapHash } from '../src/map-hash.js'
 import {
   pickScannerZone,
@@ -591,10 +592,7 @@ let shotsTaken = 0,
 if (takeShots) {
   fs.mkdirSync(shotsDir, { recursive: true })
   try {
-    const browser = await chromium.launch({
-      channel: 'chrome',
-      args: ['--enable-unsafe-swiftshader'],
-    })
+    const browser = await chromium.launch(launchOptions)
     const page = await browser.newPage({
       viewport: { width: 560, height: 360 },
       deviceScaleFactor: 1,
