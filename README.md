@@ -53,6 +53,8 @@ See the [model notes](docs/model.md) for sources, map updates and [live feed req
 
 Mini Changi Airport is independent of Changi Airport Group, Jewel Changi Airport or the companies shown. All names, logos, liveries and trademarks belong to their respective owners.
 
+The license for the application code does not cover airline artwork, map data or trademarks. Each item keeps its own terms and its owner’s rights. The sections below list the sources and notices.
+
 ### Airport and data
 
 - Passenger maps, directories and gate reports from [Changi Airport Group](https://www.changiairport.com/en/by-laws-and-conditions-of-use.html).

@@ -9,7 +9,7 @@
 ## Edit
 
 - Run commands from the repository root. Read [the model notes](docs/model.md) before you change geometry or data.
-- Start with `index.html` and `src/main.js`. Keep browser code and styles in `src/`. Keep the local relay configuration in `vite.config.js`.
+- Start with `index.html` and `src/main.js`. Keep browser code and styles in `src/`. Keep the Vite configuration in `vite.config.js`.
 - Keep model data in `data/`, static files in `public/` and tests in `tests/`.
 - Use `scripts/` to rebuild generated data. Review the differences before you replace a saved map. Identify estimates separately from source measurements.
 - Keep source credits and license files. Exclude credentials, local caches and build output from Git.
