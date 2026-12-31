@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import * as T from 'three'
-import { setupStaticCulling, updateStaticCulling } from '../src/culling.js'
+import {
+  setupExteriorDetail,
+  setupStaticCulling,
+  updateExteriorDetail,
+  updateStaticCulling,
+} from '../src/culling.js'
 
 const geometry = new T.BoxGeometry(1, 1, 1)
 const material = new T.MeshBasicMaterial()
@@ -45,4 +50,17 @@ assert.equal(
 updateStaticCulling(third, 900, 1000)
 assert.equal(roofMesh.visible, true)
 
-console.log('3 static culling cases checked')
+const detail = new T.Group()
+detail.userData.exteriorDetail = true
+const detailMesh = new T.Mesh(geometry, material)
+detail.add(detailMesh)
+group.add(detail)
+const exterior = setupExteriorDetail(group)
+updateExteriorDetail(exterior, false)
+assert.equal(detailMesh.layers.mask, 1)
+updateExteriorDetail(exterior, true)
+assert.equal(detailMesh.layers.mask, 0)
+updateExteriorDetail(exterior, false)
+assert.equal(detailMesh.layers.mask, 1)
+
+console.log('4 static culling cases checked')

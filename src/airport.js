@@ -1699,6 +1699,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
     parked.push([center, size])
   }
   ink.group.name = 'Stand paint'
+  ink.group.userData.exteriorDetail = true
   base.group.add(ink.finish(false))
   return connectors.map((k) => k.finish())
 }
@@ -2035,6 +2036,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
   const trail = new Kit()
   connector(trail)
   trail.group.name = 'Changi Airport Connector'
+  trail.group.userData.exteriorDetail = true
   group.add(trail.finish())
   cyclists(group, anim)
   const ground = k.finish()

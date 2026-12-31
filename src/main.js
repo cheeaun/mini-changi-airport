@@ -30,7 +30,12 @@ import { T, V, pi, cos, sin } from './kit.js'
 import { places, floorContext, landmark, bearing } from './airport.js'
 import { guide } from './guide.js'
 import { buildCampus } from './build-campus.js'
-import { setupStaticCulling, updateStaticCulling } from './culling.js'
+import {
+  setupExteriorDetail,
+  setupStaticCulling,
+  updateExteriorDetail,
+  updateStaticCulling,
+} from './culling.js'
 import { cuts } from './campus.js'
 import {
   levels,
@@ -147,6 +152,9 @@ const flags = new URLSearchParams(location.search)
 const culling = flags.has('nocull')
   ? null
   : setupStaticCulling(world.field.group)
+const exteriorDetail = flags.has('nocull')
+  ? null
+  : setupExteriorDetail(world.field.group)
 // Keep each field's own floor and show settings when daylight hides its glow.
 for (const material of lightMaterials) material.visible = initialLight.night > 0
 if (!world.group.userData.shadersPrepared) prepareShaders(world.group)
@@ -1642,6 +1650,12 @@ function render(now) {
   let changed = lastView !== view
   lastView = view
   updateStaticCulling(culling, span, innerHeight)
+  updateExteriorDetail(
+    exteriorDetail,
+    world.cut !== 'Roof' &&
+      span < 220 &&
+      (quality.coarse || walking),
+  )
   if (
     fade.active ||
     !paused ||

@@ -106,6 +106,7 @@ function rider(color, skin) {
   const model = bike.finish()
   illuminateTraffic(model)
   model.name = 'Cyclist'
+  model.userData.exteriorDetail = true
   return {
     model,
     move(distance) {

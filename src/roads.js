@@ -1040,6 +1040,7 @@ function addPortal(k, kit, p, height, yaw) {
   g.position.set(p.x, height, p.z)
   g.rotation.y = yaw
   g.userData.portal = true
+  g.userData.exteriorDetail = true
   k.group.add(g)
 }
 // Match LTA points to the nearest modelled verge, never to a centreline.
