@@ -209,6 +209,8 @@ const labelList = [
   $('labels').append(b)
   return { b, p: V(x, y + 1, z), outdoor: !!stop }
 })
+const labelSizes = new Map()
+const labelPoint = V()
 function visitConnector(p) {
   slice('Roof')
   target.set(p.x, target.y, p.z)
@@ -568,9 +570,10 @@ const board = gateBoard(traffic, live, () => {
 play()
 let gateIndex = 0
 const gateLabels = []
+const gatePoint = V()
+const gateUsed = []
 function labelGates() {
   let count = 0
-  const used = []
   if (
     labels &&
     !mode &&
@@ -579,24 +582,34 @@ function labelGates() {
     world.cut === 'Roof' &&
     span < 90
   ) {
+    gateUsed.length = 0
     for (const plane of board.available) {
       const record = plane.userData.record
       if (!record) continue
-      const p = plane.position.clone()
-      p.y += plane.scale.x * 2
-      p.project(camera)
-      const x = ((1 + p.x) * innerWidth) / 2,
-        y = ((1 - p.y) * innerHeight) / 2 - 25
+      gatePoint.copy(plane.position)
+      gatePoint.y += plane.scale.x * 2
+      gatePoint.project(camera)
+      const x = ((1 + gatePoint.x) * innerWidth) / 2,
+        y = ((1 - gatePoint.y) * innerHeight) / 2 - 25
+      let overlap = false
       if (
-        Math.abs(p.z) > 1 ||
+        Math.abs(gatePoint.z) > 1 ||
         x < 103 ||
         x > innerWidth - 103 ||
         y < (innerWidth <= 720 ? 176 : 110) ||
-        y > innerHeight - 97 ||
-        used.some(([a, b]) => Math.abs(a - x) < 113 && Math.abs(b - y) < 32)
+        y > innerHeight - 97
       )
         continue
-      used.push([x, y])
+      for (let i = 0; i < gateUsed.length; i += 2)
+        if (
+          Math.abs(gateUsed[i] - x) < 113 &&
+          Math.abs(gateUsed[i + 1] - y) < 32
+        ) {
+          overlap = true
+          break
+        }
+      if (overlap) continue
+      gateUsed.push(x, y)
       if (!gateLabels[count]) {
         const label = document.createElement('button')
         label.className = 'callsign gate-estimate'
@@ -693,8 +706,14 @@ $('home').onclick = async () => {
   homeToggle = { previous, view: captureView() }
   toast('View reset')
 }
-function airView(e) {
-  board.update()
+let boardAt = -Infinity,
+  radarAt = -Infinity,
+  radarSelection
+function airView(e, now) {
+  if (now - boardAt >= 250) {
+    board.update()
+    boardAt = now
+  }
   const available = board.available
   const atGate = available.length
   // A refresh may reuse the same mesh for a different departure.
@@ -709,15 +728,26 @@ function airView(e) {
       $('airpanel').hidden = false
     }
   }
-  $('gateFlight').disabled = !atGate
-  live.radar($('radar'), selected)
+  const gateDisabled = !atGate
+  if ($('gateFlight').disabled !== gateDisabled)
+    $('gateFlight').disabled = gateDisabled
+  if (radarSelection !== selected) {
+    live.radar($('radar'), selected)
+    radarSelection = selected
+    radarAt = now
+  } else if (selected && now - radarAt >= 100) {
+    live.radar($('radar'), selected)
+    radarAt = now
+  }
   const n = live.count
   const label = n ? n + ' nearby' : atGate ? atGate + ' gates' : 'Traffic'
   if ($('flight').lastChild.textContent !== label)
     $('flight').lastChild.textContent = label
   if ($('airpanel').hidden) return
-  $('flight').setAttribute('aria-expanded', 'true')
-  $('live').disabled = !n
+  if ($('flight').getAttribute('aria-expanded') !== 'true')
+    $('flight').setAttribute('aria-expanded', 'true')
+  const liveDisabled = !n
+  if ($('live').disabled !== liveDisabled) $('live').disabled = liveDisabled
   let status = reportEnded
     ? reportEnded + ' · Choose another aircraft'
     : board.status + ' · ' + live.status
@@ -732,7 +762,7 @@ function airView(e) {
         ((Math.atan2(p.x * c - p.z * s, -p.x * s - p.z * c) * 180) / pi + 360) %
           360,
       )
-      $('airlocation').textContent =
+      const location =
         (Math.hypot(p.x, p.z) / 185.2).toFixed(1) +
         ' NM ' +
         ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][
@@ -741,6 +771,8 @@ function airView(e) {
         ' of SIN · Track ' +
         Math.round(e.data.track ?? 0) +
         '°'
+      if ($('airlocation').textContent !== location)
+        $('airlocation').textContent = location
 
       status =
         e.name +
@@ -763,8 +795,10 @@ function airView(e) {
     target.copy(gatePlane.position)
     target.y += world.field.group.position.y + 0.45
     const record = gatePlane.userData.record
-    $('airlocation').textContent =
+    const location =
       'Changi departures · ' + board.time + ' SGT · Position estimated'
+    if ($('airlocation').textContent !== location)
+      $('airlocation').textContent = location
     status =
       record.flight +
       ' → ' +
@@ -1188,6 +1222,7 @@ window.onresize = () => {
   resizing = requestAnimationFrame(() => {
     resizing = 0
     fitRenderer()
+    labelSizes.clear()
   })
 }
 
@@ -1270,9 +1305,15 @@ let lastBuilding,
   pausedRevision,
   lastShadowMinute = -1
 function render(now) {
+  const idle =
+    quality.coarse &&
+    !mode &&
+    $('airpanel').hidden &&
+    !walking &&
+    !drop
   if (
     lastMinute !== -1 &&
-    now - before < 1000 / 45 &&
+    now - before < 1000 / (idle ? 30 : 45) &&
     !walking &&
     !fade.active &&
     !viewInput &&
@@ -1286,6 +1327,7 @@ function render(now) {
   viewInput = false
   before = now
   const { paused, speed, timestamp } = simulation
+  const liveCount = live.count
   const clock = singaporeMinutes(timestamp)
   if (!paused) time += dt * speed
   let minute = Math.floor(timestamp / 60000)
@@ -1327,24 +1369,6 @@ function render(now) {
   }
   // A paused, static view needs no more work. Keep only a cheap RAF check
   // so a later input, floor change or live report can wake the scene.
-  const idleState = frameSignature({
-    revision,
-    liveCount: live.count,
-    fadeActive: fade.active,
-    span,
-    walking,
-    drop,
-    avatarYaw: world.avatar.rotation.y,
-    yaw,
-    pitch,
-    viewYaw,
-    viewPitch,
-    zoom,
-    width: innerWidth,
-    height: innerHeight,
-    labels,
-    focus,
-  })
   if (
     paused &&
     !newMinute &&
@@ -1356,12 +1380,30 @@ function render(now) {
     !mode &&
     !selected &&
     $('airpanel').hidden &&
-    live.count === 0 &&
+    liveCount === 0 &&
     !capture &&
     !renderer.shadowMap.needsUpdate &&
     revision === pausedRevision &&
     focus.equals(target) &&
-    lastView === idleState
+    lastView ===
+      frameSignature({
+        revision,
+        liveCount,
+        fadeActive: fade.active,
+        span,
+        walking,
+        drop,
+        avatarYaw: world.avatar.rotation.y,
+        yaw,
+        pitch,
+        viewYaw,
+        viewPitch,
+        zoom,
+        width: innerWidth,
+        height: innerHeight,
+        labels,
+        focus,
+      })
   ) {
     requestAnimationFrame(render)
     return
@@ -1500,7 +1542,7 @@ function render(now) {
     pausedRevision = revision
   }
   let aspect = innerWidth / innerHeight
-  airView(e)
+  airView(e, now)
   let dest = outdoorSpan() / zoom
   if (world.ride?.path || world.ride?.road)
     dest = fit(world.ride.path ? 14 : 42)
@@ -1581,7 +1623,7 @@ function render(now) {
   camera.lookAt(focus)
   let view = frameSignature({
     revision,
-    liveCount: live.count,
+    liveCount,
     fadeActive: fade.active,
     span,
     walking,
@@ -1603,7 +1645,7 @@ function render(now) {
   if (
     fade.active ||
     !paused ||
-    (live.count && !walking) ||
+    (liveCount && !walking) ||
     changed ||
     renderer.shadowMap.needsUpdate ||
     capture
@@ -1643,13 +1685,18 @@ function render(now) {
         return !b.hidden
       })
       .map(({ b, p }) => {
-        const v = p.clone().project(camera)
+        const v = labelPoint.copy(p).project(camera)
+        let size = labelSizes.get(b)
+        if (!size) {
+          size = { half: b.offsetWidth / 2, h: b.offsetHeight }
+          labelSizes.set(b, size)
+        }
         return {
           b,
           x: ((v.x + 1) * innerWidth) / 2,
           y: ((1 - v.y) * innerHeight) / 2 - 6,
-          half: b.offsetWidth / 2,
-          h: b.offsetHeight,
+          half: size.half,
+          h: size.h,
         }
       })
     for (const { b, x, y, bottom } of placeLabels(projected)) {
@@ -1829,20 +1876,31 @@ function currentHash(timestamp) {
   )
 }
 
-let lastCamera = ''
+let hashX = NaN,
+  hashY = NaN,
+  hashZ = NaN,
+  hashSpan = NaN,
+  hashYaw = NaN,
+  hashPitch = NaN,
+  hashCut
 let hashDue = Infinity
 function syncHash(now) {
-  const key = [
-    focus.x,
-    focus.y,
-    focus.z,
-    span,
-    viewYaw,
-    viewPitch,
-    world.cut,
-  ].join('/')
-  if (key !== lastCamera) {
-    lastCamera = key
+  if (
+    hashX !== focus.x ||
+    hashY !== focus.y ||
+    hashZ !== focus.z ||
+    hashSpan !== span ||
+    hashYaw !== viewYaw ||
+    hashPitch !== viewPitch ||
+    hashCut !== world.cut
+  ) {
+    hashX = focus.x
+    hashY = focus.y
+    hashZ = focus.z
+    hashSpan = span
+    hashYaw = viewYaw
+    hashPitch = viewPitch
+    hashCut = world.cut
     hashDue = now + 250
   }
   if (now < hashDue) return
@@ -1885,3 +1943,4 @@ $('levels').addEventListener('pointerdown', loadFloors, { once: true })
 if (window.requestIdleCallback)
   requestIdleCallback(loadFloors, { timeout: 4000 })
 else setTimeout(loadFloors, 2500)
+document.fonts?.ready.then(() => labelSizes.clear())

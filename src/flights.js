@@ -510,12 +510,24 @@ export function airspace(scene, container, select) {
       group.add(tile)
     }
   const pool = [],
-    active = new Map()
+    active = new Map(),
+    projectPoint = V(),
+    used = []
   let timer,
     version = 0,
     latest = 0,
+    latestLabel = '',
+    liveCount = 0,
     error = '',
     retry = 0
+  function callsignSlot(x, y, offset, top) {
+    const h = y + offset
+    if (h <= top || h >= innerHeight - 90) return false
+    for (let i = 0; i < used.length; i += 2)
+      if (Math.abs(used[i] - x) < 80 && Math.abs(used[i + 1] - h) < 28)
+        return false
+    return true
+  }
   function acquire(hex, surface) {
     if (active.has(hex) && active.get(hex).surface !== surface) release(hex)
     if (active.has(hex)) return active.get(hex)
@@ -546,9 +558,11 @@ export function airspace(scene, container, select) {
         trail,
         surface,
         correction: V(),
+        screen: { x: 0, y: 0, id: hex },
       }
     }
     active.set(hex, entry)
+    liveCount++
     entry.label.onclick = () => select(hex)
     entry.model.visible = entry.trail.visible = true
     entry.velocity = null
@@ -559,6 +573,7 @@ export function airspace(scene, container, select) {
   }
   function release(hex) {
     const e = active.get(hex)
+    if (e.fadeStart === undefined) liveCount--
     e.projection.shadow.visible = e.model.visible = e.trail.visible = false
     e.label.hidden = true
     e.data = null
@@ -575,6 +590,9 @@ export function airspace(scene, container, select) {
         if (token !== version) return
         if (!feed.sync(now, date)) throw new Error('No fresh reports')
         latest = now
+        latestLabel = new Date(now).toLocaleTimeString('en-GB', {
+          timeZone: 'Asia/Singapore',
+        })
         error = ''
         const at = feed.read()
         for (const p of ac) {
@@ -634,7 +652,10 @@ export function airspace(scene, container, select) {
     container.hidden = !enabled
     version++
     if (enabled) poll(version)
-    else for (const hex of active.keys()) release(hex)
+    else {
+      for (const hex of active.keys()) release(hex)
+      liveCount = 0
+    }
   }
   set(false)
   return {
@@ -708,15 +729,12 @@ export function airspace(scene, container, select) {
         ' · ' +
         this.count +
         ' aircraft · ' +
-        new Date(latest).toLocaleTimeString('en-GB', {
-          timeZone: 'Asia/Singapore',
-        }) +
+        latestLabel +
         ' SGT'
       )
     },
     get count() {
-      return [...active.values()].filter((e) => e.fadeStart === undefined)
-        .length
+      return liveCount
     },
     conflict(pos) {
       if (!group.visible) return false
@@ -757,6 +775,7 @@ export function airspace(scene, container, select) {
           if (e.fadeStart === undefined) {
             e.fadeStart = at
             e.fadeOrigin = e.model.position.clone()
+            liveCount--
           }
           e.label.hidden = true
           e.trail.visible = false
@@ -780,7 +799,10 @@ export function airspace(scene, container, select) {
           }
           continue
         }
-        e.fadeStart = undefined
+        if (e.fadeStart !== undefined) {
+          e.fadeStart = undefined
+          liveCount++
+        }
         if (e.fadeMaterial)
           for (const child of e.model.children) {
             if (child.userData.originalMaterial)
@@ -844,23 +866,23 @@ export function airspace(scene, container, select) {
     },
     project(camera, selected, labels = true) {
       if (!group.visible) return
-      const used = []
-
-      for (const [id, { model, label, fadeStart }] of active) {
+      used.length = 0
+      const top = innerWidth < 721 ? 169 : innerWidth < 881 ? 145 : 90
+      for (const [id, entry] of active) {
+        const { model, label, fadeStart, screen } = entry
         if (fadeStart !== undefined) continue
-        const v = model.position.clone().add(group.position).project(camera)
+        const v = projectPoint
+          .copy(model.position)
+          .add(group.position)
+          .project(camera)
         const x = ((v.x + 1) * innerWidth) / 2,
           y = ((1 - v.y) * innerHeight) / 2
         // Keep each callsign on the same side of its aircraft.
-        const offsets = label.offsetY ? [label.offsetY] : [-32, 32]
-        const slot = offsets.find(
-          (off) =>
-            y + off > (innerWidth < 721 ? 169 : innerWidth < 881 ? 145 : 90) &&
-            y + off < innerHeight - 90 &&
-            !used.some(
-              ([u, w]) => Math.abs(u - x) < 80 && Math.abs(w - y - off) < 28,
-            ),
-        )
+        let slot = label.offsetY || 0
+        if (slot) {
+          if (!callsignSlot(x, y, slot, top)) slot = 0
+        } else if (callsignSlot(x, y, -32, top)) slot = -32
+        else if (callsignSlot(x, y, 32, top)) slot = 32
         label.hidden =
           !labels ||
           id === selected ||
@@ -868,10 +890,15 @@ export function airspace(scene, container, select) {
           x < 84 ||
           x > innerWidth - 84 ||
           !slot
-        model.userData.screen = Math.abs(v.z) <= 1 ? { x, y, id } : null
+        if (Math.abs(v.z) <= 1) {
+          screen.x = x
+          screen.y = y
+          screen.id = id
+          model.userData.screen = screen
+        } else model.userData.screen = null
         if (!label.hidden) {
           label.offsetY = slot
-          used.push([x, y + slot])
+          used.push(x, y + slot)
           label.style.transform =
             'translate(-50%,-50%) translate(' +
             Math.round(x) +

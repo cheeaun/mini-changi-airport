@@ -84,9 +84,16 @@ export function gateBoard(traffic, live, changed) {
   const { stands, fleet } = traffic
   const getBoard = gateCache(() => fetchBoard())
   let assignments = [],
+    available = [],
     seen = 0,
+    timeSeen = 0,
+    timeText = '',
     error = '',
     realtime = true
+  function refreshAvailable() {
+    available.length = 0
+    for (const plane of fleet) if (plane.visible) available.push(plane)
+  }
   function assign(rows) {
     for (const s of stands.values()) s.arm.visible = false
     for (const plane of fleet) {
@@ -108,6 +115,7 @@ export function gateBoard(traffic, live, changed) {
       plane.visible = stand.arm.visible = true
       stand.arm.scale.setScalar(1)
     }
+    refreshAvailable()
     changed()
   }
   let rows = []
@@ -154,20 +162,29 @@ export function gateBoard(traffic, live, changed) {
         rows = []
         assign(rows)
       }
+      let changed = false
       assignments.forEach(({ stand }, i) => {
         const show = !live.occupied(stand.center)
-        fleet[i].visible = stand.arm.visible = show
+        if (fleet[i].visible !== show) {
+          fleet[i].visible = stand.arm.visible = show
+          changed = true
+        }
       })
+      if (changed) refreshAvailable()
     },
     get available() {
-      return fleet.filter((p) => p.visible)
+      return available
     },
     get time() {
-      return new Date(seen).toLocaleTimeString('en-GB', {
-        timeZone: 'Asia/Singapore',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
+      if (timeSeen !== seen) {
+        timeSeen = seen
+        timeText = new Date(seen).toLocaleTimeString('en-GB', {
+          timeZone: 'Asia/Singapore',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      }
+      return timeText
     },
     get status() {
       if (!seen) return error || 'Checking Changi gates…'
