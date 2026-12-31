@@ -891,6 +891,19 @@ window.panPins = (dx) => {
     const hint = await tip.boundingBox()
     if (width === 360) assert(hint.y >= button.y + button.height)
     else assert(hint.x >= button.x + button.width)
+    const l2 = page.locator('#levels button').getByText('L2', { exact: true })
+    await l2.hover()
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('#levels button')]
+          .find((b) => b.textContent === 'L2')
+          ?.dataset.tip?.includes('T1'),
+    )
+    await page.mouse.move(0, 0)
+    await l2.hover()
+    await page.waitForFunction(() =>
+      document.querySelector('#controlTip')?.textContent.includes('T1'),
+    )
     await page.click('#help')
     await guide.waitFor()
     assert.equal(await guide.locator('summary').count(), 4)

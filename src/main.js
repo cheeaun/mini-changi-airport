@@ -307,6 +307,7 @@ function updateInteriorLod(span, focus) {
 function refresh() {
   revision = world.revision
   collectInteriorLods()
+  labelLevels()
   $('xray').hidden = !world.lower.length
   indoor.set(world.decks)
   renderer.shadowMap.needsUpdate = true
@@ -482,7 +483,14 @@ for (const l of cuts) {
 function labelLevels() {
   for (const [b, l] of levelButtons) {
     const sites = levelSites(l)
-    b.title = l === 'Roof' ? 'Show roofs' : l + ' · ' + sites.join(', ')
+    const text =
+      l === 'Roof'
+        ? 'Show roofs'
+        : sites.length
+          ? l + ' · ' + sites.join(', ')
+          : l
+    b.dataset.tip = text
+    if (b.dataset.feedback !== '1') b.title = text
   }
 }
 labelLevels()
@@ -1174,11 +1182,9 @@ function stop() {
   target.y = world.y
   renderer.shadowMap.needsUpdate = true
 }
-$('levels').addEventListener(
-  'pointerenter',
-  () => preloadFloors().catch(() => {}),
-  { once: true },
-)
+$('levels').addEventListener('pointerenter', () => loadFloors(), {
+  once: true,
+})
 $('person').onclick = async () => {
   closeTracking()
   if (walking || drop) {

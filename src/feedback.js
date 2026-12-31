@@ -25,6 +25,7 @@ export function feedback() {
     )
       b.setAttribute('aria-label', text)
     b.removeAttribute('title')
+    b.dataset.feedback = '1'
     function show() {
       if (owner === b) return
       hide()
@@ -37,7 +38,7 @@ export function feedback() {
             ? b.textContent
             : b.id === 'play'
               ? b.getAttribute('aria-label')
-              : text
+              : b.dataset.tip || text
         tip.hidden = false
         const w = tip.offsetWidth,
           h = tip.offsetHeight
