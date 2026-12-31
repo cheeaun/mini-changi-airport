@@ -1,6 +1,7 @@
 import { packedPaths } from './scripts/pack-paths.js'
 
 export default {
+  base: './',
   server: { host: '0.0.0.0', port: 7878, strictPort: true },
   build: {
     license: { fileName: 'licenses.md' },

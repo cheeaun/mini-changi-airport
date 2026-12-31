@@ -54,7 +54,8 @@ const textures = new Map(),
 function logo(name) {
   if (!textures.has(name)) {
     const ext = carriers[name]?.svg || name.endsWith('-tail') ? 'svg' : 'png'
-    const url = '/airlines/' + name + '.' + ext
+    const url =
+      (import.meta.env?.BASE_URL || '/') + 'airlines/' + name + '.' + ext
     const map =
       typeof Image === 'undefined'
         ? new T.Texture()
