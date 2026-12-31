@@ -214,15 +214,17 @@ export function lounges(
               (bridge ? 0.5 : 0) +
               0.032 / Math.min(t, d - t)
           const center = at(t, 0),
-            looseOk =
+            centerOk =
               support(center.x, center.z) &&
               clear(center.x, center.z) &&
               !blocked(center.x, center.z, 0.08) &&
               !(
                 inside(g, center.x, center.z) && reserved(center.x, center.z)
               ) &&
+              !inRoom(center.x, center.z),
+            looseOk =
+              centerOk &&
               !gateCut(center.x, center.z, dx, dz) &&
-              !inRoom(center.x, center.z) &&
               !gates.some(
                 (other) => other !== g && inside(other, center.x, center.z),
               )
@@ -230,16 +232,18 @@ export function lounges(
             looseBest = score
             loose = { x: p.x, z: p.z, dx, dz, score }
           }
-          const good = [-0.23, -0.11, 0, 0.11, 0.23].every((h) => {
-            const q = at(t, h)
-            return (
-              support(q.x, q.z) &&
-              clear(q.x, q.z) &&
-              !blocked(q.x, q.z, 0.08) &&
-              !(inside(g, q.x, q.z) && reserved(q.x, q.z)) &&
-              !inRoom(q.x, q.z)
-            )
-          })
+          const good =
+            centerOk &&
+            [-0.23, -0.11, 0.11, 0.23].every((h) => {
+              const q = at(t, h)
+              return (
+                support(q.x, q.z) &&
+                clear(q.x, q.z) &&
+                !blocked(q.x, q.z, 0.08) &&
+                !(inside(g, q.x, q.z) && reserved(q.x, q.z)) &&
+                !inRoom(q.x, q.z)
+              )
+            })
           if (
             !good ||
             gates.some(

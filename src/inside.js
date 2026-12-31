@@ -1452,6 +1452,46 @@ export function interior(
       baseShapes.some((base) =>
         points.every(([x, z]) => pointToEdges(x, z, base.p) <= 0.06),
       )
+  const baseEdges = new Map(),
+    baseKey = (x, z) => Math.floor(x) * 1024 + Math.floor(z)
+  for (const base of baseShapes) {
+    const p = base.p
+    for (let i = 0; i < p.length; i++) {
+      const [ax, az] = p[i],
+        [bx, bz] = p[(i + 1) % p.length]
+      if (ax === bx && az === bz) continue
+      const edge = {
+        x: ax,
+        z: az,
+        dx: bx - ax,
+        dz: bz - az,
+        len: (bx - ax) ** 2 + (bz - az) ** 2 || 1,
+      }
+      const l = Math.min(ax, bx) - 0.05,
+        r = Math.max(ax, bx) + 0.05,
+        t = Math.min(az, bz) - 0.05,
+        b = Math.max(az, bz) + 0.05
+      for (let gx = Math.floor(l); gx <= Math.floor(r); gx++)
+        for (let gz = Math.floor(t); gz <= Math.floor(b); gz++) {
+          const id = baseKey(gx, gz)
+          let list = baseEdges.get(id)
+          if (!list) baseEdges.set(id, (list = []))
+          list.push(edge)
+        }
+    }
+  }
+  function nearBaseEdge(x, z, radius = 0.04) {
+    const list = baseEdges.get(baseKey(x, z))
+    if (!list) return false
+    const r2 = radius * radius
+    for (const e of list) {
+      const a = x - e.x,
+        b = z - e.z,
+        t = Math.max(0, Math.min(1, (a * e.dx + b * e.dz) / e.len))
+      if ((a - t * e.dx) ** 2 + (b - t * e.dz) ** 2 < r2) return true
+    }
+    return false
+  }
   const areas = floors[level].areas.flatMap(([kind, ring], i) => {
     const unit = clippedUnit(level, i),
       rawRing = unit?.ring ?? ring,
@@ -1791,13 +1831,12 @@ export function interior(
   // Keep a clear corridor inside every gate entrance. Partition glass and
   // furniture must not cross the lane behind a doorway.
   const gatePaths = []
-  const nearLift = (x, z) =>
-    points.some(
-      (p) =>
-        p.kind === 'lift' &&
-        Math.abs(x - p.x) < 0.27 &&
-        Math.abs(z - p.z) < 0.275,
-    )
+  const liftPoints = points.filter((p) => p.kind === 'lift'),
+    nearLift = (x, z) =>
+      liftPoints.some(
+        (p) =>
+          Math.abs(x - p.x) < 0.27 && Math.abs(z - p.z) < 0.275,
+      )
   function gateApproach(x, z) {
     for (const [ax, az, bx, bz] of gatePaths) {
       const ex = bx - ax,
@@ -2379,7 +2418,7 @@ export function interior(
   const reservedPath = (x, z) =>
     reservedBase(x, z) || thresholdCut(x, z) || gateApproach(x, z)
   const exteriorWall = (x, z) => {
-    if (!bases.some((base) => pointToEdges(x, z, base.p) < 0.04)) return false
+    if (!nearBaseEdge(x, z, 0.04)) return false
     return [
       [0.06, 0],
       [-0.06, 0],
