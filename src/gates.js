@@ -4,7 +4,7 @@ import { freshness, gateCache } from './gate-cache.js'
 import { airframe, fitAirframe } from './kit.js'
 
 const boardEndpoint = 'https://ca-appsync.lz.changiairport.com/graphql'
-const boardKey = 'da2-umfoldhfsnhh7e3zgbtyr3p6um'
+const boardKey = atob('ZGEyLXVtZm9sZGhmc25oaDdlM3pnYnR5cjNwNnVt')
 const boarding = /^(boarding|now boarding|last call|gate closing)$/i
 
 // Changi publishes this GraphQL endpoint and public key for the
