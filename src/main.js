@@ -16,6 +16,7 @@ import {
   placeLabels,
   rotateGesture,
   tapZoom,
+  touchPitch,
 } from './map-input.js'
 import { levelFade } from './transition.js'
 import { vortexView } from './vortex.js'
@@ -747,6 +748,21 @@ const pts = new Map(),
     let [a, b] = pts.values()
     return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
   }
+const pitchTouch = touchPitch()
+let pitchStart = null
+function syncPitch() {
+  const pair = pts.size === 2 ? [...pts.values()] : null
+  if (pair?.every((p) => p.pointerType === 'touch')) {
+    pitchTouch.start(pair)
+    pitchStart = pair.map((p) => ({
+      clientX: p.clientX,
+      clientY: p.clientY,
+    }))
+  } else {
+    pitchTouch.reset()
+    pitchStart = null
+  }
+}
 let origin, moved
 const dragSamples = []
 // Keep Safari from starting text selection during a long touch.
@@ -779,6 +795,47 @@ canvas.onwheel = (e) => {
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1
   zoomAt(Math.exp(-e.deltaY * unit * 0.002), e.clientX, e.clientY)
 }
+
+// Apply the two-finger pan, zoom and rotation together. Both touch points
+// stay under the fingers.
+function twoFinger(before, after) {
+  const sp = sin(pitch)
+  const cx = innerWidth / 2,
+    cy = innerHeight / 2
+  const plane = (p) => ({ x: p.clientX - cx, y: (p.clientY - cy) / sp })
+  const a0 = plane(before[0]),
+    b0 = plane(before[1]),
+    a1 = plane(after[0]),
+    b1 = plane(after[1])
+  const v0x = b0.x - a0.x,
+    v0y = b0.y - a0.y,
+    v1x = b1.x - a1.x,
+    v1y = b1.y - a1.y
+  const l0 = Math.hypot(v0x, v0y),
+    l1 = Math.hypot(v1x, v1y)
+  if (l0 < 0.5 || l1 < 0.5) return
+  const turn = Math.atan2(v0x * v1y - v0y * v1x, v0x * v1x + v0y * v1y)
+  if (walking) {
+    scale(l1 / l0)
+    yaw += turn
+    return
+  }
+  const current = outdoorSpan() / span
+  const next = T.MathUtils.clamp(current * (l1 / l0), 0.78, outdoorSpan() / 2.5)
+  const k = next / current
+  const nextSpan = outdoorSpan() / next
+  const c = cos(turn),
+    s = sin(turn)
+  fade.finish()
+  span = nextSpan
+  zoom = next
+  yaw += turn
+  target.copy(focus)
+  pan(
+    ((a1.x - k * (a0.x * c - a0.y * s)) * nextSpan) / innerHeight,
+    ((a1.y - k * (a0.x * s + a0.y * c)) * sp * nextSpan) / innerHeight,
+  )
+}
 mapLabels(document, canvas, () => moved, releasePointer)
 const taps = tapZoom(selectMap, zoomAt)
 // Do not apply a delayed tap after a control changes the view.
@@ -805,6 +862,7 @@ canvas.onpointerdown = (e) => {
   taps.start(e, !pts.size && canTapZoom(e))
   if (e.target === canvas) canvas.setPointerCapture(e.pointerId)
   pts.set(e.pointerId, e)
+  syncPitch()
   dragSamples.length = 0
   origin = e
   moved = pts.size > 1 || rotateGesture(e)
@@ -818,8 +876,21 @@ canvas.onpointermove = (e) => {
   let dx = e.clientX - prev.clientX,
     dy = e.clientY - prev.clientY,
     multi = pts.size > 1,
-    old = multi ? dist() : 0
+    old = multi ? dist() : 0,
+    before =
+      pts.size === 2
+        ? [...pts.values()].map((p) => ({
+            clientX: p.clientX,
+            clientY: p.clientY,
+          }))
+        : null
   pts.set(e.pointerId, e)
+  const pair = pts.size === 2 ? [...pts.values()] : null
+  const touches = !!pair?.every((p) => p.pointerType === 'touch')
+  const pitchOn = touches && !walking && !mode
+  const waiting = pitchOn && pitchTouch.pending
+  const pitchMove = pitchOn ? pitchTouch.move(pair, e.timeStamp) : 0
+  const rejected = waiting && !pitchTouch.pending && !pitchTouch.active
   if (Math.hypot(e.clientX - origin.clientX, e.clientY - origin.clientY) > 4)
     moved = true
   if (taps.move(e, moved)) return
@@ -831,6 +902,28 @@ canvas.onpointermove = (e) => {
     pitch = T.MathUtils.clamp(pitch + dy * 0.006, 0.21, 1.52)
     aim = null
   } else if (multi || !walking) {
+    if (multi && before && pair && !mode) {
+      if (pitchTouch.active) {
+        fade.finish()
+        moved = true
+        pitch = T.MathUtils.clamp(
+          pitch + (pitchMove * 0.5 * pi) / 180,
+          0.21,
+          1.52,
+        )
+        aim = null
+        return
+      }
+      if (pitchOn && pitchTouch.pending) {
+        moved = true
+        aim = null
+        return
+      }
+      twoFinger(rejected && pitchStart ? pitchStart : before, pair)
+      moved = true
+      aim = null
+      return
+    }
     const distance = multi && dist()
     if (old && distance) {
       const [a, b] = pts.values()
@@ -858,6 +951,7 @@ canvas.onpointermove = (e) => {
 }
 function releasePointer(e) {
   if (!pts.delete(e.pointerId)) return
+  syncPitch()
   aim = null
   if (moved && !mode && !walking && !reduced && e.type === 'pointerup') {
     const [dx, dy] = panGlide(dragSamples, e.timeStamp)

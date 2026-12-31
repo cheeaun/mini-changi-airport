@@ -16,6 +16,68 @@ export function panGlide(samples, time) {
 // macOS can report a control-click as a secondary mouse button.
 export const rotateGesture = (e) =>
   e.ctrlKey || e.shiftKey || e.button === 2 || e.buttons === 2
+
+// MapLibre's touch pitch handler. A gesture starts as a pitch only when both
+// fingers move in the same near-vertical direction. Otherwise it pans, zooms
+// and rotates together.
+export function touchPitch() {
+  let active,
+    valid,
+    firstMove,
+    last = [null, null]
+  function reset() {
+    active = valid = firstMove = undefined
+    last = [null, null]
+  }
+  function beganVertically(a, b, timeStamp) {
+    if (valid !== undefined) return valid
+    const threshold = 2
+    const movedA = Math.hypot(a.x, a.y) >= threshold
+    const movedB = Math.hypot(b.x, b.y) >= threshold
+    if (!movedA && !movedB) return undefined
+    if (!movedA || !movedB) {
+      if (firstMove === undefined) firstMove = timeStamp
+      return timeStamp - firstMove < 100 ? undefined : false
+    }
+    const vertical = (v) => Math.abs(v.y) > Math.abs(v.x)
+    return vertical(a) && vertical(b) && a.y > 0 === b.y > 0
+  }
+  return {
+    reset,
+    start(points) {
+      active = valid = firstMove = undefined
+      last = points.map((p) => ({ x: p.clientX, y: p.clientY }))
+      if (
+        Math.abs(points[0].clientY - points[1].clientY) >
+        Math.abs(points[0].clientX - points[1].clientX)
+      )
+        valid = false
+    },
+    move(points, timeStamp) {
+      if (!last[0] || !last[1]) return 0
+      const a = {
+        x: points[0].clientX - last[0].x,
+        y: points[0].clientY - last[0].y,
+      }
+      const b = {
+        x: points[1].clientX - last[1].x,
+        y: points[1].clientY - last[1].y,
+      }
+      valid = beganVertically(a, b, timeStamp)
+      if (!valid) return 0
+      last = points.map((p) => ({ x: p.clientX, y: p.clientY }))
+      active = true
+      return (a.y + b.y) / 2
+    },
+    get active() {
+      return !!active
+    },
+    get pending() {
+      return !!last[0] && valid === undefined
+    },
+  }
+}
+
 export function mapLabels(root, canvas, dragged, release) {
   const label = (e) => e.target.closest('.pin,.label,.callsign')
   const taps = new Set()

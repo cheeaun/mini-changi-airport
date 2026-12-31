@@ -668,7 +668,7 @@ window.panPins = (dx) => {
   })
   for (const index of [0, 1])
     assert.notEqual(themes.day[index], themes.night[index])
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const canvas = document.querySelector('body > canvas')
     const startTouch = new Event('touchstart', { cancelable: true })
     if (
@@ -695,19 +695,110 @@ window.panPins = (dx) => {
     wheel(160)
     if (window.mapView().some((v, i) => Math.abs(v - start[i]) > 1e-6))
       throw Error('Wheel events moved the zoom anchor')
-    const touch = (pointerId, clientX) => ({ pointerId, clientX, clientY: 260 })
-    canvas.onpointerdown(touch(1, 260))
-    canvas.onpointerdown(touch(2, 360))
-    canvas.onpointermove(touch(1, 210))
-    canvas.onpointermove(touch(2, 410))
-    if (Math.abs(window.mapView()[0] - start[0] / 2) > 1e-6)
+    const finger = (pointerId, clientX, clientY) => ({
+      pointerId,
+      pointerType: 'touch',
+      clientX,
+      clientY,
+      timeStamp: performance.now(),
+    })
+    const view = () => [...window.mapView(), ...window.cameraAngles()]
+    const close = (a, b) => b.every((v, i) => Math.abs(a[i] - v) < 1e-6)
+    canvas.onpointerdown(finger(1, 260, 260))
+    canvas.onpointerdown(finger(2, 360, 260))
+    canvas.onpointermove(finger(1, 210, 260))
+    canvas.onpointermove(finger(2, 410, 260))
+    const pinched = view()
+    if (Math.abs(pinched[0] - start[0] / 2) > 1e-6)
       throw Error('Pinch did not update the span immediately')
-    canvas.onpointermove(touch(1, 260))
-    canvas.onpointermove(touch(2, 360))
-    canvas.onpointercancel(touch(1, 260))
-    canvas.onpointercancel(touch(2, 360))
-    if (window.mapView().some((v, i) => Math.abs(v - start[i]) > 1e-6))
-      throw Error('Pinch moved the zoom anchor')
+    canvas.onpointermove(finger(1, 260, 260))
+    canvas.onpointermove(finger(2, 360, 260))
+    canvas.onpointercancel(finger(1, 260, 260))
+    canvas.onpointercancel(finger(2, 360, 260))
+    if (!close(view(), start)) throw Error('Pinch moved the zoom anchor')
+    const angleStart = window.cameraAngles()
+    const centre = [310, 260]
+    const place = (pointerId, angle) =>
+      finger(
+        pointerId,
+        centre[0] + 50 * Math.cos(angle),
+        centre[1] + 50 * Math.sin(angle),
+      )
+    const beforeFit = window.mapView()
+    canvas.onpointerdown(place(1, 0))
+    canvas.onpointerdown(place(2, Math.PI))
+    for (let i = 1; i <= 10; i++) {
+      const angle = (Math.PI / 2) * (i / 10)
+      canvas.onpointermove(place(1, angle))
+      canvas.onpointermove(place(2, Math.PI + angle))
+    }
+    const [pitch, yaw] = window.cameraAngles()
+    if (
+      Math.abs(pitch - angleStart[0]) > 1e-6 ||
+      Math.abs(yaw - angleStart[1] - Math.PI / 2) > 1e-6
+    )
+      throw Error('Two-finger rotation did not turn the map')
+    for (let i = 9; i >= 0; i--) {
+      const angle = (Math.PI / 2) * (i / 10)
+      canvas.onpointermove(place(1, angle))
+      canvas.onpointermove(place(2, Math.PI + angle))
+    }
+    const [backPitch, backYaw] = window.cameraAngles()
+    const backView = window.mapView()
+    if (
+      Math.abs(backPitch - angleStart[0]) > 1e-6 ||
+      Math.abs(backYaw - angleStart[1]) > 1e-6
+    )
+      throw Error('Two-finger rotation did not return to the same angle')
+    if (
+      Math.abs(backView[0] - beforeFit[0]) > 1e-6 ||
+      backView
+        .slice(1)
+        .some((v, i) => Math.abs(v - beforeFit[i + 1]) > backView[0] * 0.01)
+    )
+      throw Error('Two-finger rotation moved the map centre')
+    canvas.onpointercancel(place(1, 0))
+    canvas.onpointercancel(place(2, Math.PI))
+    const tiltStart = window.cameraAngles()[0]
+    const beforeTilt = view()
+    canvas.onpointerdown(finger(1, 260, 220))
+    canvas.onpointerdown(finger(2, 360, 220))
+    for (let i = 1; i <= 5; i++) {
+      canvas.onpointermove(finger(1, 260, 220 + i * 10))
+      canvas.onpointermove(finger(2, 360, 220 + i * 10))
+    }
+    const tilted = window.cameraAngles()[0]
+    if (!(Math.abs(tilted - tiltStart - (50 * 0.5 * Math.PI) / 180) < 1e-6))
+      throw Error('Two-finger drag did not tilt the map')
+    if (!close(view().slice(0, -2), beforeTilt.slice(0, -2)))
+      throw Error('Two-finger drag moved or turned the map')
+    const turnStart = window.cameraAngles()[1]
+    if (Math.abs(turnStart - beforeTilt.at(-1)) > 1e-6)
+      throw Error('Two-finger drag changed the map angle')
+    for (let i = 1; i <= 5; i++) {
+      canvas.onpointermove(finger(1, 260, 270 - i * 10))
+      canvas.onpointermove(finger(2, 360, 270 - i * 10))
+    }
+    if (Math.abs(window.cameraAngles()[0] - tiltStart) > 1e-6)
+      throw Error('Tilt did not return to the same angle')
+    canvas.onpointercancel(finger(1, 260, 220))
+    canvas.onpointercancel(finger(2, 360, 220))
+    const beforeThree = window.mapView()
+    canvas.onpointerdown(finger(1, 260, 300))
+    canvas.onpointerdown(finger(2, 360, 300))
+    canvas.onpointerdown(finger(3, 310, 400))
+    canvas.onpointercancel(finger(3, 310, 400))
+    canvas.onpointermove(finger(1, 250, 300))
+    canvas.onpointermove(finger(2, 350, 300))
+    if (Math.abs(window.mapView()[0] - beforeThree[0]) > 1e-6)
+      throw Error('Two-finger drag after three fingers changed the span')
+    if (Math.abs(window.mapView()[1] - beforeThree[1]) < 1e-6)
+      throw Error('Two-finger drag after three fingers did not pan')
+    canvas.onpointercancel(finger(1, 250, 300))
+    canvas.onpointercancel(finger(2, 350, 300))
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    )
     const test = document.createElement('button')
     document.body.append(test)
     for (const type of ['label', 'callsign', 'pin']) {

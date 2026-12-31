@@ -17,6 +17,7 @@ import {
   placeLabels,
   stablePins,
   tapZoom,
+  touchPitch,
 } from '../src/map-input.js'
 import { readFileSync, readdirSync } from 'node:fs'
 import carriers from '../data/airlines.json' with { type: 'json' }
@@ -1602,6 +1603,85 @@ console.log(
   assert(x > 0 && Math.abs(y / x + 4 / 3) < 1e-6)
   assert.deepEqual(panGlide(drag, 140), [0, 0])
   assert.deepEqual(panGlide([], 50), [0, 0])
+  const pitch = touchPitch()
+  const pair = (x, y) => [
+    { clientX: x - 40, clientY: y },
+    { clientX: x + 40, clientY: y },
+  ]
+  pitch.start(pair(0, 0))
+  assert.equal(pitch.move(pair(0, 10), 0), 10)
+  assert(pitch.active)
+  pitch.reset()
+  assert(!pitch.active)
+  pitch.start(pair(0, 0))
+  assert.equal(pitch.move(pair(10, 0), 0), 0)
+  assert(!pitch.active)
+  pitch.reset()
+  pitch.start(pair(0, 0))
+  pitch.move(
+    [
+      { clientX: -40, clientY: 10 },
+      { clientX: 40, clientY: 0 },
+    ],
+    0,
+  )
+  assert.equal(
+    pitch.move(
+      [
+        { clientX: -40, clientY: 130 },
+        { clientX: 40, clientY: 0 },
+      ],
+      150,
+    ),
+    0,
+  )
+  assert(!pitch.active)
+  pitch.reset()
+  pitch.start([
+    { clientX: 0, clientY: -40 },
+    { clientX: 0, clientY: 40 },
+  ])
+  assert.equal(
+    pitch.move(
+      [
+        { clientX: 0, clientY: -30 },
+        { clientX: 0, clientY: 50 },
+      ],
+      0,
+    ),
+    0,
+  )
+  assert(!pitch.active)
+  pitch.reset()
+  assert(!pitch.pending)
+  assert.equal(pitch.move(pair(0, 10), 0), 0)
+  assert(!pitch.active)
+  pitch.start(pair(0, 0))
+  assert(pitch.pending)
+  assert.equal(
+    pitch.move(
+      [
+        { clientX: -40, clientY: 10 },
+        { clientX: 40, clientY: 0 },
+      ],
+      0,
+    ),
+    0,
+  )
+  assert(pitch.pending)
+  assert(!pitch.active)
+  assert.equal(
+    pitch.move(
+      [
+        { clientX: -40, clientY: 10 },
+        { clientX: 40, clientY: 10 },
+      ],
+      10,
+    ),
+    10,
+  )
+  assert(pitch.active)
+  assert(!pitch.pending)
 }
 
 // Keep the T4 shophouses above the shops and out of the concourse.
