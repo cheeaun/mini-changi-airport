@@ -415,7 +415,10 @@ function footprint(box, matrix) {
     b = sx + sy + sz - a - c
   return Math.sqrt(Math.max(0, b * c))
 }
-export function mergeInstances(root) {
+export function mergeInstances(
+  root,
+  { directOnly = false, groupByName = false } = {},
+) {
   root.updateMatrixWorld(true)
   const inverse = root.matrixWorld.clone().invert(),
     groups = new Map(),
@@ -430,6 +433,7 @@ export function mergeInstances(root) {
     return false
   }
   root.traverse((o) => {
+    if (directOnly && o.parent !== root) return
     if (!o.isInstancedMesh || !o.geometry || !o.material) return
     if (o.count < 2 || o.visible !== true) return
     if (o.instanceMatrix.usage !== T.StaticDrawUsage) return
@@ -446,6 +450,7 @@ export function mergeInstances(root) {
       o.renderOrder,
       o.frustumCulled,
       !!o.instanceColor,
+      groupByName ? o.name : '',
     ].join('|')
     sources.push({
       mesh: o,

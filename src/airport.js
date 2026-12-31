@@ -56,6 +56,7 @@ import {
   sin,
   cos,
   V,
+  mergeInstances,
   white,
   glass,
   dark,
@@ -2041,6 +2042,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
   group.add(trail.finish())
   cyclists(group, anim)
   const ground = k.finish()
+  mergeInstances(ground, { directOnly: true, groupByName: true })
   const land = terrain(ground),
     canopy = departureCanopy()
   const falls = rainVortex({ group }, anim, [], 'jewel.l1', true)
