@@ -155,6 +155,9 @@ const culling = flags.has('nocull')
 const exteriorDetail = flags.has('nocull')
   ? null
   : setupExteriorDetail(world.field.group)
+const farDetail = flags.has('nocull')
+  ? null
+  : setupExteriorDetail(world.field.group, 'farDetail')
 // Keep each field's own floor and show settings when daylight hides its glow.
 for (const material of lightMaterials) material.visible = initialLight.night > 0
 if (!world.group.userData.shadersPrepared) prepareShaders(world.group)
@@ -1284,8 +1287,11 @@ let before = performance.now(),
 function drawScene(clock, paused, dt, speed, settled = true) {
   // Real sightlines through atria and around setbacks work with X-ray
   // switched off too. Only the active floor writes the X-ray stencil.
+  // At far mobile views drop lower-floor overlays and cut mechanisms.
+  const far = quality.coarse && span > 80
   const exposed = []
   for (const { model } of world.lower) {
+    if (far) break
     const { l, r, t, b } = model.extent
     const reach = (camera.right + camera.top / Math.sin(viewPitch)) * 1.06 + 5
     if (model.group.position.y < 0 && world.y > 0 && span > 48) continue
@@ -1332,7 +1338,7 @@ function drawScene(clock, paused, dt, speed, settled = true) {
       bank.cutHeight.value = -100
       bank.group.visible = true
     }
-  if (settled && (world.visibleBanks.size || lowerFlights.size)) {
+  if (settled && !far && (world.visibleBanks.size || lowerFlights.size)) {
     renderer.autoClear = false
     camera.layers.set(2)
     renderer.render(scene, camera)
@@ -1340,7 +1346,7 @@ function drawScene(clock, paused, dt, speed, settled = true) {
     renderer.autoClear = true
   }
   for (const bank of lowerFlights) bank.group.visible = false
-  if (settled) world.field.land.drawGhost(renderer, camera)
+  if (settled && !far) world.field.land.drawGhost(renderer, camera)
   // Keep the traveller legible behind railings and shop walls at low angles.
   if (walking) {
     renderer.autoClear = false
@@ -1700,6 +1706,10 @@ function render(now) {
     world.cut !== 'Roof' &&
       span < 220 &&
       (quality.coarse || walking),
+  )
+  updateExteriorDetail(
+    farDetail,
+    world.cut !== 'Roof' && quality.coarse && span > 80,
   )
   if (
     fade.active ||

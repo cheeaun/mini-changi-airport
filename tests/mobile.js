@@ -46,9 +46,21 @@ const init = () => {
     }
   }
   window.__frames = []
+  window.__draw = { frames: 0, calls: 0, tris: 0, lastCalls: 0, lastTris: 0 }
   const raf = window.requestAnimationFrame
   const tick = (now) => {
     window.__frames.push(now)
+    const calls = window.__gl.calls,
+      tris = window.__gl.tris,
+      draw = window.__draw
+    const delta = calls - draw.lastCalls
+    if (delta > 0) {
+      draw.frames++
+      draw.calls += delta
+      draw.tris += tris - draw.lastTris
+    }
+    draw.lastCalls = calls
+    draw.lastTris = tris
     raf(tick)
   }
   raf(tick)
@@ -64,6 +76,13 @@ async function sample(page, ms) {
   await page.evaluate(() => {
     const g = window.__gl
     g.calls = g.tris = 0
+    window.__draw = {
+      frames: 0,
+      calls: 0,
+      tris: 0,
+      lastCalls: 0,
+      lastTris: 0,
+    }
     window.__frames.length = 0
     window.__long.length = 0
   })
@@ -73,6 +92,7 @@ async function sample(page, ms) {
   return page.evaluate(
     ({ elapsed }) => {
       const g = window.__gl,
+        draw = window.__draw,
         f = window.__frames,
         long = window.__long,
         gaps = []
@@ -84,6 +104,11 @@ async function sample(page, ms) {
         longTasks: long.length,
         longTaskMs: Math.round(long.reduce((a, b) => a + b, 0)),
         maxTask: long.length ? Math.round(Math.max(...long)) : 0,
+        drawFrames: draw.frames,
+        callsPerFrame: draw.frames
+          ? Math.round(draw.calls / draw.frames)
+          : 0,
+        trisPerFrame: draw.frames ? Math.round(draw.tris / draw.frames) : 0,
         callsPerSecond: Math.round(g.calls / span),
         trisPerSecond: Math.round(g.tris / span),
       }

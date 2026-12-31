@@ -826,6 +826,7 @@ function transport(k, anim, trains, crowns, prepareRoads) {
     piers = supports.finish(),
     cutPiers = shortSupports.finish()
   network.name = 'Skytrain'
+  network.userData.farDetail = true
   piers.name = 'Skytrain roof supports'
   cutPiers.name = 'Skytrain floor supports'
   piers.position.y = cutPiers.position.y = roofRail

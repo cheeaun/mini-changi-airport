@@ -71,10 +71,10 @@ export function updateStaticCulling(state, span, height) {
 // Exterior-only details can drop out for indoor and close views.
 // Disable mesh layers instead of object visibility, so terrain and cut
 // logic can keep control of each parent group.
-export function setupExteriorDetail(root) {
+export function setupExteriorDetail(root, key = 'exteriorDetail') {
   const groups = []
   root.traverse((object) => {
-    if (!object.userData.exteriorDetail || noCull(object)) return
+    if (!object.userData[key] || noCull(object)) return
     const meshes = []
     object.traverse((child) => {
       if (!child.isMesh && !child.isPoints) return
