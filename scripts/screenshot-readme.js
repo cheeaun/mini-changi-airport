@@ -41,26 +41,38 @@ try {
     .filter({ hasText: /^Jewel$/ })
     .waitFor({ state: 'attached' })
 
-  async function capture(floor, zoom) {
-    await page.evaluate(
-      ({ floor, zoom }) => {
-        const select = (selector, name) =>
-          [...document.querySelectorAll(selector)]
-            .find((b) => b.textContent === name)
-            .click()
-        select('.label', 'Jewel')
-        select('#levels button', floor)
-        for (let i = 0; i < Math.abs(zoom); i++)
-          document.querySelector(zoom > 0 ? '#plus' : '#minus').click()
-      },
-      { floor, zoom },
-    )
+  async function settle() {
     await page.waitForLoadState('networkidle')
     await page.locator('#mapStatus').waitFor({ state: 'hidden' })
     await page.evaluate(async () => {
       await document.fonts.ready
       for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame)
     })
+  }
+
+  async function capture(floor, zoom) {
+    await page.evaluate(() => {
+      ;[...document.querySelectorAll('.label')]
+        .find((b) => b.textContent === 'Jewel')
+        .click()
+    })
+    await settle()
+    await page.evaluate((floor) => {
+      ;[...document.querySelectorAll('#levels button')]
+        .find((b) => b.textContent === floor)
+        .click()
+    }, floor)
+    await page.waitForFunction(
+      (floor) =>
+        document.querySelector('#levels button.active')?.textContent === floor,
+      floor,
+    )
+    await settle()
+    await page.evaluate((zoom) => {
+      for (let i = 0; i < Math.abs(zoom); i++)
+        document.querySelector(zoom > 0 ? '#plus' : '#minus').click()
+    }, zoom)
+    await settle()
     return page.screenshot({ type: 'jpeg', quality: 93, scale: 'device' })
   }
 
