@@ -2811,7 +2811,8 @@ export function interior(
     player = new T.Object3D()
   const origin = V(extent.x, 0, extent.z)
   k.group.position.copy(origin).negate()
-  group.add(k.finish(), player)
+  // Larger bins keep a floor to a small set of instanced draw calls.
+  group.add(k.finish(true, 32), player)
   illuminateHall(group)
   if (waterfall) lightValley(group, waterfall, resources, mesh)
   const local = ({ x, z }) => V(x - origin.x, 0, z - origin.z)

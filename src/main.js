@@ -103,7 +103,7 @@ sun.shadow.radius = 3.5
 // Only the shadow pass draws the full building copies on layer 3.
 sun.shadow.camera.layers.enable(3)
 let xray = true
-const drawLower = cutaway(renderer)
+const drawLower = cutaway(renderer, quality.coarse ? 1024 : 1800)
 const prepared = new WeakSet()
 const warmups = []
 const initialLight = sunlight(Date.now(), bearing)
@@ -1155,7 +1155,7 @@ window.onresize = () => {
 let before = performance.now(),
   time = 0,
   lastMinute = -1
-function drawScene(clock, paused, dt, speed) {
+function drawScene(clock, paused, dt, speed, settled = true) {
   // Real sightlines through atria and around setbacks work with X-ray
   // switched off too. Only the active floor writes the X-ray stencil.
   const exposed = []
@@ -1185,7 +1185,7 @@ function drawScene(clock, paused, dt, speed) {
     model.group.visible = false
     model.mesh.material.stencilRef = 2
   }
-  if (xray && world.lower.length) drawLower(camera, world)
+  if (xray && world.lower.length && settled) drawLower(camera, world)
   // Draw the exposed mechanism on both cut faces. The group, material
   // and tread positions stay identical when crossing the floor plane.
   // Lower flights seen through a real atrium are full colour. Leave
@@ -1206,7 +1206,7 @@ function drawScene(clock, paused, dt, speed) {
       bank.cutHeight.value = -100
       bank.group.visible = true
     }
-  if (world.visibleBanks.size || lowerFlights.size) {
+  if (settled && (world.visibleBanks.size || lowerFlights.size)) {
     renderer.autoClear = false
     camera.layers.set(2)
     renderer.render(scene, camera)
@@ -1214,7 +1214,7 @@ function drawScene(clock, paused, dt, speed) {
     renderer.autoClear = true
   }
   for (const bank of lowerFlights) bank.group.visible = false
-  world.field.land.drawGhost(renderer, camera)
+  if (settled) world.field.land.drawGhost(renderer, camera)
   // Keep the traveller legible behind railings and shop walls at low angles.
   if (walking) {
     renderer.autoClear = false
@@ -1495,9 +1495,9 @@ function render(now) {
     11,
     Math.min(345, 2 ** Math.ceil(Math.log2(span * Math.max(1, aspect) * 0.8))),
   )
-  const busy =
-    !walking &&
-    (input || fade.active || zooming || !focus.equals(target))
+  const moving = input || fade.active || zooming || !focus.equals(target)
+  const busy = !walking && moving
+  const settled = !quality.coarse || !(moving || walking)
   const stale =
     shadowRadius !== r || shadowAt.distanceTo(focus) > r * 0.25
   // Keep the shadow map still during a gesture. Rebuild it when the view
@@ -1579,7 +1579,7 @@ function render(now) {
         capture,
       )
     }
-    drawScene(clock, paused, dt, speed)
+    drawScene(clock, paused, dt, speed, settled)
     if (capture) capture()
   }
   live.project(camera, selected, labels && span >= 24)
@@ -1815,9 +1815,18 @@ function syncHash(now) {
 // forever when a driver never reports a program as ready.
 await Promise.race([
   Promise.all(warmups),
-  new Promise((resolve) => setTimeout(resolve, 3000)),
+  new Promise((resolve) => setTimeout(resolve, quality.coarse ? 1200 : 3000)),
 ])
 if (location.hash) await restoreView()
 window.addEventListener('hashchange', restoreView)
 requestAnimationFrame(render)
-setTimeout(() => preloadFloors().catch(() => {}), 1200)
+// Load floor plans after the first frame, or sooner when the user asks for
+// them. Do not compete with start-up on a slow connection.
+function loadFloors() {
+  preloadFloors().catch(() => {})
+}
+$('query').addEventListener('focus', loadFloors, { once: true })
+$('levels').addEventListener('pointerdown', loadFloors, { once: true })
+if (window.requestIdleCallback)
+  requestIdleCallback(loadFloors, { timeout: 4000 })
+else setTimeout(loadFloors, 2500)

@@ -1421,3 +1421,22 @@ dialog:focus-within,
 .callsign:focus-visible {
   opacity: 1;
 }
+/* Blurred panels over a moving WebGL canvas are costly on mobile GPUs. */
+@media (pointer: coarse) {
+  header,
+  nav,
+  aside > *,
+  footer,
+  #help,
+  #walk,
+  dialog,
+  #airpanel,
+  #hours,
+  .callsign {
+    backdrop-filter: none;
+  }
+  #airpanel,
+  .callsign {
+    background: var(--panel);
+  }
+}

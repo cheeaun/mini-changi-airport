@@ -362,16 +362,17 @@ export class Kit {
         this.parts.get(geo).push([m.premultiply(frame), color])
     }
   }
-  finish(shadow = true) {
+  finish(shadow = true, cellSize = 0) {
     for (let [geo, parts] of this.parts) {
       // A single airport-wide instance buffer stays in the frustum even at
       // traveller scale. Bin dense meshes so Three can cull distant halls.
+      // Interiors can ask for larger bins to reduce their draw calls.
       const cells = new Map()
       if (parts.length < 480) cells.set(0, parts)
       else
         for (const part of parts) {
           const m = part[0].elements
-          const size = parts.length > 12000 ? 26 : 14
+          const size = cellSize || (parts.length > 12000 ? 26 : 14)
           const key = Math.floor(m[12] / size) * 1024 + Math.floor(m[14] / size)
           if (!cells.has(key)) cells.set(key, [])
           cells.get(key).push(part)

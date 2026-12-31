@@ -24,6 +24,7 @@ import carriers from '../data/airlines.json' with { type: 'json' }
 import { airline } from '../src/livery.js'
 import { levelFade, smooth } from '../src/transition.js'
 import { renderQuality } from '../src/quality.js'
+import { xrayScale } from '../src/xray.js'
 import { transit } from '../src/access.js'
 import { drives } from '../src/basement.js'
 import { feedClock, mapClock } from '../src/clock.js'
@@ -87,6 +88,13 @@ import { airport, places, landmark } from '../src/airport.js'
   assert.equal(phone.shadowSize, 1024)
   const lowDpr = renderQuality({ coarse: true, devicePixelRatio: 1 })
   assert.equal(lowDpr.pixelRatio, 1)
+}
+
+// X-ray keeps the same image on phones but scales it to 1024 pixels.
+{
+  assert.equal(xrayScale(1600, 900, 1800), 1)
+  assert.equal(xrayScale(900, 1600, 1024), 0.64)
+  assert.equal(xrayScale(585, 1266, 1024), 1024 / 1266)
 }
 
 // Search must work before the first visit to a floor. Keep its decoded

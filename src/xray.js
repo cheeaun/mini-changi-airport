@@ -5,7 +5,10 @@ export const XRAY_SLAB_HEIGHT = 0.011
 // Flatten hidden storeys into a single depth-tested image before blending.
 // This keeps a glass shop with many shelves at the same opacity as a wall.
 // Reuse the image while the camera is stationary, even if traffic is moving.
-export function cutaway(renderer) {
+export function xrayScale(width, height, maxSize = 1800) {
+  return Math.min(1, maxSize / Math.max(width, height))
+}
+export function cutaway(renderer, maxSize = 1800) {
   const buffer = new T.WebGLRenderTarget(1, 1, {
     minFilter: T.NearestFilter,
     magFilter: T.NearestFilter,
@@ -95,7 +98,7 @@ export function cutaway(renderer) {
   let key
   return function draw(camera, world) {
     renderer.getDrawingBufferSize(size)
-    const ratio = Math.min(1, 1800 / Math.max(size.x, size.y))
+    const ratio = xrayScale(size.x, size.y, maxSize)
     size.multiplyScalar(ratio).floor()
     const next = [
       world.revision,
