@@ -363,21 +363,9 @@ export class Kit {
     }
   }
   finish(shadow = true, cellSize = 0) {
-    for (let [geo, parts] of this.parts) {
-      // A single airport-wide instance buffer stays in the frustum even at
-      // traveller scale. Bin dense meshes so Three can cull distant halls.
-      // Interiors can ask for larger bins to reduce their draw calls.
-      const cells = new Map()
-      if (parts.length < 480) cells.set(0, parts)
-      else
-        for (const part of parts) {
-          const m = part[0].elements
-          const size = cellSize || (parts.length > 12000 ? 26 : 14)
-          const key = Math.floor(m[12] / size) * 1024 + Math.floor(m[14] / size)
-          if (!cells.has(key)) cells.set(key, [])
-          cells.get(key).push(part)
-        }
-      for (const parts of cells.values()) {
+    const cells = partsOrCells(this.parts, cellSize)
+    for (const [geo, cellsMap] of cells) {
+      for (const parts of cellsMap.values()) {
         let mesh = new T.InstancedMesh(
           geo,
           finishes.get(geo) ?? (geo === surface ? markMat : mat),
@@ -395,6 +383,91 @@ export class Kit {
     this.parts.clear()
     return this.group
   }
+}
+function partsOrCells(partsMap, cellSize) {
+  const result = new Map()
+  for (const [geo, parts] of partsMap) {
+    const cells = new Map()
+    if (parts.length < 480) cells.set(0, parts)
+    else
+      for (const part of parts) {
+        const m = part[0].elements
+        const size = cellSize || (parts.length > 12000 ? 26 : 14)
+        const key = Math.floor(m[12] / size) * 1024 + Math.floor(m[14] / size)
+        if (!cells.has(key)) cells.set(key, [])
+        cells.get(key).push(part)
+      }
+    result.set(geo, cells)
+  }
+  return result
+}
+// Combine static instanced meshes that share geometry and material.
+// Keep dynamic groups and transparent passes separate.
+export function mergeInstances(root) {
+  root.updateMatrixWorld(true)
+  const inverse = root.matrixWorld.clone().invert()
+  const groups = new Map()
+  function blocked(object) {
+    for (let p = object; p; p = p.parent) {
+      if (p.userData.dynamic) return true
+      if (p === root) break
+    }
+    return false
+  }
+  root.traverse((o) => {
+    if (!o.isInstancedMesh || !o.geometry || !o.material) return
+    if (o.count < 2 || o.visible !== true) return
+    if (o.instanceMatrix.usage !== T.StaticDrawUsage) return
+    if (o.material.transparent || o.material.isShaderMaterial) return
+    if (blocked(o)) return
+    if (Object.hasOwn(o, 'onBeforeRender')) return
+    const key = [
+      o.geometry.uuid,
+      o.material.uuid,
+      o.castShadow,
+      o.receiveShadow,
+      o.layers.mask,
+      o.renderOrder,
+      o.frustumCulled,
+      !!o.instanceColor,
+    ].join('|')
+    let entry = groups.get(key)
+    if (!entry) groups.set(key, (entry = { meshes: [], total: 0 }))
+    entry.meshes.push(o)
+    entry.total += o.count
+  })
+  const rel = new T.Matrix4(),
+    matrix = new T.Matrix4(),
+    color = new T.Color()
+  for (const { meshes, total } of groups.values()) {
+    if (meshes.length < 2) continue
+    const first = meshes[0],
+      merged = new T.InstancedMesh(first.geometry, first.material, total)
+    merged.name = first.name
+    merged.castShadow = first.castShadow
+    merged.receiveShadow = first.receiveShadow
+    merged.layers.mask = first.layers.mask
+    merged.renderOrder = first.renderOrder
+    merged.frustumCulled = first.frustumCulled
+    let index = 0
+    for (const mesh of meshes) {
+      rel.copy(inverse).multiply(mesh.matrixWorld)
+      const matrices = mesh.instanceMatrix.array,
+        colors = mesh.instanceColor?.array
+      for (let i = 0; i < mesh.count; i++) {
+        matrix.fromArray(matrices, i * 16).premultiply(rel)
+        merged.setMatrixAt(index, matrix)
+        if (colors) merged.setColorAt(index, color.fromArray(colors, i * 3))
+        index++
+      }
+      mesh.parent.remove(mesh)
+    }
+    merged.instanceMatrix.needsUpdate = true
+    if (merged.instanceColor) merged.instanceColor.needsUpdate = true
+    merged.computeBoundingSphere()
+    root.add(merged)
+  }
+  return root
 }
 export function slab(k, c, x, y, z, w, h, d, r) {
   let path = new T.Shape(),

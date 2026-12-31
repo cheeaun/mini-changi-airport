@@ -47,6 +47,7 @@ export function carousel(k, ring, anim) {
   // A single instance buffer per belt rather than individual moving meshes.
   const mesh = cases.finish(false).children[0]
   mesh.name = 'Baggage carousel'
+  mesh.userData.dynamic = true
   const original = mesh.instanceMatrix.array.slice()
   const transform = new T.Matrix4(),
     part = new T.Matrix4(),

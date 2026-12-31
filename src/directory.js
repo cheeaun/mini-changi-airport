@@ -1,20 +1,10 @@
 import { address } from './access.js'
-import floors from '../data/floors.json' with { type: 'json' }
+import { importFloors } from './floor-source.js'
 export const sites = ['t1', 't2', 't3', 't4', 'jewel']
-export const levels = sites.map((site) =>
-  Object.keys(floors).filter((f) => f.startsWith(site + '.')),
-)
-export const directory = Object.entries(floors).flatMap(([level, f]) =>
-  f.places.map(([kind, title, x, z]) => ({
-    level,
-    area: kind === 'retail' || kind === 'food' ? address(level, x, z) : '',
-    kind,
-    title,
-    x,
-    z,
-    index: sites.indexOf(level.split('.')[0]),
-  })),
-)
+export const levels = sites.map(() => [])
+export const directory = []
+export let stairPairs = new Map()
+export const liftStops = new Map()
 export const levelName = (f) => f.split('.')[1].toUpperCase()
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -75,7 +65,79 @@ function pairedStairs() {
   }
   return links
 }
-export const stairPairs = pairedStairs()
+// Map symbols can be offset between floors. Only join nearby shafts and
+// include every aligned landing that passes the access notes.
+// T1 B1 includes banks below Jewel. Match the passenger map's shared shafts
+// across that boundary, using a tighter tolerance than within a terminal.
+function liftConnections() {
+  const stops = directory.filter((p) => p.kind === 'lift')
+  const links = new Map()
+  const permitted = (p, q) =>
+    !(
+      (/no access to B2/i.test(p.title) && q.level.endsWith('.b2')) ||
+      (/no access to Arrival Hall/i.test(p.title) && q.level.endsWith('.l1'))
+    )
+  for (const p of stops) {
+    const options = new Map()
+    for (const q of stops) {
+      const shared =
+        (p.level === 't1.b1' && q.index === 4) ||
+        (q.level === 't1.b1' && p.index === 4)
+      if (
+        (p.index !== q.index && !shared) ||
+        levelName(p.level) === levelName(q.level)
+      )
+        continue
+      if (
+        !permitted(p, q) ||
+        !permitted(q, p) ||
+        distance(p, q) > (shared ? 0.39 : 0.78)
+      )
+        continue
+      const key = levelName(q.level),
+        prev = options.get(key)
+      if (!prev || distance(p, q) < distance(p, prev.q))
+        options.set(key, { p, q, title: 'Lift to ' + key, lift: true })
+    }
+    if (options.size) links.set(p, [...options.values()])
+  }
+  return links
+}
+function populate(floors) {
+  levels.forEach((list, i) => {
+    const keys = Object.keys(floors).filter((f) => f.startsWith(sites[i] + '.'))
+    list.splice(0, list.length, ...keys)
+  })
+  directory.length = 0
+  directory.push(
+    ...Object.entries(floors).flatMap(([level, f]) =>
+      (f.places ?? []).map(([kind, title, x, z]) => ({
+        level,
+        area: kind === 'retail' || kind === 'food' ? address(level, x, z) : '',
+        kind,
+        title,
+        x,
+        z,
+        index: sites.indexOf(level.split('.')[0]),
+      })),
+    ),
+  )
+  stairPairs = pairedStairs()
+  liftStops.clear()
+  for (const [p, links] of liftConnections()) liftStops.set(p, links)
+}
+let directoryLoad
+export function loadDirectory() {
+  return (directoryLoad ??= (async () => {
+    const mod = await importFloors()
+    populate(mod.default)
+  })().catch((error) => {
+    directoryLoad = null
+    throw error
+  }))
+}
+// Node tests read the source data at module load. Browsers load it later.
+if (typeof window === 'undefined') await loadDirectory()
 
 export function escalatorDirection(p) {
   const links = stairPairs.get(p)

@@ -6,7 +6,7 @@ import { vortexView } from './vortex.js'
 import { V, sin, cos } from './kit.js'
 import { stablePins } from './map-input.js'
 import { directory, liftStops, markerPosition } from './inside.js'
-import { escalatorDirection } from './directory.js'
+import { escalatorDirection, loadDirectory } from './directory.js'
 
 const paths = {
   up: 'M5 19 19 5M6 5h13v13',
@@ -26,8 +26,7 @@ const query = $('query'),
   mini = $('mini').querySelector('canvas')
 // Search the cutaway without adding a vehicle lane to pedestrian POIs.
 const service = drives.find((d) => d.service)
-const searchPlaces = [
-  ...directory,
+const searchExtras = [
   ...[...exhibits, ...dinosaurViews].map((p) => ({
     ...p,
     level: 'outdoors',
@@ -79,6 +78,20 @@ export function guide(locate, pan) {
     previous = ''
   }
   function suggestions() {
+    if (!directory.length) {
+      loadDirectory()
+        .then(() => {
+          if (!results.hidden) suggestions()
+        })
+        .catch(() => {
+          results.textContent = 'Search unavailable'
+          results.hidden = false
+        })
+      results.textContent = 'Loading places…'
+      results.hidden = false
+      return
+    }
+    const searchPlaces = [...directory, ...searchExtras]
     let term = query.value.toLowerCase().trim()
     let matches = searchPlaces.filter((p) =>
       term
@@ -131,7 +144,15 @@ export function guide(locate, pan) {
     }
     if (e.key === 'Enter') {
       e.preventDefault()
-      results.querySelector('button')?.click()
+      const first = () => results.querySelector('button')?.click()
+      if (!directory.length)
+        loadDirectory()
+          .then(() => {
+            suggestions()
+            first()
+          })
+          .catch(() => {})
+      else first()
     }
   }
   document.addEventListener('pointerdown', (e) => {

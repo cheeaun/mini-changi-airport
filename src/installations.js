@@ -21,6 +21,7 @@ function kinetic(k, x, z, anim) {
       field.box(0xb5a794, u, 0.5, v, 0.0025, 1, 0.0025)
     }
   const rows = field.finish(false)
+  rows.userData.dynamic = true
   rows.position.set(x, 0, z)
   rows.children.forEach((o) => (o.frustumCulled = false))
   k.group.add(rows)
@@ -73,6 +74,7 @@ function clouds(k, x, z, anim) {
       }
     }
     const obj = cloud.finish(false)
+    obj.userData.dynamic = true
     k.group.add(obj)
     anim.push((t) => {
       obj.position.set(x, 1.49 + 0.23 * sin(i * 1.15 + t), z + i * 3.56)
@@ -94,6 +96,7 @@ function pond(k, x, z, anim, dream) {
     fish.ball(white, 0.018, 0, 0, 0.043, 0.063, 0.062)
     fish.box(0xffb46e, -0.073, 0, 0, 0.038, 0.023, 0.059)
     const o = fish.finish(false)
+    o.userData.dynamic = true
     k.group.add(o)
     anim.push((t) => {
       const a = i + t * (0.35 + i * 0.047)
@@ -295,6 +298,7 @@ function canopy(k, x, z, title, anim) {
         )
     }
     const fog = mist.finish(false)
+    fog.userData.dynamic = true
     k.group.add(fog)
     anim.push((t) => (fog.position.y = 0.038 + 0.039 * sin(t * 2)))
   } else if (/Slides/.test(title)) {

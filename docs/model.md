@@ -162,6 +162,7 @@ Run all commands from the repository root. Model files are in `data/`. Applicati
 ### Saved geometry
 
 The saved model uses map version `0.0.868`. The marker check leaves T2 level 1 geometry for review. It also defers two pillar labels in T3 basement 1.
+Run `npm run doors` after a place name or position change. It rebuilds `data/doors.json` for the exterior door labels.
 
 A full import can replace manual changes in `floors.json`. A rebuild from the saved floors also changes T2 level 1 in `slabs.json`, finishes and pits in `layout.json`, and trees in `details.json`. Compare these files before you accept a rebuild.
 

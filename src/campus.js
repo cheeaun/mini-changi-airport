@@ -40,11 +40,12 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 const hotelDoor = { x: -17.86, z: -30.67, index: 5, level: 'hotel.l2' }
 const lobbyLift = { ...hotelDoor, x: -17.1, z: -33.94 }
 const terraceLift = { ...lobbyLift, level: 'hotel.l3' }
-const lobby = directory.find((p) => p.title === 'Crowne Plaza')
-const busStops = directory.filter((p) => p.title.startsWith('Bus to T'))
-const busBay = busStops.find((p) => p.index === 3)
 function extraLinks(index, level) {
   const links = []
+  const lobby = directory.find((p) => p.title === 'Crowne Plaza')
+  const busStops = directory.filter((p) => p.title.startsWith('Bus to T'))
+  const busBay = busStops.find((p) => p.index === 3)
+  if (!lobby || !busBay) return links
   if (level === hotelDoor.level)
     links.push(
       { p: hotelDoor, q: lobby, title: 'Walk to T3' },

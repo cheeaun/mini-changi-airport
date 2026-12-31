@@ -1,4 +1,4 @@
-import { directory } from './directory.js'
+import doorMarkers from '../data/doors.json' with { type: 'json' }
 import { palm } from './landscape.js'
 import { heights } from './grade.js'
 import {
@@ -211,14 +211,13 @@ function populate(p, roof, anim) {
   }
   for (const [i, u] of doors.entries()) {
     // Doors on the T4 return and opposite T1 kerbs run in reverse order.
-    const marker = directory.find(
-      (d) =>
-        d.level === level &&
-        /^(Door|Entrance) [0-9]/.test(d.title) &&
-        Math.hypot(d.x - x - cos(a) * u, d.z - z + sin(a) * u) < 0.5,
+    const marker = doorMarkers.find(
+      ([l, , dx, dz]) =>
+        l === level &&
+        Math.hypot(dx - x - cos(a) * u, dz - z + sin(a) * u) < 0.5,
     )
     const number =
-      marker?.title.replace(/^(Door|Entrance) /, '').replace(' and ', '–') ??
+      marker?.[1].replace(/^(Door|Entrance) /, '').replace(' and ', '–') ??
       (departure ? i + 1 : '')
     const h = !departure ? 0.384 : 0.51
     const v = curb - 0.18

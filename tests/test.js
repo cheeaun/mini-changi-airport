@@ -97,6 +97,21 @@ import { airport, places, landmark } from '../src/airport.js'
   assert.equal(xrayScale(585, 1266, 1024), 1024 / 1266)
 }
 
+// The facade door labels stay in a small start-up file.
+{
+  const doors = JSON.parse(
+    readFileSync(new URL('../data/doors.json', import.meta.url)),
+  )
+  const expected = []
+  for (const [level, floor] of Object.entries(
+    JSON.parse(readFileSync(new URL('../data/floors.json', import.meta.url))),
+  ))
+    for (const [, title, x, z] of floor.places)
+      if (/^(Door|Entrance) [0-9]/.test(title))
+        expected.push([level, title, x, z])
+  assert.deepEqual(doors, expected, 'data/doors.json is out of date')
+}
+
 // Search must work before the first visit to a floor. Keep its decoded
 // geometry for later visits, including exact coordinates and signed zero.
 {

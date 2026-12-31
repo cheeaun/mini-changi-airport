@@ -116,7 +116,8 @@ try {
   // Sample both sides of each departure hall in the texture used by the floor.
   const patterns = await page.evaluate(async () => {
     const { floorFinish } = await import('/src/carpet.js')
-    const { directory } = await import('/src/directory.js')
+    const { directory, loadDirectory } = await import('/src/directory.js')
+    await loadDirectory()
     const { transit } = await import('/src/access.js')
     const { stone } = await import('/src/stone.js')
     const tiles = new Set()

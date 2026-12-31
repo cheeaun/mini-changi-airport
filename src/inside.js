@@ -29,8 +29,24 @@ import {
   interchange,
   roomEdges,
 } from './facilities.js'
-import { sites, levels, directory, levelName, stairPairs } from './directory.js'
-export { sites, levels, directory, levelName, stairPairs }
+import {
+  sites,
+  levels,
+  directory,
+  levelName,
+  stairPairs,
+  liftStops,
+  loadDirectory,
+} from './directory.js'
+export {
+  sites,
+  levels,
+  directory,
+  levelName,
+  stairPairs,
+  liftStops,
+  loadDirectory,
+}
 import { outsideCar, onRoad } from './roads.js'
 import { walkways, publicBays } from './concourse.js'
 import {
@@ -51,6 +67,7 @@ import { boutique, shopSigns, orchisAisle } from './shops.js'
 import { rainVortex, overlooks, vortexRim, lightValley } from './vortex.js'
 import {
   illuminateHall,
+  mergeInstances,
   T,
   Kit,
   V,
@@ -67,23 +84,27 @@ import {
   pick,
 } from './kit.js'
 import { hotel, hotelLobby, traveller, cabinModel } from './hotel.js'
-import * as floorData from '../data/floors.json' with { type: 'json' }
-
-// The interior data is a separate chunk in production. The directory needs
-// only the places at startup, so the rings and outlines load on demand.
-let floors = floorData.default,
-  outlines,
-  slabs,
-  floorLoad
+import { importFloors } from './floor-source.js'
+// The directory and interior data load on demand in the browser.
+let floors, outlines, slabs, floorLoad
 if (typeof window === 'undefined') {
+  floors = (await importFloors()).default
   outlines = (await import('../data/outlines.json', { with: { type: 'json' } }))
     .default
-  slabs = (await import('../data/slabs.json', { with: { type: 'json' } }))
-    .default
+  slabs = (await import('../data/slabs.json', { with: { type: 'json' } })).default
 }
 export function loadFloorData() {
   return (floorLoad ??= (async () => {
-    if (!floors['t1.l2']?.areas) floors = (await floorData.loadAreas()).default
+    await loadDirectory()
+    if (!floors) {
+      const mod = await importFloors()
+      floors = mod.default
+      if (!floors['t1.l2']?.areas && mod.loadAreas) {
+        const areas = (await mod.loadAreas()).default
+        for (const level of Object.keys(floors))
+          floors[level] = { ...floors[level], ...(areas[level] ?? {}) }
+      }
+    }
     if (!outlines) {
       const [o, s] = await Promise.all([
         import('../data/outlines.json'),
@@ -92,7 +113,10 @@ export function loadFloorData() {
       outlines = o.default
       slabs = s.default
     }
-  })())
+  })().catch((error) => {
+    floorLoad = null
+    throw error
+  }))
 }
 
 // The west link belongs to T3 L2 in the passenger map, including the
@@ -1068,46 +1092,6 @@ function landmark(k, { title, x, z }, anim, level, resources) {
   }
 }
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
-// Map symbols can be offset between floors. Only join nearby shafts and
-// include every aligned landing that passes the access notes.
-// T1 B1 includes banks below Jewel. Match the passenger map's shared shafts
-// across that boundary, using a tighter tolerance than within a terminal.
-function liftConnections() {
-  const stops = directory.filter((p) => p.kind === 'lift')
-  const links = new Map()
-  const permitted = (p, q) =>
-    !(
-      (/no access to B2/i.test(p.title) && q.level.endsWith('.b2')) ||
-      (/no access to Arrival Hall/i.test(p.title) && q.level.endsWith('.l1'))
-    )
-  for (const p of stops) {
-    const options = new Map()
-    for (const q of stops) {
-      const shared =
-        (p.level === 't1.b1' && q.index === 4) ||
-        (q.level === 't1.b1' && p.index === 4)
-      if (
-        (p.index !== q.index && !shared) ||
-        levelName(p.level) === levelName(q.level)
-      )
-        continue
-      if (
-        !permitted(p, q) ||
-        !permitted(q, p) ||
-        distance(p, q) > (shared ? 0.39 : 0.78)
-      )
-        continue
-      const key = levelName(q.level),
-        prev = options.get(key)
-      if (!prev || distance(p, q) < distance(p, prev.q))
-        options.set(key, { p, q, title: 'Lift to ' + key, lift: true })
-    }
-    if (options.size) links.set(p, [...options.values()])
-  }
-  return links
-}
-export const liftStops = liftConnections()
-
 // The two B1 lift symbols flank the narrow passage to Orchis.
 export const orchisLift = (p) =>
   p.level === 't1.b1' && p.kind === 'lift' && (p.x === 4.39 || p.x === 4.97)
@@ -1256,7 +1240,7 @@ function crowdSpace(radius, height, kits, oriented = false) {
           (!b.axes || b.axes.every((test) => test(x, z, r))),
       )
 }
-function crowds(k, points, clear, anim, level, boundary, blocks, space) {
+function crowds(k, points, clear, anim, level, boundary, blocks, space, walkersParent) {
   // Crowd placement is repeatable even if the user visits floors out of order.
   let seed = 1,
     walking = 0
@@ -1297,6 +1281,7 @@ function crowds(k, points, clear, anim, level, boundary, blocks, space) {
     return true
   }
   let count = 0
+  const walkers = []
   for (let p of points) {
     if (!['gate', 'row', 'food', 'fun', 'retail', 'stairs'].includes(p.kind))
       continue
@@ -1334,24 +1319,10 @@ function crowds(k, points, clear, anim, level, boundary, blocks, space) {
         )
       ) {
         walking++
-        let guest = traveller(tint)
+        const guest = new T.Object3D()
         guest.scale.setScalar(0.12)
-        k.group.add(guest)
         people.push({ x, z, dx, dz, guest })
-        anim.push((t) => {
-          let a = t * 0.89 + x,
-            u = 0.5 + 0.5 * sin(a)
-          const px = x + dx * u,
-            pz = z + dz * u
-          guest.position.set(
-            px,
-            0.018 +
-              0.01 * sin(11 * t) +
-              (level === 't3.l2' ? bridgeRise(px, pz) : 0),
-            pz,
-          )
-          guest.rotation.y = Math.atan2(dx, dz) + (cos(a) < 0 ? pi : 0)
-        })
+        walkers.push({ x, z, dx, dz, guest, tint })
       } else {
         k.cyl(dark, x, 0.045, z, 0.06, 0.09)
         k.cyl(tint, x, 0.115, z, 0.102, 0.116)
@@ -1364,6 +1335,93 @@ function crowds(k, points, clear, anim, level, boundary, blocks, space) {
       count++
       break
     }
+  }
+  if (walkers.length) {
+    const template = traveller(0)
+    const pieces = []
+    template.traverse((o) => {
+      if (!o.isInstancedMesh) return
+      pieces.push({
+        geometry: o.geometry,
+        material: o.material,
+        count: o.count,
+        matrices: o.instanceMatrix.array,
+        colors: o.instanceColor?.array,
+        castShadow: o.castShadow,
+        receiveShadow: o.receiveShadow,
+        mask: o.layers.mask,
+      })
+    })
+    const group = new T.Group()
+    group.name = 'Walking travellers'
+    group.userData.dynamic = true
+    const batches = []
+    const color = new T.Color()
+    for (const piece of pieces) {
+      const mesh = new T.InstancedMesh(
+        piece.geometry,
+        piece.material,
+        piece.count * walkers.length,
+      )
+      mesh.castShadow = piece.castShadow
+      mesh.receiveShadow = piece.receiveShadow
+      mesh.layers.mask = piece.mask
+      mesh.frustumCulled = false
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+      let at = 0
+      for (const walker of walkers) {
+        const tint = new T.Color(walker.tint)
+        for (let j = 0; j < piece.count; j++, at++) {
+          if (!piece.colors) continue
+          const o = j * 3
+          if (
+            piece.colors[o] === 0 &&
+            piece.colors[o + 1] === 0 &&
+            piece.colors[o + 2] === 0
+          )
+            color.copy(tint)
+          else color.setRGB(piece.colors[o], piece.colors[o + 1], piece.colors[o + 2])
+          mesh.setColorAt(at, color)
+        }
+      }
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      group.add(mesh)
+      batches.push({ mesh, piece })
+    }
+    walkersParent.add(group)
+    const matrix = new T.Matrix4()
+    const update = (t) => {
+      for (const walker of walkers) {
+        const { x, z, dx, dz, guest } = walker,
+          a = t * 0.89 + x,
+          u = 0.5 + 0.5 * sin(a)
+        const px = x + dx * u,
+          pz = z + dz * u
+        guest.position.set(
+          px,
+          0.018 +
+            0.01 * sin(11 * t) +
+            (level === 't3.l2' ? bridgeRise(px, pz) : 0),
+          pz,
+        )
+        guest.rotation.y = Math.atan2(dx, dz) + (cos(a) < 0 ? pi : 0)
+        guest.updateMatrix()
+      }
+      for (const { mesh, piece } of batches) {
+        for (const [i, walker] of walkers.entries()) {
+          const transform = walker.guest.matrix
+          for (let j = 0; j < piece.count; j++) {
+            matrix
+              .fromArray(piece.matrices, j * 16)
+              .premultiply(transform)
+            mesh.setMatrixAt(i * piece.count + j, matrix)
+          }
+        }
+        mesh.instanceMatrix.needsUpdate = true
+      }
+    }
+    update(0)
+    anim.push(update)
   }
   return people
 }
@@ -2738,10 +2796,12 @@ export function interior(
   const garden = bed.parts.size ? bed.finish() : undefined
   if (garden) {
     garden.name = 'Butterfly Garden'
+    garden.userData.dynamic = true
     k.group.add(garden)
   }
   lettering.finish()
   const overhead = boards.finish()
+  overhead.userData.dynamic = true
   if (overhead.children.length) k.group.add(overhead)
   const guards = s.glass.finish(false)
   guards.name = 'Balustrades and glazing'
@@ -2766,9 +2826,11 @@ export function interior(
     boundary,
     blocks,
     space,
+    k.group,
   )
   if (level === 't3.l2') slopeParts(crowd)
   crowd.group.name = 'Travellers'
+  crowd.group.userData.dynamic = true
   k.group.add(crowd.finish())
   // The open portion of a checkpoint must lie between adjacent readers.
   const passport = checkpoints.filter((p) => p.passport)
@@ -2805,6 +2867,7 @@ export function interior(
   }
   const mesh = s.finish(level, index, extent, resources)
   const decals = mesh.userData.decals ?? []
+  if (waterfall) waterfall.userData.dynamic = true
   if (level === 't3.l2') slopeLink(mesh, k, decals)
   k.group.add(mesh, ...decals)
   const group = new T.Group(),
@@ -2812,7 +2875,9 @@ export function interior(
   const origin = V(extent.x, 0, extent.z)
   k.group.position.copy(origin).negate()
   // Larger bins keep a floor to a small set of instanced draw calls.
-  group.add(k.finish(true, 32), player)
+  const finished = k.finish(true, 1024)
+  mergeInstances(finished)
+  group.add(finished, player)
   illuminateHall(group)
   if (waterfall) lightValley(group, waterfall, resources, mesh)
   const local = ({ x, z }) => V(x - origin.x, 0, z - origin.z)

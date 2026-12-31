@@ -32,7 +32,13 @@ import { guide } from './guide.js'
 import { buildCampus } from './build-campus.js'
 import { setupStaticCulling, updateStaticCulling } from './culling.js'
 import { cuts } from './campus.js'
-import { levels, levelName, markerPosition, loadFloorData } from './inside.js'
+import {
+  levels,
+  levelName,
+  markerPosition,
+  loadFloorData,
+  loadDirectory,
+} from './inside.js'
 const $ = (id) => document.getElementById(id)
 const icons = {
   share: 'M12 15V2m-5 5 5-5 5 5M6 10H4v11h16V10h-2',
@@ -385,14 +391,16 @@ async function applySavedView(view, session) {
   lastView = ''
   return true
 }
+function levelSites(level) {
+  return levels
+    .flat()
+    .filter((f) => levelName(f) === level)
+    .map((f) => f.split('.')[0].toUpperCase())
+}
+const levelButtons = []
 for (const l of cuts) {
   const b = document.createElement('button')
   b.textContent = l
-  const sites = levels
-    .flat()
-    .filter((f) => levelName(f) === l)
-    .map((f) => f.split('.')[0].toUpperCase())
-  b.title = l === 'Roof' ? 'Show roofs' : l + ' · ' + sites.join(', ')
   b.onclick = async () => {
     if (walking) {
       if (l === world.cut) return
@@ -407,10 +415,11 @@ for (const l of cuts) {
     if (l === 'Roof' && drop) stop()
     if (!(await slice(l))) return
     toast(l === 'Roof' ? 'Roofs shown' : 'Viewing ' + l)
+    const sites = levelSites(l)
     if (l !== 'Roof' && span > 200) {
       // Keep the current heading. Frame the relevant hall for one-site levels.
       const m = world.decks.find((m) => m && levelName(m.level) === l)
-      if (sites.length === 1) {
+      if (sites.length === 1 && m) {
         target.set(m.extent.x, target.y, m.extent.z)
         zoom = outdoorSpan() / fit(Math.max(m.extent.w, m.extent.d) * 1.12)
       } else {
@@ -420,7 +429,15 @@ for (const l of cuts) {
     }
   }
   $('levels').append(b)
+  levelButtons.push([b, l])
 }
+function labelLevels() {
+  for (const [b, l] of levelButtons) {
+    const sites = levelSites(l)
+    b.title = l === 'Roof' ? 'Show roofs' : l + ' · ' + sites.join(', ')
+  }
+}
+labelLevels()
 const toast = feedback()
 reset()
 focus.copy(target)
@@ -1845,9 +1862,25 @@ requestAnimationFrame(render)
 // Load floor plans after the first frame, or sooner when the user asks for
 // them. Do not compete with start-up on a slow connection.
 function loadFloors() {
-  preloadFloors().catch(() => {})
+  preloadFloors()
+    .then(() => {
+      labelLevels()
+      lastBuilding = undefined
+    })
+    .catch(() => {})
 }
-$('query').addEventListener('focus', loadFloors, { once: true })
+$('query').addEventListener(
+  'focus',
+  () => {
+    loadDirectory()
+      .then(() => {
+        labelLevels()
+        lastBuilding = undefined
+      })
+      .catch(() => {})
+  },
+  { once: true },
+)
 $('levels').addEventListener('pointerdown', loadFloors, { once: true })
 if (window.requestIdleCallback)
   requestIdleCallback(loadFloors, { timeout: 4000 })
