@@ -213,6 +213,8 @@ export function lounges(
               roomDistance * 0.25 +
               (bridge ? 0.5 : 0) +
               0.032 / Math.min(t, d - t)
+          if (score >= looseBest && score >= fallbackBest && score >= best)
+            continue
           const center = at(t, 0),
             centerOk =
               support(center.x, center.z) &&
@@ -232,6 +234,8 @@ export function lounges(
             looseBest = score
             loose = { x: p.x, z: p.z, dx, dz, score }
           }
+          // A worse candidate cannot improve the fallback or the best door.
+          if (score >= fallbackBest && score >= best) continue
           const good =
             centerOk &&
             [-0.23, -0.11, 0.11, 0.23].every((h) => {
@@ -260,6 +264,7 @@ export function lounges(
             fallbackBest = score
             fallback = { x: p.x, z: p.z, dx, dz, score }
           }
+          if (score >= best) continue
           const sideOk = [-0.26, 0.26].every((side) =>
             [-0.11, 0, 0.11].every((h) => {
               const q = at(t + side, h)

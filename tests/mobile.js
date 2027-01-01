@@ -215,20 +215,30 @@ async function profile(page, engine) {
     { timeout: 60000 },
   )
   const clickMs = Date.now() - start
+  await page.waitForFunction(
+    () => document.documentElement.dataset.floorReady === 'L2',
+    null,
+    { timeout: 60000 },
+  )
+  const settledMs = Date.now() - start
   await page.waitForTimeout(1000)
-  const firstLevel = await page.evaluate((clickMs) => {
-    const long = window.__long,
-      f = window.__frames,
-      gaps = []
-    for (let i = 1; i < f.length; i++) gaps.push(f[i] - f[i - 1])
-    return {
-      clickMs,
-      maxGap: gaps.length ? Math.round(Math.max(...gaps)) : 0,
-      longTasks: long.length,
-      longTaskMs: Math.round(long.reduce((a, b) => a + b, 0)),
-      maxTask: long.length ? Math.round(Math.max(...long)) : 0,
-    }
-  }, clickMs)
+  const firstLevel = await page.evaluate(
+    ({ clickMs, settledMs }) => {
+      const long = window.__long,
+        f = window.__frames,
+        gaps = []
+      for (let i = 1; i < f.length; i++) gaps.push(f[i] - f[i - 1])
+      return {
+        clickMs,
+        settledMs,
+        maxGap: gaps.length ? Math.round(Math.max(...gaps)) : 0,
+        longTasks: long.length,
+        longTaskMs: Math.round(long.reduce((a, b) => a + b, 0)),
+        maxTask: long.length ? Math.round(Math.max(...long)) : 0,
+      }
+    },
+    { clickMs, settledMs },
+  )
   const floorFit = await sample(page, 1500)
   for (let i = 0; i < 8; i++) {
     await page
@@ -283,6 +293,10 @@ try {
           throw Error(engine + ' canvas size is wrong')
         if (outcome.firstLevel.clickMs > 15000)
           throw Error(engine + ' first floor click exceeded 15s')
+        if (outcome.firstLevel.settledMs > 15000)
+          throw Error(engine + ' first floor build exceeded 15s')
+        if (outcome.firstLevel.clickMs >= outcome.firstLevel.settledMs)
+          throw Error(engine + ' first floor did not appear before the build')
         if (outcome.cache && outcome.cache.heapMB > 120)
           throw Error(
             engine +

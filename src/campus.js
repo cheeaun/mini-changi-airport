@@ -383,24 +383,41 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     if (token === sliceVersion) trimCache()
     return token === sliceVersion
   }
-  async function sliceChunks(label, wait, beforeCommit, { lower = true } = {}) {
+  async function sliceChunks(
+    label,
+    wait,
+    beforeCommit,
+    { lower = true, commit, reveal = false } = {},
+  ) {
     if (label === cut) return true
     const token = ++sliceVersion
     const plan = deckPlan(label)
-    let freshActive = false
+    let freshActive = false,
+      shown = false
+    const show = (upto) => {
+      if (!shown) beforeCommit?.()
+      applyDecks(
+        label,
+        plan.map((level, i) => (i <= upto ? level : null)),
+      )
+      if (!shown) commit?.()
+      shown = true
+    }
     for (const [i, level] of plan.entries()) {
       if (!level) continue
       const fresh = !cache.has(level)
       load(i, level)
       if (fresh) {
         freshActive = true
+        // Reveal each finished terminal instead of waiting for all of them.
+        if (reveal) show(i)
         await wait()
         if (token !== sliceVersion) return false
       }
     }
     if (token !== sliceVersion) return false
-    beforeCommit?.()
-    applyDecks(label, plan)
+    if (!shown) show(plan.length - 1)
+    else applyDecks(label, plan)
     if (freshActive) {
       await wait()
       if (token !== sliceVersion) return false

@@ -1193,7 +1193,12 @@ function bakeLampMap(mesh, lamps) {
   }
   if (!Number.isFinite(minX)) return
   const maxSpan = Math.max(maxX - minX, maxZ - minZ, 1e-3)
-  const cell = Math.max(0.12, maxSpan / 2048)
+  // A smaller lamp map is enough on phone screens. Keep the desktop map sharp.
+  const resolution =
+    typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+      ? 1024
+      : 2048
+  const cell = Math.max(0.12, maxSpan / resolution)
   const width = Math.max(1, Math.ceil((maxX - minX) / cell))
   const height = Math.max(1, Math.ceil((maxZ - minZ) / cell))
   if (maxY <= minY) maxY = minY + 1

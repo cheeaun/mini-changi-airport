@@ -352,6 +352,7 @@ async function runSlice(label) {
       return false
     }
   }
+  delete document.documentElement.dataset.floorReady
   const shown = await world.sliceChunks(
     label,
     nextFrame,
@@ -371,9 +372,16 @@ async function runSlice(label) {
           viewPitch ?? pitch,
         )
     },
-    { lower: !(quality.coarse && span > FAR_VIEW) },
+    {
+      lower: !(quality.coarse && span > FAR_VIEW),
+      commit: quality.coarse ? refresh : null,
+      reveal: quality.coarse,
+    },
   )
-  if (shown) refresh()
+  if (shown) {
+    refresh()
+    document.documentElement.dataset.floorReady = label
+  }
   return shown
 }
 let sliceTask = null,
