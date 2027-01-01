@@ -21,6 +21,7 @@ import { airport, gateHall } from '../src/airport.js'
 import { bridgeTones } from '../src/apron.js'
 import { sheltered, canopyGlow } from '../src/pavement.js'
 import { heights } from '../src/grade.js'
+import { vortexRim } from '../src/vortex.js'
 
 globalThis.document = {
   createElement: () => ({
@@ -194,38 +195,74 @@ for (const name of ['T2 Link', 'T3 Link', 'Jewel gridshell']) {
   }
   assert(bright > 20 && dark > 20, name)
 }
-// Jewel scatters lit panes over the gridshell. Keep most panes dark so the
-// shell does not read as a uniform white dome.
+// The clear Jewel roof shows one coherent interior light. The glow is
+// strongest at the oculus and the inner rings. It fades toward the outer
+// rings. No pane uses a random bright triangle.
 {
   const shell = named('Jewel gridshell')
+  assert(shell.material.transparent && !shell.material.depthWrite)
+  assert(shell.material.opacity < 0.55, 'Jewel roof glass is clear')
   const { position: points, backlight } = shell.geometry.attributes
-  let warm = 0,
-    cool = 0,
-    blue = 0,
+  shell.updateWorldMatrix(true, false)
+  const world = new T.Vector3()
+  const bands = {
+    inner: { lum: 0, n: 0 },
+    mid: { lum: 0, n: 0 },
+    outer: { lum: 0, n: 0 },
+  }
+  for (let i = 0; i < points.count; i++) {
+    world.fromBufferAttribute(points, i).applyMatrix4(shell.matrixWorld)
+    const rho = Math.hypot(world.x - vortexRim.x, world.z - vortexRim.z)
+    const r = backlight.getX(i),
+      g = backlight.getY(i),
+      b = backlight.getZ(i)
+    assert(Number.isFinite(r) && r >= 0 && g >= 0 && b >= 0)
+    const band =
+      rho < 3.5
+        ? bands.inner
+        : rho < 6
+          ? bands.mid
+          : rho > 7
+            ? bands.outer
+            : null
+    if (!band) continue
+    band.lum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+    band.n++
+  }
+  const inner = bands.inner.lum / bands.inner.n,
+    mid = bands.mid.lum / bands.mid.n,
+    outer = bands.outer.lum / bands.outer.n
+  assert(inner > 0.5, 'Jewel shows cool interior light at the oculus')
+  assert(inner > mid * 2.2, 'Jewel inner rings glow more than the middle')
+  assert(mid > outer * 3, 'Jewel outer rings stay dark')
+  let flatBright = 0,
+    warm = 0,
+    cyan = 0,
     dark = 0,
     panes = 0
   for (let i = 0; i < points.count; i += 3) {
     panes++
-    let r = 0,
-      g = 0,
-      b = 0
-    for (let j = 0; j < 3; j++) {
-      r += backlight.getX(i + j) / 3
-      g += backlight.getY(i + j) / 3
-      b += backlight.getZ(i + j) / 3
-    }
+    const rows = [0, 1, 2].map((j) => [
+      backlight.getX(i + j),
+      backlight.getY(i + j),
+      backlight.getZ(i + j),
+    ])
+    const peaks = rows.map((row) => Math.max(...row))
+    if (Math.max(...peaks) - Math.min(...peaks) < 1e-4 && peaks[0] > 0.4)
+      flatBright++
+    const r = (rows[0][0] + rows[1][0] + rows[2][0]) / 3,
+      g = (rows[0][1] + rows[1][1] + rows[2][1]) / 3,
+      b = (rows[0][2] + rows[1][2] + rows[2][2]) / 3
     const peak = Math.max(r, g, b)
     if (peak < 0.01) dark++
-    else if (r > g * 1.25 && r > 0.8) warm++
-    else if (b > r * 1.3 && b > 0.8) {
-      if (b > g * 1.6) blue++
-      else cool++
-    }
+    if (r > g * 1.25 && r > 0.8) warm++
+    if (b > r * 1.3 && b > 0.8) cyan++
   }
   assert(panes > 3000)
-  assert(warm > 150 && cool > 20 && blue > 0, 'Jewel lit pane colours')
-  assert(dark > panes * 0.3, 'Jewel keeps dark panes')
-  assert(warm + cool + blue < panes * 0.2, 'Jewel is not a white dome')
+  assert.equal(flatBright, 0, 'Jewel roof has no scattered lit panes')
+  assert.equal(warm, 0, 'Jewel roof has no warm pane sparkle')
+  assert(cyan > 100, 'Jewel roof keeps cool inner panes')
+  assert(dark > panes * 0.2, 'Jewel keeps dark outer panes')
 }
 const surfaces = [
   named('Surface pavement'),
@@ -285,10 +322,10 @@ field.shells[4].traverse((o) => {
 })
 assert(jewelGlass, 'Jewel facade glass material')
 assert(jewelGlass.material instanceof Illuminated)
-assert.equal(jewelGlass.material.emissive.getHex(), 0x12334a)
+assert.equal(jewelGlass.material.emissive.getHex(), 0x0c2131)
 assert(
   jewelGlass.material.transparent &&
-    jewelGlass.material.opacity === 0.88 &&
+    jewelGlass.material.opacity === 0.42 &&
     !jewelGlass.material.depthWrite,
 )
 const glassShader = compile(jewelGlass)
@@ -695,17 +732,20 @@ const emission = (group, tint) =>
   group.children
     .filter((o) => o.material?.emissive?.getHex() === tint)
     .reduce((n, o) => n + o.count, 0)
-// Cool ribs, cool base accents, warm interior bands and scattered panes.
+// Clear facade glass, slim white ribs, a darker diagrid and 24 curved fins.
 const jewelShell = field.shells[4]
-assert(emission(jewelShell, 0xa9cbff) > 100, 'Jewel cool ribs')
-assert(emission(jewelShell, 0x6f9dbb) > 100, 'Jewel cool lattice')
-assert(emission(jewelShell, 0x6fb6e8) > 20, 'Jewel cool base band')
-assert(emission(jewelShell, 0xb98d52) > 20, 'Jewel warm floor bands')
-assert(emission(jewelShell, 0xffc685) > 100, 'Jewel warm pane points')
-assert(emission(jewelShell, 0xdcebff) > 20, 'Jewel cool pane points')
-assert(emission(jewelShell, 0x4f8cff) > 0, 'Jewel blue base points')
+assert(emission(jewelShell, 0xcfe8f6) > 100, 'Jewel white facade ribs')
+assert(emission(jewelShell, 0x9cc4dc) > 100, 'Jewel slim transoms')
+assert(emission(jewelShell, 0x477a9c) > 1000, 'Jewel darker diagrid')
+assert(emission(jewelShell, 0x5f96bd) > 100, 'Jewel cool base band')
+assert(emission(jewelShell, 0x8fb9d0) > 100, 'Jewel cool eave band')
+assert(emission(jewelShell, 0xb4dcf5) === 24 * 21, 'Jewel curved fins')
+assert.equal(emission(jewelShell, 0xffc685), 0, 'Jewel removed warm panes')
+assert.equal(emission(jewelShell, 0xdcebff), 0, 'Jewel removed cool panes')
+assert.equal(emission(jewelShell, 0x4f8cff), 0, 'Jewel removed blue panes')
+assert.equal(emission(jewelShell, 0xb98d52), 0, 'Jewel removed floor bands')
 assert(emission(jewelShell, 0xffb45e) > 0, 'Jewel warm portal sill')
-assert(emission(jewelShell, 0x6f9fc4) > 1000, 'Jewel cool gridshell ribs')
+assert(emission(jewelShell, 0x9cc8e6) > 1000, 'Jewel cool gridshell ribs')
 let portalGlass = null
 jewelShell.traverse((o) => {
   if (o.material?.name === 'Jewel portal glass') portalGlass ??= o
