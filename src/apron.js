@@ -1,4 +1,99 @@
-import { lit, Kit, V, dark, white, gold, pi } from './kit.js'
+import { lit, glazed, Kit, V, dark, white, gold, pi, glass } from './kit.js'
+
+// Boarding bridge tones. The side walls are translucent glazed panels.
+// The pale frame and roof stay opaque. The warm and cool interior lights
+// use the shared night emissive system.
+export const bridgeTones = {
+  shell: glass,
+  shellEmission: 0x8bbfd1,
+  shellOpacity: 0.4,
+  shellGlow: 1.25,
+  armShellEmission: 0xffb866,
+  armShellOpacity: 0.42,
+  armShellGlow: 1.55,
+  under: 0x333a40,
+  warmEmission: 0xffc978,
+  warmGlow: 1.9,
+  coolEmission: 0x9cc8ff,
+  coolGlow: 1.6,
+  rotundaEmission: 0xb9af9e,
+  rotundaGlow: 1.4,
+  cabEmission: 0xb4ad92,
+  cabGlow: 1.5,
+}
+export const bridgeGlass = glazed(
+  bridgeTones.shell,
+  bridgeTones.shellEmission,
+  bridgeTones.shellOpacity,
+  bridgeTones.shellGlow,
+)
+export const bridgeArmGlass = glazed(
+  bridgeTones.shell,
+  bridgeTones.armShellEmission,
+  bridgeTones.armShellOpacity,
+  bridgeTones.armShellGlow,
+)
+export const bridgeWarm = lit(
+  0xffecce,
+  bridgeTones.warmEmission,
+  bridgeTones.warmGlow,
+)
+export const bridgeCool = lit(
+  0xd8ecff,
+  bridgeTones.coolEmission,
+  bridgeTones.coolGlow,
+)
+// Add interior ceiling and wall lights plus lit end openings.
+// a and b sit on the tunnel centreline.
+export function bridgeLights(k, a, b, width, height) {
+  const dx = b.x - a.x,
+    dz = b.z - a.z,
+    len = Math.hypot(dx, dz) || 1,
+    ux = dx / len,
+    uz = dz / len,
+    px = uz,
+    pz = -ux,
+    inner = Math.max(0.018, width * 0.5 - 0.032),
+    strip = Math.min(0.14, Math.max(0.04, width * 0.28))
+  k.line(
+    bridgeWarm,
+    V(a.x, a.y + height * 0.5 - 0.035, a.z),
+    V(b.x, b.y + height * 0.5 - 0.035, b.z),
+    strip,
+    0.02,
+  )
+  for (const s of [-1, 1])
+    k.line(
+      bridgeCool,
+      V(a.x + s * px * inner, a.y - height * 0.12, a.z + s * pz * inner),
+      V(b.x + s * px * inner, b.y - height * 0.12, b.z + s * pz * inner),
+      0.016,
+      0.07,
+    )
+  if (len < 0.18) return
+  const inset = Math.min(0.08, len * 0.12),
+    yaw = Math.atan2(dx, dz)
+  k.box(
+    bridgeCool,
+    a.x + ux * inset,
+    a.y,
+    a.z + uz * inset,
+    Math.max(0.04, width * 0.82),
+    height * 0.78,
+    0.016,
+    yaw,
+  )
+  k.box(
+    bridgeWarm,
+    b.x - ux * inset,
+    b.y,
+    b.z - uz * inset,
+    Math.max(0.04, width * 0.78),
+    height * 0.74,
+    0.016,
+    yaw,
+  )
+}
 
 // Stand scale is constrained by the length of the lead-in. E22 also
 // has an angled lead-in directly opposite.
@@ -118,7 +213,22 @@ export function bridge(k, root, tip, near = 0.56, ux, uz) {
       k.shear(0xa6b9c1, V(p.x, 1.647, p.z), ux, uz, 0.45, 0.112, dx, dz, 0.57)
   }
   const r = Math.max(0.22, near * 0.58)
-  k.cyl(lit(0x365772, 0xb9af9e), tip.x, 1.27, tip.z, r, 0.36)
+  k.line(
+    bridgeTones.under,
+    V(a.x, 0.888, a.z),
+    V(tip.x, tip.y - 0.312, tip.z),
+    near + 0.02,
+    0.028,
+  )
+  bridgeLights(k, a, tip, near, 0.6)
+  k.cyl(
+    lit(0x365772, bridgeTones.rotundaEmission, bridgeTones.rotundaGlow),
+    tip.x,
+    1.27,
+    tip.z,
+    r,
+    0.36,
+  )
   k.cyl(white, tip.x, 1.55, tip.z, r + 0.036, 0.22)
   k.cyl(0xacbfc4, tip.x, 1.68, tip.z, r * 0.55, 0.078)
 }

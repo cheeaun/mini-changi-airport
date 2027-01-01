@@ -2184,7 +2184,11 @@ console.log(
         ray.far = 1.2
         const wallHit = ray
           .intersectObject(shell, true)
-          .some((hit) => hit.object.material?.emissive?.getHex() !== 0xc4b9a6)
+          .some(
+            (hit) =>
+              !hit.object.material?.transparent &&
+              hit.object.material?.emissive?.getHex() !== 0xc4b9a6,
+          )
         assert(!wallHit, level + ' terminal shell blocks a bridge door')
       }
     }
