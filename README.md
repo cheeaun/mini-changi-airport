@@ -34,6 +34,7 @@ Open the local URL that Vite shows. Live aircraft positions and gate estimates n
 | Command | Purpose |
 | --- | --- |
 | `npm run screenshot-readme` | Build the app and update both README screenshots in Chrome. |
+| `node scripts/record-video.js --assemble` | Record and assemble the 30 second vertical video in `tmp/video/`. Add `--audio=track.wav` to add a music track. Add `--stills` to save preview frames. |
 | `npm test` | Run all offline Node and Chrome checks in parallel. Chrome must be installed. Run `npm test -- --jobs=2` to reduce CPU load. |
 | `npm run test:related` | Run the checks that use the changed files. Add `--base main` to compare a branch, or `--list` to show the check names. Use this check during development. |
 | `npm run test:live` | Request one live aircraft report from adsb.lol. |
