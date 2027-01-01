@@ -33,6 +33,7 @@ import {
   standPose,
   bridge,
   bridgeLights,
+  bridgeFrame,
   bridgeGlass,
   bridgeArmGlass,
   bridgeTones,
@@ -1354,7 +1355,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
               bodyY,
               item.root[1] + az * (t / length),
             )
-          link.shear(0xe0e9e9, p, px, pz, trim, height, dx, dz, 0.046)
+          bridgeFrame(link, p, px, pz, trim, height, dx, dz)
           if (j % 4 === 2 && t > depth / 2 && t < length - depth / 2)
             link.shear(
               0xa6b9c1,

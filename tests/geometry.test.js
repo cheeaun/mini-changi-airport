@@ -2198,3 +2198,35 @@ console.log(
     'Mapped bridge doors open to screening entries with single glazing',
   )
 }
+
+// Translucent bridge walls must not reveal opaque panels across the walkway.
+{
+  const matrix = new T.Matrix4()
+  let meshes = 0,
+    checked = 0
+  for (const connector of world.field.connectors) {
+    connector.updateMatrixWorld(true)
+    for (const mesh of connector.children) {
+      if (!mesh.isInstancedMesh || mesh.material?.transparent) continue
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+      const b = mesh.geometry.boundingBox,
+        base = [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z]
+      meshes++
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix)
+        const e = matrix.elements,
+          dims = base.map(
+            (v, j) => v * Math.hypot(e[j * 4], e[j * 4 + 1], e[j * 4 + 2]),
+          )
+        assert(
+          !(dims[2] <= 0.06 && dims[0] >= 0.17 && dims[1] >= 0.25),
+          'bridge interior has an opaque cross-section panel ' +
+            dims.map((v) => v.toFixed(3)).join(' x '),
+        )
+        checked++
+      }
+    }
+  }
+  assert(meshes > 20 && checked > 100, 'bridge interior instances checked')
+  console.log(checked, 'bridge interior instances stay clear of the walkway')
+}
