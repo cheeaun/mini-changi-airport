@@ -742,6 +742,7 @@ let showLive
 const board = gateBoard(traffic, live, () => {
   lastView = ''
   renderer.shadowMap.needsUpdate = true
+  world.field.syncFleet()
 })
 play()
 let gateIndex = 0
@@ -881,6 +882,7 @@ function airView(e, now) {
   if (now - boardAt >= 250) {
     board.update()
     boardAt = now
+    world.field.syncFleet()
   }
   const available = board.available
   const atGate = available.length

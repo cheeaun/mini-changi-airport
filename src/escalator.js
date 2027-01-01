@@ -33,12 +33,7 @@ export function escalator({
     steps.box(0x455568, 0, 0, 0, 1, 1, 1)
     steps.box(0xf9c44c, 0, 0, 0, 1, 1, 1)
   }
-  const treads = steps.finish(false).children[0]
-  treads.boundingSphere = new T.Sphere(
-    V(0, rise / 2, run / 2),
-    Math.hypot(rise, run) / 2 + 0.35,
-  )
-  k.group.add(treads)
+  const stepsMesh = steps.finish(false).children[0]
   // Frosted side panels with a continuous dark rubber handrail, brushed
   // metal stringers, recessed lighting and a divider between opposite lanes.
   for (const x of [-rail, 0, rail]) {
@@ -155,7 +150,17 @@ export function escalator({
             0.014,
           )
       } else {
-        k.cyl(0xff5e51, x, y + 0.012, z - sign * 0.073, 0.068, 0.008)
+        k.box(
+          0xff5e51,
+          x,
+          y + 0.012,
+          z - sign * 0.073,
+          0.054,
+          0.008,
+          0.054,
+          pi / 4,
+        )
+        k.box(0xff5e51, x, y + 0.012, z - sign * 0.073, 0.054, 0.008, 0.054)
         k.box(white, x, y + 0.017, z - sign * 0.073, 0.044, 0.004, 0.011)
       }
       k.box(gold, x, y + 0.006, z, 0.204, 0.008, 0.013)
@@ -163,8 +168,34 @@ export function escalator({
   }
   const sides = glass.finish(false)
   sides.children.forEach((m) => (m.material = balustrade))
-  k.group.add(sides)
-  const group = k.finish(false)
+  const frame = k.finish(false)
+  const frameMeshes = frame.children.filter((m) => m.isInstancedMesh)
+  const combined = frameMeshes.filter((m) => m.geometry === stepsMesh.geometry)
+  const rest = frame.children.filter((m) => !combined.includes(m))
+  const parts = [stepsMesh, ...combined]
+  const treadCount = 2 * (n + 1) * 2
+  const total = parts.reduce((sum, m) => sum + m.count, 0)
+  const treads = new T.InstancedMesh(
+    stepsMesh.geometry,
+    stepsMesh.material,
+    total,
+  )
+  const colors = new Float32Array(total * 3).fill(1)
+  let offset = 0
+  for (const mesh of parts) {
+    treads.instanceMatrix.array.set(mesh.instanceMatrix.array, offset * 16)
+    if (mesh.instanceColor) colors.set(mesh.instanceColor.array, offset * 3)
+    offset += mesh.count
+  }
+  treads.instanceColor = new T.InstancedBufferAttribute(colors, 3)
+  treads.receiveShadow = true
+  treads.boundingSphere = new T.Sphere(
+    V(0, rise / 2, run / 2),
+    Math.hypot(rise, run) / 2 + 0.45,
+  )
+  treads.userData.treadCount = treadCount
+  const group = new T.Group()
+  group.add(treads, sides, ...rest)
   group.position.copy(origin)
   group.rotation.y = yaw
   group.scale.x = width
@@ -187,30 +218,34 @@ export function escalator({
     body: `
   float halfCount = treadHalf;
   float id = float(gl_InstanceID);
-  float sign = id < halfCount ? 1.0 : -1.0;
-  float local = id - (sign < 0.0 ? halfCount : 0.0);
-  float i = floor(local * 0.5);
-  float part = mod(local, 2.0);
-  float f = mod(treadTime, treadPitch);
-  float a = max(0.0, f + (i - 1.0) * treadPitch);
-  float b = min(treadRun, f + i * treadPitch);
-  float zc = (a + b) * 0.5;
-  float z = sign > 0.0 ? zc : treadRun - zc;
-  float y = treadRise * clamp((z - 0.132) / (treadRun - 0.264), 0.0, 1.0);
-  float w = max(0.00001, b - a);
-  bool line = part > 0.5;
-  vec3 scale = line
-    ? vec3(0.209, 0.005, 0.007)
-    : vec3(0.209, treadHeight, w);
-  vec3 pos = line
-    ? vec3(sign * treadLane, y + 0.002, z - w * 0.41)
-    : vec3(sign * treadLane, y - treadHeight * 0.5, z);
-  animatedMatrix = mat4(
-    scale.x, 0.0, 0.0, 0.0,
-    0.0, scale.y, 0.0, 0.0,
-    0.0, 0.0, scale.z, 0.0,
-    pos.x, pos.y, pos.z, 1.0
-  );
+  if (id >= halfCount * 2.0) {
+    animatedMatrix = instanceBase;
+  } else {
+    float sign = id < halfCount ? 1.0 : -1.0;
+    float local = id - (sign < 0.0 ? halfCount : 0.0);
+    float i = floor(local * 0.5);
+    float part = mod(local, 2.0);
+    float f = mod(treadTime, treadPitch);
+    float a = max(0.0, f + (i - 1.0) * treadPitch);
+    float b = min(treadRun, f + i * treadPitch);
+    float zc = (a + b) * 0.5;
+    float z = sign > 0.0 ? zc : treadRun - zc;
+    float y = treadRise * clamp((z - 0.132) / (treadRun - 0.264), 0.0, 1.0);
+    float w = max(0.00001, b - a);
+    bool line = part > 0.5;
+    vec3 scale = line
+      ? vec3(0.209, 0.005, 0.007)
+      : vec3(0.209, treadHeight, w);
+    vec3 pos = line
+      ? vec3(sign * treadLane, y + 0.002, z - w * 0.41)
+      : vec3(sign * treadLane, y - treadHeight * 0.5, z);
+    animatedMatrix = mat4(
+      scale.x, 0.0, 0.0, 0.0,
+      0.0, scale.y, 0.0, 0.0,
+      0.0, 0.0, scale.z, 0.0,
+      pos.x, pos.y, pos.z, 1.0
+    );
+  }
 `,
   }
   // The finished floor outline owns the well railings. Attaching a
@@ -353,6 +388,7 @@ export function escalator({
     update,
     ticket,
     treads,
+    treadCount,
     treadAt,
     run,
     pitch,

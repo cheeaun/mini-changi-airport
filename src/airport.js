@@ -19,6 +19,7 @@ import { heights as grade } from './grade.js'
 import { rainVortex, vortexRim } from './vortex.js'
 import { kerbs } from './kerbs.js'
 import { gateTraffic } from './flights.js'
+import { fleetBatch } from './fleet-batch.js'
 import { faceNormals } from './pavement.js'
 import {
   skytrain,
@@ -2044,7 +2045,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
   group.add(trail.finish())
   cyclists(group, anim)
   const ground = k.finish()
-  mergeInstances(ground, { directOnly: true, groupByName: true })
+  mergeInstances(ground, { directOnly: true, groupByName: true, detailTile: 0 })
   const land = terrain(ground),
     canopy = departureCanopy()
   const falls = rainVortex({ group }, anim, [], 'jewel.l1', true)
@@ -2194,6 +2195,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
   let showRail = true,
     showTower = true
   const heights = shells.map((o) => o.scale.y)
+  const fleetBatches = fixtures ? null : fleetBatch(traffic.fleet, group)
   return {
     group,
     shells,
@@ -2268,6 +2270,9 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
     },
     shadowLift,
     updateShadow: aimShadow,
+    syncFleet() {
+      fleetBatches?.sync()
+    },
     update(t, m, rider, seconds = t) {
       anim.forEach((f) => f(t, m))
       trains.forEach((f) => f(seconds, m, rider))

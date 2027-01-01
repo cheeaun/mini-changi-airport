@@ -604,7 +604,7 @@ for (let label of cuts) {
             const local = mechanism.group.worldToLocal(
               world.avatar.position.clone(),
             )
-            const count = mechanism.treads.count
+            const count = mechanism.treadCount
             let contact = false
             for (
               let i = r.up ? 0 : count / 2;
@@ -899,8 +899,9 @@ const idle = [...world.visibleBanks][0]
 idle.update(0.012)
 const beltTime = idle.treads.userData.shaderTime
 assert(beltTime)
+assert.equal(idle.group.children.length, 2)
 const beltStart = beltTime.value
-const treadCount = idle.treads.count
+const treadCount = idle.treadCount
 const up = idle.treadAt(beltStart, 6).z,
   down = idle.treadAt(beltStart, treadCount / 2 + 6).z
 world.update(1, 520, 0.016)

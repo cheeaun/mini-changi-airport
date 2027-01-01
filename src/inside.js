@@ -91,7 +91,8 @@ if (typeof window === 'undefined') {
   floors = (await importFloors()).default
   outlines = (await import('../data/outlines.json', { with: { type: 'json' } }))
     .default
-  slabs = (await import('../data/slabs.json', { with: { type: 'json' } })).default
+  slabs = (await import('../data/slabs.json', { with: { type: 'json' } }))
+    .default
 }
 export function loadFloorData() {
   return (floorLoad ??= (async () => {
@@ -1381,7 +1382,12 @@ function crowds(k, points, clear, anim, level, boundary, blocks, space) {
             piece.colors[o + 2] === 0
           )
             color.copy(tint)
-          else color.setRGB(piece.colors[o], piece.colors[o + 1], piece.colors[o + 2])
+          else
+            color.setRGB(
+              piece.colors[o],
+              piece.colors[o + 1],
+              piece.colors[o + 2],
+            )
           mesh.setColorAt(at, color)
         }
       }
@@ -1412,9 +1418,7 @@ function crowds(k, points, clear, anim, level, boundary, blocks, space) {
         for (const [i, walker] of walkers.entries()) {
           const transform = walker.guest.matrix
           for (let j = 0; j < piece.count; j++) {
-            matrix
-              .fromArray(piece.matrices, j * 16)
-              .premultiply(transform)
+            matrix.fromArray(piece.matrices, j * 16).premultiply(transform)
             mesh.setMatrixAt(i * piece.count + j, matrix)
           }
         }
@@ -1835,8 +1839,7 @@ export function interior(
   const liftPoints = points.filter((p) => p.kind === 'lift'),
     nearLift = (x, z) =>
       liftPoints.some(
-        (p) =>
-          Math.abs(x - p.x) < 0.27 && Math.abs(z - p.z) < 0.275,
+        (p) => Math.abs(x - p.x) < 0.27 && Math.abs(z - p.z) < 0.275,
       )
   function gateApproach(x, z) {
     for (const [ax, az, bx, bz] of gatePaths) {
@@ -2925,7 +2928,7 @@ export function interior(
   k.group.position.copy(origin).negate()
   // Larger bins keep a floor to a small set of instanced draw calls.
   const finished = k.finish(true, 1024)
-  mergeInstances(finished)
+  mergeInstances(finished, { detailTile: 0 })
   const detailMeshes = finished.userData.detailMeshes ?? []
   group.add(finished, player)
   illuminateHall(group)

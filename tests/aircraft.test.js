@@ -2,6 +2,7 @@ import { aircraftFixtures } from './aircraft-fixtures.js'
 // Exercise the rendered geometry independently of schedule/stand matching.
 import assert from 'node:assert/strict'
 import { airport } from '../src/airport.js'
+import { fleetBatch } from '../src/fleet-batch.js'
 import { T, V, jet } from '../src/kit.js'
 import { matchGates } from '../src/gates.js'
 import { standPose } from '../src/apron.js'
@@ -247,3 +248,32 @@ for (let t = 0; t < Math.max(bridgePeriod, flightPeriod); t += 0.25) {
 }
 console.log(poses, 'aircraft poses checked against rendered structures')
 assert.equal(failures.size, 0, [...failures].slice(0, 100).join('\n'))
+
+// Gate fleet batching shares one draw per part across visible aircraft.
+{
+  const root = new T.Group()
+  const a = jet(0x123456, false, true),
+    b = jet(0x123456, false, true)
+  a.position.set(-4, 0.1, 2)
+  b.position.set(12, 0.1, 6)
+  a.visible = b.visible = true
+  const batch = fleetBatch([a, b], root)
+  batch.sync()
+  const batches = root.children[0]
+  const parts = a.children.filter((m) => m.isInstancedMesh)
+  const perPlane = parts.reduce((sum, m) => sum + m.count, 0)
+  assert.equal(
+    batches.children.reduce((sum, m) => sum + m.count, 0),
+    perPlane * 2,
+  )
+  assert(parts.every((m) => m.layers.mask === 0))
+  const count = batches.children.length
+  batch.sync()
+  assert.equal(batches.children.length, count)
+  b.visible = false
+  batch.sync()
+  assert.equal(
+    batches.children.reduce((sum, m) => sum + m.count, 0),
+    perPlane,
+  )
+}
