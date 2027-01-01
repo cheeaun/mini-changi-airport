@@ -40,7 +40,7 @@ export async function run({ browser, url }) {
             })
           }
         }
-        const parallel = buffers(await buildCampus(), true)
+        const parallel = buffers(await buildCampus(undefined, false), true)
         if (!received) throw Error('No road data from worker')
         function compare(local) {
           if (parallel.length !== 20 || local.length !== 20)
@@ -71,7 +71,7 @@ export async function run({ browser, url }) {
               }
             }
           }
-          compare(buffers(await buildCampus()))
+          compare(buffers(await buildCampus(undefined, false)))
           if (attempts !== failAt) throw Error('Unexpected road transfer count')
         }
         window.MessageChannel = NativeChannel
@@ -85,12 +85,12 @@ export async function run({ browser, url }) {
           terminate() {}
         }
         const started = performance.now()
-        compare(buffers(await buildCampus()))
+        compare(buffers(await buildCampus(undefined, false)))
         if (performance.now() - started > 2000)
           throw Error('Slow fallback after a worker error')
         window.Worker = NativeWorker
         window.Worker = undefined
-        compare(buffers(await buildCampus()))
+        compare(buffers(await buildCampus(undefined, false)))
       } finally {
         window.Worker = NativeWorker
         window.MessageChannel = NativeChannel

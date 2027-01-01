@@ -123,12 +123,13 @@ for (const [index, list] of levels.entries())
           gz <= Math.floor(t.bb[3] / cell);
           gz++
         ) {
-          const key = gx + ',' + gz
+          const key = gx * 65536 + gz
           if (!grid.has(key)) grid.set(key, [])
           grid.get(key).push(t)
         }
     }
-    const seen = new Set()
+    const seen = new Set(),
+      count = horizontal.length
     for (const bucket of grid.values())
       for (let i = 0; i < bucket.length; i++)
         for (let j = i + 1; j < bucket.length; j++) {
@@ -136,7 +137,7 @@ for (const [index, list] of levels.entries())
             b = bucket[j]
           if (a.color === b.color) continue
           if (Math.abs(a.y - b.y) >= 0.015) continue
-          const id = a.id + ':' + b.id
+          const id = a.id < b.id ? a.id * count + b.id : b.id * count + a.id
           if (seen.has(id)) continue
           seen.add(id)
           if (
@@ -382,11 +383,12 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
         gz <= Math.floor(t.bb[3] / cell);
         gz++
       ) {
-        const key = gx + ',' + gz
+        const key = gx * 65536 + gz
         if (!grid.has(key)) grid.set(key, [])
         grid.get(key).push(t)
       }
-  const seen = new Set()
+  const seen = new Set(),
+    count = triangles.length
   for (const bucket of grid.values())
     for (let i = 0; i < bucket.length; i++)
       for (let j = i + 1; j < bucket.length; j++) {
@@ -395,7 +397,7 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
         if (a.tint === b.tint) continue
         const dy = Math.abs(a.y - b.y)
         if (dy >= 0.006) continue
-        const id = a.id < b.id ? a.id + ':' + b.id : b.id + ':' + a.id
+        const id = a.id < b.id ? a.id * count + b.id : b.id * count + a.id
         if (seen.has(id)) continue
         seen.add(id)
         if (
@@ -555,7 +557,7 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
         gz <= Math.floor(t.bb[3] / scell);
         gz++
       ) {
-        const key = gx + ',' + gz
+        const key = gx * 65536 + gz
         if (!sgrid.has(key)) sgrid.set(key, [])
         sgrid.get(key).push(t)
       }

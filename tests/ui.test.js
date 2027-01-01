@@ -6,6 +6,9 @@ import { isMain, watchErrors, withBrowser } from './harness.js'
 export async function run({ browser, url }) {
   const page = await browser.newPage()
   const errors = watchErrors(page)
+  // Pause the animation clock during DOM checks so idle frames skip drawing.
+  const setPaused = (paused) =>
+    page.evaluate((value) => window.setClockPaused(value), paused)
   try {
     // Use the real UI with network feeds disabled. The guide must fit a
     // phone, support keyboard disclosure and leave the lift dialog closed.
@@ -56,7 +59,7 @@ export async function run({ browser, url }) {
         response,
         body:
           body +
-          '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]; window.mapTarget = () => [...target]; window.mapZoom = () => zoom; window.mapLabels = () => labels' +
+          '\nwindow.cameraAngles = () => [pitch, yaw]; window.mapView = () => [span, ...focus]; window.mapTarget = () => [...target]; window.mapZoom = () => zoom; window.mapLabels = () => labels; window.setClockPaused = (paused) => simulation.setRate(paused ? simulation.speed : 1, paused)' +
           `
 window.lightState = () => [
   sun.shadow.autoUpdate,
@@ -135,6 +138,7 @@ window.panPins = (dx) => {
     assert.match(loadedTheme.theme, /^#[0-9a-f]{6}$/i)
     assert.notEqual(loadedTheme.body, 'rgba(0, 0, 0, 0)')
     assert.notEqual(loadedTheme.html, 'rgba(0, 0, 0, 0)')
+    await setPaused(true)
     const contrast = await page.evaluate(() => {
       const wasDark = document.body.classList.contains('dark')
       document.body.classList.add('dark')
@@ -636,6 +640,7 @@ window.panPins = (dx) => {
       if (width === 360) await page.keyboard.press('Escape')
       else await page.click('#close')
       await guide.waitFor({ state: 'hidden' })
+      await setPaused(false)
       await page.click('#flight')
       await page.click('#gateFlight')
       await page.locator('#airinfo').filter({ hasText: 'SQ100' }).waitFor()
@@ -1074,6 +1079,7 @@ window.panPins = (dx) => {
       null,
       { timeout: 60000 },
     )
+    await setPaused(true)
     await page.waitForFunction(
       () =>
         ![...document.querySelectorAll('body > canvas')].some(

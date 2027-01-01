@@ -96,13 +96,29 @@ if (browserIds.length)
     args: ['tests/browser-runner.js', ...browserIds],
     env: { CHANGI_BROWSER_JOBS: String(Math.min(2, browserIds.length)) },
   })
+const shared = ['geometry', 'stack']
+const shareWorld = shared.every((id) => ids.includes(id))
+if (shareWorld) {
+  const files = shared.map((id) => nodeById.get(id).file)
+  tasks.push({
+    id: shared.join(','),
+    label: 'geometry + stack (shared world)',
+    command: process.execPath,
+    args: ['--max-semi-space-size=64', 'scripts/node-group.js', ...files],
+    env: {},
+  })
+}
 for (const test of nodeTests) {
   if (!ids.includes(test.id)) continue
+  if (shareWorld && shared.includes(test.id)) continue
   tasks.push({
     id: test.id,
     label: test.id,
     command: process.execPath,
-    args: test.test ? ['--test', test.file] : [test.file],
+    args: [
+      '--max-semi-space-size=64',
+      ...(test.test ? ['--test', test.file] : [test.file]),
+    ],
     env: {},
   })
 }

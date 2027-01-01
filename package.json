@@ -24,6 +24,7 @@
     "test:runtime": "node tests/runtime.js",
     "test:mobile": "node tests/mobile.js",
     "test:interactions": "node tests/interactions.js",
+    "test:interactions:quick": "node tests/interactions.js --quick",
     "test:night": "node tests/night.test.js",
     "test:stack": "node tests/stack.test.js",
     "test:geometry": "node scripts/test-runner.js geometry floor-layers stack skytrain access people",

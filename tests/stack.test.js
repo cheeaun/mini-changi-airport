@@ -1,6 +1,7 @@
 import { slidePoint, shortSlide } from '../src/t3.js'
 import assert from 'node:assert/strict'
-import { campus, cuts } from '../src/campus.js'
+import { cuts } from '../src/campus.js'
+import { sharedCampus } from './shared-world.js'
 import { T, V } from '../src/kit.js'
 import { bridgeRise } from '../src/inside.js'
 globalThis.document = {
@@ -8,7 +9,7 @@ globalThis.document = {
     getContext: () => ({ fillText() {}, fillRect() {} }),
   }),
 }
-const world = campus()
+const world = sharedCampus()
 const matrix = new T.Matrix4(),
   box = new T.Box3(),
   vertex = V()

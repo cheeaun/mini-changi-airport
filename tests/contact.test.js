@@ -11,7 +11,7 @@ export async function run({ browser, url }) {
       const { T } = await import('/src/kit.js')
       const { castContrast, setSun } = await import('/src/lighting.js')
       const { buildCampus } = await import('/src/build-campus.js')
-      const world = await buildCampus()
+      const world = await buildCampus(undefined, false)
       world.group.updateMatrixWorld(true)
       const shaded = (m) =>
         m?.ambientShade === true ||

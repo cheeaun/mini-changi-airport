@@ -176,6 +176,7 @@ const runnerFiles = new Set([
   'scripts/test-manifest.js',
   'scripts/test-runner.js',
   'scripts/related-tests.js',
+  'scripts/node-group.js',
 ])
 const liveryTests = allTests
   .filter((test) => deps.get(test.id).has('src/livery.js'))

@@ -1,13 +1,14 @@
 // Run after npm run build. Measures frame pacing and response time for the
 // main map interactions. The test gates frame pacing by default. Add --report
-// to print the results without the gate.
+// to print the results without the gate. Add --quick for noon only. Add
+// --time=day,sunset to choose times.
 import { chromium } from 'playwright'
 import { launchOptions } from '../scripts/browser.js'
 import { preview } from 'vite'
 
 const args = process.argv.slice(2)
 const strict = !args.includes('--report')
-const builds = args.filter((arg) => !arg.startsWith('--')).concat('dist')
+const quick = args.includes('--quick')
 // Fixed Singapore times on 10 December 2026: noon, sunset, midnight and
 // sunrise. The clock label is the expected footer time at each timestamp.
 const times = {
@@ -16,6 +17,16 @@ const times = {
   night: { timestamp: Date.UTC(2026, 11, 10, 15), clock: '23:00' },
   sunrise: { timestamp: Date.UTC(2026, 11, 9, 23, 10), clock: '07:10' },
 }
+const timeArg = args.find((arg) => arg.startsWith('--time='))
+const timeNames = timeArg
+  ? timeArg.slice('--time='.length).split(',').filter(Boolean)
+  : quick
+    ? ['day']
+    : Object.keys(times)
+if (!timeNames.length) throw Error('Choose at least one time')
+for (const name of timeNames)
+  if (!(name in times)) throw Error('Unknown time: ' + name)
+const builds = args.filter((arg) => !arg.startsWith('--')).concat('dist')
 const servers = new Map()
 const browser = await chromium.launch(launchOptions)
 const results = new Map(builds.map((name) => [name, {}]))
@@ -92,7 +103,8 @@ try {
   }
 
   for (const name of builds) {
-    for (const [timing, { timestamp, clock }] of Object.entries(times)) {
+    for (const timing of timeNames) {
+      const { timestamp, clock } = times[timing]
       const page = await browser.newPage({
         viewport: { width: 1280, height: 800 },
         timezoneId: 'UTC',

@@ -15,7 +15,8 @@ import {
   BOARDING_DOOR_WIDTH,
 } from '../src/gateway.js'
 import { T, V, Kit } from '../src/kit.js'
-import { campus, height, cuts } from '../src/campus.js'
+import { height, cuts } from '../src/campus.js'
+import { sharedCampus } from './shared-world.js'
 import { stairPairs, levels, levelName } from '../src/directory.js'
 import { streetTrees, drawTree, nearTaxiway } from '../src/landscape.js'
 import {
@@ -69,7 +70,7 @@ const orchis = outlines['t1.b1'][1].filter(([p]) =>
   p.every(([x, z]) => x > 2.9 && x < 5.5 && z < -78 && z > -80),
 )
 assert.equal(orchis.length, 12)
-const world = campus()
+const world = sharedCampus()
 const near = (a, b, label) =>
   assert(Math.abs(a - b) < 0.0001, label + ' ' + a + ' vs ' + b)
 

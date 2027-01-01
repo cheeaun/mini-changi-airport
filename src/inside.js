@@ -2139,7 +2139,7 @@ export function interior(
           inLanding(x, z) ||
           forbidden.some(
             (p) =>
-              distance(p, { x, z }) <
+              Math.hypot(p.x - x, p.z - z) <
               (p.kind === 'fun'
                 ? 1.15
                 : orchisLift(p)
@@ -2638,7 +2638,7 @@ export function interior(
       !approach(x, z) &&
       !lounge?.blocked(x, z, 0.028) &&
       empty(x, z, 0.022) &&
-      !lounge?.doors.some((q) => distance(q, { x, z }) < 0.33) &&
+      !lounge?.doors.some((q) => Math.hypot(q.x - x, q.z - z) < 0.33) &&
       (clear(x, z) || areas.some((a) => a.kind === 'wc' && inside(a, x, z)))
     selected = fitRooms(
       bounds,
@@ -2667,7 +2667,7 @@ export function interior(
       support(x, z) &&
       !approach(x, z) &&
       !bathrooms.some(
-        (q) => q.contains(x, z) || distance(q, { x, z }) < 0.35,
+        (q) => q.contains(x, z) || Math.hypot(q.x - x, q.z - z) < 0.35,
       ) &&
       !reservedPath(x, z) &&
       !lounge?.blocked(x, z, 0.127) &&
@@ -2702,7 +2702,9 @@ export function interior(
       ) ||
       lounge?.blocked(x, z, 0.285) ||
       lounge?.doors.some((q) => Math.hypot(q.x - x, q.z - z) < 0.55) ||
-      bathrooms.some((q) => q.contains(x, z) || distance(q, { x, z }) < 0.55) ||
+      bathrooms.some(
+        (q) => q.contains(x, z) || Math.hypot(q.x - x, q.z - z) < 0.55,
+      ) ||
       rooms.some((q) => Math.hypot(q.x - x, q.z - z) < 0.76)
     furnish(k, s, area, accent, anim, rows)
   }
@@ -2782,10 +2784,10 @@ export function interior(
     (x, z) =>
       !reservedPath(x, z) &&
       !approach(x, z) &&
-      !bathrooms.some((q) => distance(q, { x, z }) < 0.35) &&
+      !bathrooms.some((q) => Math.hypot(q.x - x, q.z - z) < 0.35) &&
       !rooms.some((q) => Math.hypot(x - q.x, z - q.z) < 0.8 * q.scale) &&
       !storeGrid.at(x, z).some((a) => inside(a, x, z)) &&
-      !lounge?.doors.some((q) => distance(q, { x, z }) < 0.36) &&
+      !lounge?.doors.some((q) => Math.hypot(q.x - x, q.z - z) < 0.36) &&
       clear(x, z),
     crowdSpace(0.4, 0.4, [k, s.glass, boards, bed]),
     fixtures,
@@ -2806,7 +2808,7 @@ export function interior(
           reservedPath(x, z) ||
           boundary(x, z, 0.015) ||
           approach(x, z) ||
-          entries.some((q) => distance(q, { x, z }) < 0.36) ||
+          entries.some((q) => Math.hypot(q.x - x, q.z - z) < 0.36) ||
           fixtures.some(
             (f) =>
               Math.abs(x - f.x) < f.rx + 0.04 &&
@@ -3021,7 +3023,7 @@ export function interior(
       !mechanisms.some((b) => b.occupied(x, z, 0, group.position.y)) &&
       !obstacles.some(
         (p) =>
-          distance(p, { x, z }) <
+          Math.hypot(p.x - x, p.z - z) <
           (orchisLift(p)
             ? 0.226
             : p.kind === 'gate' || p.kind === 'lift'
