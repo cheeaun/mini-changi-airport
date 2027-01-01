@@ -1462,6 +1462,7 @@ function drawScene(clock, paused, dt, speed, settled = true) {
         if (cull && bank.group.userData.viewVisible === false) continue
         lowerFlights.add(bank)
         if (
+          settled &&
           !paused &&
           span < 85 &&
           bank.group.position.distanceTo(focus) < span * 2 + bank.run
@@ -1470,7 +1471,9 @@ function drawScene(clock, paused, dt, speed, settled = true) {
         bank.cutHeight.value = -100
         bank.group.visible = true
       }
-    if (settled && !far && (world.visibleBanks.size || lowerFlights.size)) {
+    // Keep escalators visible on coarse pointers during a gesture. Freeze
+    // the tread update instead of dropping the whole layer pass.
+    if (!far && (world.visibleBanks.size || lowerFlights.size)) {
       renderer.autoClear = false
       camera.layers.set(2)
       renderer.render(scene, camera)
@@ -1744,10 +1747,14 @@ function render(now) {
     timestamp !== pausedAt ||
     revision !== pausedRevision
   ) {
+    // Pause tread motion while a coarse-pointer gesture moves the view.
+    const hold =
+      quality.coarse &&
+      (input || fade.active || zooming || walking || !focus.equals(target))
     world.update(
       time,
       clock,
-      paused ? 0 : dt,
+      paused || hold ? 0 : dt,
       focus,
       span,
       speed,

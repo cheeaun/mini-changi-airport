@@ -21,6 +21,7 @@ export const browserTests = [
   { id: 'contact', file: 'tests/contact.test.js' },
   { id: 'materials', file: 'tests/materials.test.js' },
   { id: 'night-render', file: 'tests/night-render.test.js' },
+  { id: 'escalator-pan', file: 'tests/escalator-pan.test.js' },
 ]
 
 export const allTests = [...nodeTests, ...browserTests]
