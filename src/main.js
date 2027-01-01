@@ -6,6 +6,7 @@ import { feedback } from './feedback.js'
 import {
   lightMaterials,
   night,
+  pageColor,
   sunlight,
   setSun,
   skyPalette,
@@ -125,35 +126,20 @@ const prepared = new WeakSet()
 const warmups = []
 const initialLight = sunlight(Date.now(), bearing)
 const themeColor = document.querySelector('meta[name="theme-color"]')
-function pageColor() {
-  const value = getComputedStyle(document.documentElement).backgroundColor
-  let match = /^color\(srgb\s+([\d.]+%?)\s+([\d.]+%?)\s+([\d.]+%?)/.exec(value)
-  if (match)
-    return match
-      .slice(1, 4)
-      .map((v) =>
-        Math.round(
-          (v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v)) * 255,
-        ),
-      )
-  match = /^rgba?\(\s*([\d.]+%?)[,\s]+([\d.]+%?)[,\s]+([\d.]+%?)/.exec(value)
-  if (match)
-    return match
-      .slice(1, 4)
-      .map((v) =>
-        Math.round(v.endsWith('%') ? parseFloat(v) * 2.55 : parseFloat(v)),
-      )
-  return null
-}
-function applyThemeColor() {
+function applyPageColor(light) {
   if (document.documentElement.classList.contains('loading')) return
-  const color = pageColor()
-  if (themeColor && color)
-    themeColor.content =
-      '#' +
-      color
-        .map((v) => Math.min(255, Math.max(0, v)).toString(16).padStart(2, '0'))
-        .join('')
+  const color =
+    '#' +
+    pageColor(light)
+      .map((value) =>
+        Math.min(255, Math.max(0, value)).toString(16).padStart(2, '0'),
+      )
+      .join('')
+  // Set the color directly. Safari reads the root and body paint for its
+  // chrome and may ignore style changes that arrive through custom properties.
+  document.documentElement.style.backgroundColor = color
+  document.body.style.backgroundColor = color
+  if (themeColor) themeColor.setAttribute('content', color)
 }
 setSun(initialLight)
 sun.shadow.autoUpdate = initialLight.direct > 0
@@ -1596,7 +1582,7 @@ function render(now) {
         splash.hidden = true
       else setTimeout(() => (splash.hidden = true), 500)
     }
-    applyThemeColor()
+    applyPageColor(light)
     if (hours.matches(':popover-open')) markHour()
     $('time').innerHTML =
       String(Math.floor(clock / 60)).padStart(2, '0') +

@@ -6,6 +6,7 @@ import { aircraftFixtures } from './aircraft-fixtures.js'
 import {
   Illuminated,
   night,
+  pageColor,
   setSun,
   sunlight,
   shadowOffset,
@@ -248,6 +249,10 @@ for (const [p, links] of stairPairs) {
     assert(at(h).warmth > 0.45)
     assert(skyPalette(at(h)).sun.b < skyPalette(at(13)).sun.b)
   }
+  assert.deepEqual(pageColor(at(13)), [196, 227, 245])
+  assert.deepEqual(pageColor(at(0)), [13, 28, 55])
+  assert.notDeepEqual(pageColor(at(19)), pageColor(at(13)))
+  assert.notDeepEqual(pageColor(at(19)), pageColor(at(0)))
   for (const h of [0, 13]) assert.equal(at(h).warmth, 0)
   for (const h of [7.75, 18.5]) {
     const low = skyPalette(at(h))

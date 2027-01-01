@@ -714,7 +714,8 @@ window.panPins = (dx) => {
         ])
       }
       // The root page colour and browser theme must match the sky at dusk and day.
-      for (const hour of [19, 13]) {
+      const pageColors = []
+      for (const hour of [19, 13, 0]) {
         await page
           .locator('#hourGrid button')
           .nth(hour)
@@ -731,24 +732,38 @@ window.panPins = (dx) => {
           const theme = document.querySelector(
             'meta[name="theme-color"]',
           ).content
-          const srgb = /^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(
-            html,
-          )
-          const channels = srgb
-            ? srgb.slice(1, 4).map((v) => Math.round(parseFloat(v) * 255))
-            : /^rgb\((\d+),\s*(\d+),\s*(\d+)\)/
-                .exec(html)
-                ?.slice(1, 4)
-                .map(Number)
-          const hex = channels
-            ? '#' +
-              channels.map((v) => v.toString(16).padStart(2, '0')).join('')
-            : ''
-          return { html, body, theme, hex }
+          const rootInline = document.documentElement.style.backgroundColor
+          const bodyInline = document.body.style.backgroundColor
+          const hex = (value) => {
+            const srgb = /^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(
+              value,
+            )
+            const channels = srgb
+              ? srgb.slice(1, 4).map((v) => Math.round(parseFloat(v) * 255))
+              : /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+))?\)/
+                  .exec(value)
+                  ?.slice(1, 4)
+                  .map(Number)
+            return channels
+              ? '#' +
+                  channels.map((v) => v.toString(16).padStart(2, '0')).join('')
+              : ''
+          }
+          return {
+            html: hex(html),
+            body: hex(body),
+            theme,
+            rootInline: hex(rootInline),
+            bodyInline: hex(bodyInline),
+          }
         })
         assert.equal(colors.html, colors.body)
-        assert.equal(colors.theme, colors.hex, 'Theme colour at ' + hour)
+        assert.equal(colors.theme, colors.html, 'Theme colour at ' + hour)
+        assert.equal(colors.rootInline, colors.html, 'Root style at ' + hour)
+        assert.equal(colors.bodyInline, colors.html, 'Body style at ' + hour)
+        pageColors.push(colors.html)
       }
+      assert.equal(new Set(pageColors).size, 3, 'Page colours must adapt')
       await page.click('#speed')
       await page.click('#airNow')
       await page.waitForSelector('#gateFlight:enabled')

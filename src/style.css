@@ -112,7 +112,7 @@ canvas:active {
   cursor: grabbing;
 }
 #map {
-  position: fixed;
+  position: absolute;
   inset: 0;
 }
 [hidden] {
@@ -641,7 +641,7 @@ a {
   line-height: 1.35;
 }
 #pins {
-  position: fixed;
+  position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 1;

@@ -527,3 +527,12 @@ export function skyPalette(light) {
     shadow: 0.94 + 0.06 * warmth,
   }
 }
+
+// Match the CSS color-mix(in srgb) page background. Safari uses this flat
+// color around the page and needs an explicit change at each time of day.
+export function pageColor({ daylight, warmth }) {
+  const mix = (a, b, t) =>
+    a.map((value, index) => Math.round(value + (b[index] - value) * t))
+  const horizon = mix([0xc4, 0xe3, 0xf5], [0xff, 0xb8, 0x67], warmth)
+  return mix(horizon, [0x0d, 0x1c, 0x37], 1 - daylight)
+}
