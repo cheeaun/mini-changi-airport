@@ -521,10 +521,6 @@ export function skyPalette(light) {
       new T.Color(0xffbd77),
       0.46 * warmth,
     ),
-    horizon: mix(0xc4e3f5, 0xffb867, warmth).lerp(
-      new T.Color(0x0d1c37),
-      1 - daylight,
-    ),
     sun: mix(0xfff4dd, 0xffac49, warmth),
     ambient: 0.49 + daylight * 1.36 + 0.56 * warmth * (1 - daylight),
     intensity: 2.15 * direct,

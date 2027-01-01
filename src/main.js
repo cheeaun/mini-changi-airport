@@ -125,11 +125,35 @@ const prepared = new WeakSet()
 const warmups = []
 const initialLight = sunlight(Date.now(), bearing)
 const themeColor = document.querySelector('meta[name="theme-color"]')
-function applyThemeColor(palette) {
+function pageColor() {
+  const value = getComputedStyle(document.documentElement).backgroundColor
+  let match = /^color\(srgb\s+([\d.]+%?)\s+([\d.]+%?)\s+([\d.]+%?)/.exec(value)
+  if (match)
+    return match
+      .slice(1, 4)
+      .map((v) =>
+        Math.round(
+          (v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v)) * 255,
+        ),
+      )
+  match = /^rgba?\(\s*([\d.]+%?)[,\s]+([\d.]+%?)[,\s]+([\d.]+%?)/.exec(value)
+  if (match)
+    return match
+      .slice(1, 4)
+      .map((v) =>
+        Math.round(v.endsWith('%') ? parseFloat(v) * 2.55 : parseFloat(v)),
+      )
+  return null
+}
+function applyThemeColor() {
   if (document.documentElement.classList.contains('loading')) return
-  const color = '#' + palette.horizon.getHexString()
-  document.documentElement.style.backgroundColor = color
-  if (themeColor) themeColor.content = color
+  const color = pageColor()
+  if (themeColor && color)
+    themeColor.content =
+      '#' +
+      color
+        .map((v) => Math.min(255, Math.max(0, v)).toString(16).padStart(2, '0'))
+        .join('')
 }
 setSun(initialLight)
 sun.shadow.autoUpdate = initialLight.direct > 0
@@ -1553,7 +1577,7 @@ function render(now) {
     sun.intensity = palette.intensity
     sun.shadow.intensity = palette.shadow
     document.body.classList.toggle('dark', light.daylight < 0.5)
-    document.body.style.setProperty('--golden', light.warmth)
+    document.documentElement.style.setProperty('--golden', light.warmth)
     sunOffset.copy(light.direction).multiplyScalar(390)
     // A 20x clock crosses a simulated minute every 3 seconds. Rebuild
     // the 2048px shadow map less often so time-lapse does not cost 20
@@ -1563,7 +1587,7 @@ function render(now) {
       renderer.shadowMap.needsUpdate = true
       lastShadowMinute = minute
     }
-    document.body.style.setProperty('--night', 1 - light.daylight)
+    document.documentElement.style.setProperty('--night', 1 - light.daylight)
     const splash = document.getElementById('loading')
     const wasLoading = document.documentElement.classList.contains('loading')
     document.documentElement.classList.remove('loading')
@@ -1572,7 +1596,7 @@ function render(now) {
         splash.hidden = true
       else setTimeout(() => (splash.hidden = true), 500)
     }
-    applyThemeColor(palette)
+    applyThemeColor()
     if (hours.matches(':popover-open')) markHour()
     $('time').innerHTML =
       String(Math.floor(clock / 60)).padStart(2, '0') +

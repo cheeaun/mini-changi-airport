@@ -708,6 +708,42 @@ window.panPins = (dx) => {
           hour === 21,
         ])
       }
+      // The root page colour and browser theme must match the sky at dusk and day.
+      for (const hour of [19, 13]) {
+        await page
+          .locator('#hourGrid button')
+          .nth(hour)
+          .evaluate((b) => b.click())
+        await page.waitForFunction(
+          (h) => parseInt(document.querySelector('#time').textContent) === h,
+          hour,
+        )
+        const colors = await page.evaluate(() => {
+          const html = getComputedStyle(
+            document.documentElement,
+          ).backgroundColor
+          const body = getComputedStyle(document.body).backgroundColor
+          const theme = document.querySelector(
+            'meta[name="theme-color"]',
+          ).content
+          const srgb = /^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(
+            html,
+          )
+          const channels = srgb
+            ? srgb.slice(1, 4).map((v) => Math.round(parseFloat(v) * 255))
+            : /^rgb\((\d+),\s*(\d+),\s*(\d+)\)/
+                .exec(html)
+                ?.slice(1, 4)
+                .map(Number)
+          const hex = channels
+            ? '#' +
+              channels.map((v) => v.toString(16).padStart(2, '0')).join('')
+            : ''
+          return { html, body, theme, hex }
+        })
+        assert.equal(colors.html, colors.body)
+        assert.equal(colors.theme, colors.hex, 'Theme colour at ' + hour)
+      }
       await page.click('#speed')
       await page.click('#airNow')
       await page.waitForSelector('#gateFlight:enabled')
