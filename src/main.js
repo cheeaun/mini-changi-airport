@@ -29,6 +29,7 @@ import { renderQuality } from './quality.js'
 import { T, V, pi, cos, sin } from './kit.js'
 import { places, floorContext, landmark, bearing } from './airport.js'
 import { guide } from './guide.js'
+import { prewarmFloorTextures } from './prewarm.js'
 import { buildCampus } from './build-campus.js'
 import {
   setupExteriorDetail,
@@ -2065,4 +2066,8 @@ $('levels').addEventListener('pointerdown', loadFloors, { once: true })
 if (window.requestIdleCallback)
   requestIdleCallback(loadFloors, { timeout: 4000 })
 else setTimeout(loadFloors, 2500)
+if (quality.coarse)
+  if (window.requestIdleCallback)
+    requestIdleCallback(prewarmFloorTextures, { timeout: 5000 })
+  else setTimeout(prewarmFloorTextures, 3000)
 document.fonts?.ready.then(() => labelSizes.clear())

@@ -4,7 +4,7 @@ import plans from '../data/access.json' with { type: 'json' }
 // Repeat sizes and carpet edges are estimates.
 const swatches = new Map()
 const tau = 2 * Math.PI
-function swatch(index) {
+export function swatch(index) {
   if (swatches.has(index)) return swatches.get(index)
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 512
