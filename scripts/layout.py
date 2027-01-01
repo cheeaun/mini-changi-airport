@@ -823,8 +823,22 @@ for l, lanes in belts.items():
         poly = axis.buffer((w + 0.032) / 2, cap_style="flat")
         assert not any(g.intersects(poly) for g in lanes2), l
         lanes2.append(poly)
+
+
+def encode_slab(level, p):
+    if level == "t1.l2":
+        # The official floor map leaves thin slivers beside the drop-off
+        # road. Keep the refuge slab and remove the boundary crumbs.
+        p = s.union_all([part for part in s.get_parts(p) if part.area >= 0.5])
+    return encode(p)
+
+
 (root / "data/slabs.json").write_text(
-    json.dumps({l: encode(p) for l, p in plate.items()}, separators=(",", ":")) + "\n"
+    json.dumps(
+        {l: encode_slab(l, p) for l, p in plate.items()},
+        separators=(",", ":"),
+    )
+    + "\n"
 )
 (root / "data/layout.json").write_text(
     json.dumps(

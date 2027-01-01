@@ -494,8 +494,18 @@ const near = (a, b, label) =>
       else
         assert(
           baseEdges.length &&
-            baseEdges.every((e) => ['glass', 'balcony'].includes(e.wallStyle)),
+            baseEdges.every((e) =>
+              (deck.level === 't1.l2'
+                ? ['glass', 'balcony', 'open']
+                : ['glass', 'balcony']
+              ).includes(e.wallStyle),
+            ),
           deck.level + ' exterior floor walls have no style',
+        )
+      if (deck.level === 't1.l2')
+        assert(
+          baseEdges.some((e) => e.wallStyle === 'open'),
+          'T1 drop-off refuge has no open edge',
         )
       const guards = deck.group.getObjectByName('Balustrades and glazing')
       for (const mesh of guards?.children ?? []) {
@@ -515,6 +525,25 @@ const near = (a, b, label) =>
   // The shadow plate stays level in world space under a parent transform.
   {
     world.slice('L2')
+    // The T1 drop-off road refuge is open pavement between the two lanes.
+    // It must not have interior glass balustrades.
+    const deck = world.decks[0]
+    assert.equal(deck.level, 't1.l2')
+    const guards = deck.group.getObjectByName('Balustrades and glazing')
+    guards?.updateWorldMatrix(true, true)
+    for (const mesh of guards?.children ?? []) {
+      if (!mesh.isInstancedMesh) continue
+      for (let i = 0; i < mesh.count; i++) {
+        const matrix = new T.Matrix4()
+        mesh.getMatrixAt(i, matrix)
+        matrix.premultiply(mesh.matrixWorld)
+        const p = V().setFromMatrixPosition(matrix)
+        assert(
+          !(p.x > -16 && p.x < 7 && p.z > -71.1 && p.z < -68.4),
+          'glass wall between T1 drop-off lanes at ' + p.x + ',' + p.z,
+        )
+      }
+    }
     const root = world.field.group
     root.position.set(2, 0.5, -3)
     root.rotation.y = 0.35

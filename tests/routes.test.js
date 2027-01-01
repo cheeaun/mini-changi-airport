@@ -981,7 +981,10 @@ for (const label of cuts) {
             v = z + ((b - z) * (j + 0.5)) / count
           if (
             rail(u, v, 0.081) ||
-            (edge.kind === 'base' && edge.wallStyle === 'solid')
+            (edge.kind === 'base' && edge.wallStyle === 'solid') ||
+            (m.level === 't1.l2' &&
+              edge.kind === 'base' &&
+              edge.wallStyle === 'open')
           ) {
             perimeters++
             continue
@@ -1244,6 +1247,12 @@ for (const x of jewelCrossings) {
     })
   }
 }
+// The T1 road refuge is not part of the building facade.
+for (const [ring] of frontages.terminals[0])
+  assert(
+    !ring.every(([x, z]) => x > -16 && x < 7 && z > -71.1 && z < -69.5),
+    'T1 drop-off refuge is drawn as a glass facade',
+  )
 console.log({
   rooms,
   perimeters,

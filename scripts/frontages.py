@@ -57,7 +57,7 @@ def extend(points):
 passage = s.LineString(extend(walk)).buffer(0.22, cap_style=2, join_style=2)
 
 
-def contours(p, cut=None):
+def contours(p, cut=None, keep=None):
     building = s.Polygon(p).buffer(0)
     if cut:
         building = building.difference(cut)
@@ -69,8 +69,17 @@ def contours(p, cut=None):
             for ring in [part.exterior, *part.interiors]
         ]
         for part in s.get_parts(parts)
-        if part.area > 0.16
+        if part.area > 0.16 and (not keep or keep(part))
     ]
+
+
+# The T1 outline includes the refuge between its drop-off lanes.
+# Keep the other terminals' mapped pieces as they are.
+road_reserve = clear.buffer(0.55, join_style=2)
+
+
+def building_face(part):
+    return part.difference(road_reserve).area > 0.02
 
 
 bridges = json.loads((root / "data/bridges.json").read_text())
@@ -95,7 +104,12 @@ for index, level in enumerate(("t1.l2", "t2.l2", "t3.l2")):
     doors.append(s.unary_union(cuts))
 frontages = {
     "terminals": [
-        contours(p, doors[i] if i < 3 else None) for i, p in enumerate(terminals)
+        contours(
+            p,
+            doors[i] if i < 3 else None,
+            building_face if i == 0 else None,
+        )
+        for i, p in enumerate(terminals)
     ],
     "public": [
         [],

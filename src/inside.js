@@ -755,6 +755,7 @@ function furnish(k, s, area, accent, anim, rows) {
         k.line(0xd9e5df, vec(a, 0.17), vec(b, 0.17), 0.052, 0.34)
         return
       }
+      if (area.wallStyle === 'open') return
       if (area.wallStyle === 'glass') {
         s.glass.line(0x75bed0, vec(a, 0.169), vec(b, 0.169), 0.02, 0.32)
         k.line(0x6f8d9b, vec(a, 0.014), vec(b, 0.014), 0.036, 0.028)
@@ -2022,6 +2023,14 @@ export function interior(
         }
       return total > 0 && hit / total > 0.6
     }
+  // The T1 drop-off road leaves the pedestrian refuge as a separate base
+  // slab between the two carriageways. It is street pavement, not a room.
+  const streetRefuge = (area) =>
+    level === 't1.l2' &&
+    area.t >= -71.1 &&
+    area.b <= -68.4 &&
+    area.l >= -16 &&
+    area.r <= 7
   const edges = faces.flatMap((rings) =>
     rings.map((a, i) => {
       const kind = i ? 'void' : 'base'
@@ -2034,7 +2043,9 @@ export function interior(
               ? 'solid'
               : parkingDeck(a)
                 ? 'balcony'
-                : 'glass'
+                : streetRefuge(a)
+                  ? 'open'
+                  : 'glass'
             : undefined,
         shaftEdge: shafts.length
           ? (x, z) =>
