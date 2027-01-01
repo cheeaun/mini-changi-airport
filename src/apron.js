@@ -43,7 +43,7 @@ export const bridgeCool = lit(
   bridgeTones.coolEmission,
   bridgeTones.coolGlow,
 )
-// Add interior ceiling and wall lights plus lit end openings.
+// Add interior ceiling and wall lights plus end sill lights.
 // a and b sit on the tunnel centreline.
 export function bridgeLights(k, a, b, width, height) {
   const dx = b.x - a.x,
@@ -54,7 +54,8 @@ export function bridgeLights(k, a, b, width, height) {
     px = uz,
     pz = -ux,
     inner = Math.max(0.018, width * 0.5 - 0.032),
-    strip = Math.min(0.14, Math.max(0.04, width * 0.28))
+    strip = Math.min(0.14, Math.max(0.04, width * 0.28)),
+    sill = Math.max(0.04, width * 0.72)
   k.line(
     bridgeWarm,
     V(a.x, a.y + height * 0.5 - 0.035, a.z),
@@ -72,26 +73,81 @@ export function bridgeLights(k, a, b, width, height) {
     )
   if (len < 0.18) return
   const inset = Math.min(0.08, len * 0.12),
-    yaw = Math.atan2(dx, dz)
+    yaw = Math.atan2(dx, dz),
+    floor = -height * 0.5 + 0.01
   k.box(
     bridgeCool,
     a.x + ux * inset,
-    a.y,
+    a.y + floor,
     a.z + uz * inset,
-    Math.max(0.04, width * 0.82),
-    height * 0.78,
+    sill,
     0.016,
+    0.03,
     yaw,
   )
   k.box(
     bridgeWarm,
     b.x - ux * inset,
-    b.y,
+    b.y + floor,
     b.z - uz * inset,
-    Math.max(0.04, width * 0.78),
-    height * 0.74,
+    sill,
     0.016,
+    0.03,
     yaw,
+  )
+}
+// Pale portal frame around the tunnel perimeter. It keeps the walkway clear.
+export function bridgeFrame(
+  k,
+  p,
+  ux,
+  uz,
+  width,
+  height,
+  dx,
+  dz,
+  depth = 0.046,
+) {
+  const post = Math.min(0.038, Math.max(0.02, width * 0.15)),
+    beam = Math.min(0.046, Math.max(0.024, height * 0.075)),
+    seam = 0.012
+  for (const s of [-1, 1])
+    k.shear(
+      0xe0e9e9,
+      V(
+        p.x + ux * s * (width / 2 - post / 2),
+        p.y,
+        p.z + uz * s * (width / 2 - post / 2),
+      ),
+      ux,
+      uz,
+      post,
+      height,
+      dx,
+      dz,
+      depth,
+    )
+  k.shear(
+    0xe0e9e9,
+    V(p.x, p.y + height / 2 - beam / 2, p.z),
+    ux,
+    uz,
+    width,
+    beam,
+    dx,
+    dz,
+    depth,
+  )
+  k.shear(
+    0xe0e9e9,
+    V(p.x, p.y - height / 2 + seam / 2, p.z),
+    ux,
+    uz,
+    width,
+    seam,
+    dx,
+    dz,
+    depth,
   )
 }
 
@@ -208,7 +264,7 @@ export function bridge(k, root, tip, near = 0.56, ux, uz) {
       p = a.clone().lerp(tip, t),
       width = near + 0.048,
       along = t * length
-    k.shear(0xe0e9e9, p, ux, uz, width, 0.6, dx, dz, 0.046)
+    bridgeFrame(k, p, ux, uz, width, 0.6, dx, dz)
     if (j % 4 === 2 && along > 0.285 && along < length - 0.285)
       k.shear(0xa6b9c1, V(p.x, 1.647, p.z), ux, uz, 0.45, 0.112, dx, dz, 0.57)
   }

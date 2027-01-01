@@ -1,6 +1,6 @@
 import { aircraftFixtures } from './aircraft-fixtures.js'
 import assert from 'node:assert/strict'
-import { T, illuminateTraffic } from '../src/kit.js'
+import { T, V, illuminateTraffic } from '../src/kit.js'
 import bridgeData from '../data/bridges.json' with { type: 'json' }
 import {
   night,
@@ -18,7 +18,7 @@ import { nearTaxiway } from '../src/landscape.js'
 import map from '../data/geography.json' with { type: 'json' }
 import layout from '../data/layout.json' with { type: 'json' }
 import { airport, gateHall } from '../src/airport.js'
-import { bridgeTones } from '../src/apron.js'
+import { bridgeTones, bridgeLights, bridgeFrame } from '../src/apron.js'
 import { sheltered, canopyGlow } from '../src/pavement.js'
 import { heights } from '../src/grade.js'
 
@@ -913,6 +913,96 @@ for (const { arm } of field.traffic.stands.values()) {
     ),
     'arm cab glows at night',
   )
+}
+// Interior bridge lights and ribs must stay clear of the tunnel cross-section.
+{
+  const partBounds = (kit) =>
+    [...kit.parts].flatMap(([geo, items]) => {
+      if (!geo.boundingBox) geo.computeBoundingBox()
+      const b = geo.boundingBox,
+        base = [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z]
+      return items.map(([matrix, color]) => {
+        const e = matrix.elements,
+          dims = base.map(
+            (v, i) => v * Math.hypot(e[i * 4], e[i * 4 + 1], e[i * 4 + 2]),
+          )
+        return { dims, pos: [e[12], e[13], e[14]], color }
+      })
+    })
+  for (const [width, height] of [
+    [0.56, 0.6],
+    [0.22, 0.36],
+  ]) {
+    const lights = new Kit()
+    bridgeLights(lights, V(0, 1.2, 0), V(0, 1.2, 2), width, height)
+    const parts = partBounds(lights)
+    assert(
+      parts.some((p) => p.color.emission === bridgeTones.warmEmission),
+      'bridge warm lights',
+    )
+    assert(
+      parts.some((p) => p.color.emission === bridgeTones.coolEmission),
+      'bridge cool lights',
+    )
+    for (const { dims } of parts) {
+      assert(
+        !(dims[0] > width * 0.5 && dims[1] > height * 0.4),
+        'bridge light blocks the tunnel cross-section',
+      )
+      assert(
+        dims[1] <= 0.08 && (dims[1] <= 0.03 || dims[0] <= 0.05),
+        'bridge light is a thin ceiling, wall or floor strip',
+      )
+    }
+  }
+  const frame = new Kit()
+  bridgeFrame(frame, V(0, 1.2, 0), 1, 0, 0.6, 0.6, 0, 1)
+  const parts = partBounds(frame)
+  assert.equal(parts.length, 4, 'bridge frame has two posts and two beams')
+  for (const { dims, pos } of parts) {
+    assert(dims[2] <= 0.05, 'bridge frame depth')
+    assert(
+      !(dims[0] >= 0.15 && dims[1] >= 0.12),
+      'bridge frame blocks the tunnel cross-section',
+    )
+    if (dims[1] > 0.3) {
+      assert(dims[0] <= 0.04, 'bridge frame post is slim')
+      assert(Math.abs(pos[0]) >= 0.26, 'bridge frame post stays at the wall')
+    } else {
+      assert(dims[0] >= 0.59 && dims[1] <= 0.05, 'bridge frame beam is slim')
+    }
+  }
+  const header = parts.find((p) => p.pos[1] > 1.47),
+    seam = parts.find((p) => p.pos[1] < 0.93)
+  assert(header && header.dims[1] > 0.02, 'bridge frame ceiling beam')
+  assert(seam && seam.dims[1] <= 0.02, 'bridge frame floor seam stays low')
+  for (const connector of field.connectors) {
+    let warm = 0,
+      cool = 0
+    connector.traverse((o) => {
+      if (!o.isInstancedMesh) return
+      const hex = o.material?.emissive?.getHex()
+      if (hex !== bridgeTones.warmEmission && hex !== bridgeTones.coolEmission)
+        return
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
+      const b = o.geometry.boundingBox,
+        base = [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z]
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, gateMatrix)
+        const e = gateMatrix.elements,
+          dims = base.map(
+            (v, j) => v * Math.hypot(e[j * 4], e[j * 4 + 1], e[j * 4 + 2]),
+          )
+        assert(
+          dims[1] <= 0.08 && (dims[1] <= 0.03 || dims[0] <= 0.05),
+          'built bridge light is a thin strip',
+        )
+        if (hex === bridgeTones.warmEmission) warm++
+        else cool++
+      }
+    })
+    assert(warm > 0 && cool > 0, 'built bridge interior lights')
+  }
 }
 // The bright cyan band must project beyond the cap, or it disappears from above.
 const cylinder = (tint) => {
