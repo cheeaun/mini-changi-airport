@@ -1,12 +1,13 @@
 import PavementWorker from './pavement-worker.js?worker&inline'
-import { roadSpans } from './roads.js'
+import { roadSpans, setBakeLampMaps } from './roads.js'
 import { campus } from './campus.js'
 
 // The worker can run out of memory or fail to load. Fall back on the
 // main thread at once. A timeout only covers a worker that hangs.
 const deckTimeout = 4000
 
-export async function buildCampus(prepareShaders) {
+export async function buildCampus(prepareShaders, bakeLamps = true) {
+  setBakeLampMaps(bakeLamps)
   let worker, channel
   try {
     channel = new MessageChannel()

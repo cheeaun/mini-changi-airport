@@ -1149,6 +1149,21 @@ function streetLighting(k, viaduct, lamps, sheltered, blocked) {
   k.group.userData.streetPosts = placed
 }
 
+// Lamp maps only affect night lighting. Skip the bake during daytime
+// startup and run it when the scene first needs it.
+let bakeLampMaps = true
+export function setBakeLampMaps(value) {
+  bakeLampMaps = value
+}
+export function bakeDeferredLampMaps(root) {
+  root.traverse((mesh) => {
+    const lamps = mesh.userData.lampBake
+    if (!lamps) return
+    mesh.userData.lampBake = null
+    bakeLampMap(mesh, lamps)
+  })
+}
+
 function lampUniforms() {
   const texture = new T.DataTexture(
     new Uint8Array(1),
@@ -1393,7 +1408,11 @@ function preparePavement(meshes, lamps, result, bakeLamps) {
       geometry.setAttribute('lampPool', new T.BufferAttribute(lampPool, 1))
       geometry.computeBoundingSphere()
     }
-    if (mesh.userData.bakeLamp) bakeLampMap(mesh, bakeLamps ?? lamps[i])
+    if (mesh.userData.bakeLamp) {
+      const sourceLamps = bakeLamps ?? lamps[i]
+      if (bakeLampMaps) bakeLampMap(mesh, sourceLamps)
+      else mesh.userData.lampBake = sourceLamps
+    }
   })
 }
 

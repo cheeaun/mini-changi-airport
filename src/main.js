@@ -31,6 +31,7 @@ import { places, floorContext, landmark, bearing } from './airport.js'
 import { guide } from './guide.js'
 import { prewarmFloorTextures } from './prewarm.js'
 import { buildCampus } from './build-campus.js'
+import { bakeDeferredLampMaps } from './roads.js'
 import {
   setupExteriorDetail,
   setupStaticCulling,
@@ -152,7 +153,7 @@ function prepareShaders(...groups) {
     } else renderer.compile(samples, camera, scene)
   } catch {}
 }
-const building = buildCampus(prepareShaders)
+const building = buildCampus(prepareShaders, initialLight.night > 0)
 const world = await building
 world.setCacheLimit(quality.coarse ? 2 : Infinity)
 scene.add(world.group, sun.target)
@@ -1437,6 +1438,7 @@ function render(now) {
     lastMinute = minute
     const light = sunlight(timestamp, bearing)
     setSun(light)
+    if (light.night > 0) bakeDeferredLampMaps(world.group)
     world.field.updateShadow()
     // With no direct sunlight, the shadow map has no effect on the scene.
     sun.shadow.autoUpdate = light.direct > 0
