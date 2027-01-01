@@ -182,9 +182,18 @@ export function illuminateHall(group, garden = false) {
 // Reuse primitive geometry and lighting across the whole fleet.
 const emitters = new WeakMap(),
   finishes = new WeakMap()
-export function lit(color, emission = color) {
+export function lit(color, emission = color, glow = 1) {
   const c = new T.Color(color)
   c.emission = emission
+  c.glow = glow
+  return c
+}
+// Translucent glazed material. It uses the same night emissive system.
+export function glazed(color, emission = color, opacity = 0.4, glow = 1) {
+  const c = new T.Color(color)
+  c.emission = emission
+  c.glaze = opacity
+  c.glow = glow
   return c
 }
 export function shine(color) {
@@ -192,19 +201,29 @@ export function shine(color) {
   c.gloss = true
   return c
 }
-function glowing(g, emission) {
+function glowing(g, emission, glow = 1, opacity = null) {
   if (!emitters.has(g)) emitters.set(g, new Map())
   const variants = emitters.get(g)
-  if (!variants.has(emission)) {
+  const key = `${emission}|${glow}|${opacity ?? ''}`
+  if (!variants.has(key)) {
     const geometry = g.clone()
     geometry.name = g.name
-    variants.set(emission, geometry)
-    finishes.set(
-      geometry,
-      new Illuminated({ roughness: 0.78, emissive: emission }),
+    variants.set(key, geometry)
+    const material = new Illuminated(
+      opacity == null
+        ? { roughness: 0.78, emissive: emission }
+        : {
+            roughness: 0.26,
+            emissive: emission,
+            transparent: true,
+            opacity,
+            depthWrite: false,
+          },
     )
+    if (glow !== 1) material.glowStrength = glow
+    finishes.set(geometry, material)
   }
-  return variants.get(emission)
+  return variants.get(key)
 }
 const surface = new T.PlaneGeometry().rotateX(-Math.PI / 2)
 // Unit sheared prism. Both edges have width 1. Shear aligns the near edge
@@ -277,7 +296,8 @@ export class Kit {
     this.group = new T.Group()
   }
   matrix(g, c, m) {
-    if (c?.emission !== undefined) g = glowing(g, c.emission)
+    if (c?.emission !== undefined)
+      g = glowing(g, c.emission, c.glow ?? 1, c.glaze ?? null)
     else if (c?.gloss) g = polishedGeometry(g)
     if (!this.parts.has(g)) this.parts.set(g, [])
     this.parts.get(g).push([m, paintColor(c)])

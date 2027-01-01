@@ -40,7 +40,7 @@ export function sunlight(timestamp, bearing) {
 // Keeping the hook on the prototype preserves lighting on those copies.
 export class Illuminated extends T.MeshStandardMaterial {
   onBeforeRender() {
-    this.emissiveIntensity = night.value
+    this.emissiveIntensity = night.value * (this.glowStrength ?? 1)
   }
 }
 

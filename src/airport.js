@@ -28,7 +28,16 @@ import {
   roofRail,
   floorRail,
 } from './skytrain.js'
-import { stand, standPose, bridge, markings } from './apron.js'
+import {
+  stand,
+  standPose,
+  bridge,
+  bridgeLights,
+  bridgeGlass,
+  bridgeArmGlass,
+  bridgeTones,
+  markings,
+} from './apron.js'
 import { plaza, plant, streetTrees, nearTaxiway } from './landscape.js'
 import {
   runwayDistance,
@@ -1032,7 +1041,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
             perp = lane * cross,
             height = Math.max(0.36, perp * 1.07)
           k.shear(
-            lit(glass, 0xc4b9a6),
+            bridgeGlass,
             V(x, 0.9 + height / 2, z),
             ux,
             uz,
@@ -1073,7 +1082,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       const throat = gateThroat(p, threshold)
       if (!throat) continue
       k.shear(
-        lit(glass, 0xc4b9a6),
+        bridgeGlass,
         V(throat.x, 1.2, throat.z),
         throat.ux,
         throat.uz,
@@ -1279,11 +1288,27 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         ),
       )
       link.deck(
-        lit(glass, 0xc4b9a6),
+        bridgeGlass,
         V(jointX, bodyY, jointZ),
         V(hx, bodyY, hz),
         px,
         pz,
+        perp,
+        height,
+      )
+      link.deck(
+        bridgeTones.under,
+        V(jointX, bodyY - height / 2 - 0.012, jointZ),
+        V(hx, bodyY - height / 2 - 0.012, hz),
+        px,
+        pz,
+        perp + 0.02,
+        0.028,
+      )
+      bridgeLights(
+        link,
+        V(jointX, bodyY, jointZ),
+        V(hx, bodyY, hz),
         perp,
         height,
       )
@@ -1297,7 +1322,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         0.13,
       )
       link.cyl(
-        lit(0x365772, 0xb9af9e),
+        lit(0x365772, bridgeTones.rotundaEmission, bridgeTones.rotundaGlow),
         hx,
         0.9 + height * 0.62,
         hz,
@@ -1350,7 +1375,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
     const link = connectors[hall],
       shells = doorShells[hall]
     const glassMesh = mergeGeometry(shells.glass)
-    if (glassMesh) link.matrix(glassMesh, lit(glass, 0xc4b9a6), new T.Matrix4())
+    if (glassMesh) link.matrix(glassMesh, bridgeGlass, new T.Matrix4())
     const roofMesh = mergeGeometry(shells.roof)
     if (roofMesh) link.matrix(roofMesh, white, new T.Matrix4())
   }
@@ -1522,7 +1547,15 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
             from = V(mapItem.tip[0], 0.9 + height / 2, mapItem.tip[1]),
             to = V(oldTip.x, 0.9 + height / 2, oldTip.z),
             roofY = 0.9 + height + 0.065
-          link.line(lit(glass, 0xc4b9a6), from, to, lane, height)
+          link.line(bridgeGlass, from, to, lane, height)
+          link.line(
+            bridgeTones.under,
+            V(from.x, from.y - height / 2 - 0.012, from.z),
+            V(to.x, to.y - height / 2 - 0.012, to.z),
+            lane + 0.02,
+            0.028,
+          )
+          bridgeLights(link, from, to, lane, height)
           link.line(
             white,
             V(from.x, roofY, from.z),
@@ -1582,15 +1615,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
           ux = -ux
           uz = -uz
         }
-        link.deck(
-          lit(glass, 0xc4b9a6),
-          at(root, 1.2),
-          tip,
-          ux,
-          uz,
-          gateLane,
-          0.6,
-        )
+        link.deck(bridgeGlass, at(root, 1.2), tip, ux, uz, gateLane, 0.6)
         link.deck(
           white,
           at(root, 1.55),
@@ -1602,7 +1627,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         )
         bridge(link, root, tip, gateLane, ux, uz)
       } else if (!mapped) {
-        link.line(lit(glass, 0xc4b9a6), at(root, 1.2), tip, 0.56, 0.6)
+        link.line(bridgeGlass, at(root, 1.2), tip, 0.56, 0.6)
         link.line(
           white,
           at(root, 1.55),
@@ -1638,7 +1663,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
     if (/^[A-Z]/.test(ref)) {
       const slider = new Kit(),
         elbow = door.clone().addScaledVector(side, 0.61)
-      slider.line(lit(0x5d839a, 0xc6bda9), tip, elbow, 0.34, 0.32)
+      slider.line(bridgeArmGlass, tip, elbow, 0.34, 0.32)
       slider.line(
         white,
         tip.clone().add(V(0, 0.18, 0)),
@@ -1647,7 +1672,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         0.074,
       )
       slider.line(
-        lit(0xdce7ed, 0xb4ad92),
+        lit(0xdce7ed, bridgeTones.cabEmission, bridgeTones.cabGlow),
         elbow,
         door,
         size * 0.68,

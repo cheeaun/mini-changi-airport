@@ -18,6 +18,7 @@ import { nearTaxiway } from '../src/landscape.js'
 import map from '../data/geography.json' with { type: 'json' }
 import layout from '../data/layout.json' with { type: 'json' }
 import { airport, gateHall } from '../src/airport.js'
+import { bridgeTones } from '../src/apron.js'
 import { sheltered, canopyGlow } from '../src/pavement.js'
 import { heights } from '../src/grade.js'
 
@@ -125,7 +126,10 @@ for (const [h, strength] of [
   setSun(sunlight(Date.UTC(2026, 2, 20, h - 8), map.bearing))
   for (const f of fixtures) {
     f.material.onBeforeRender()
-    assert.equal(f.material.emissiveIntensity, strength)
+    assert.equal(
+      f.material.emissiveIntensity,
+      strength * (f.material.glowStrength ?? 1),
+    )
   }
 }
 let solarCells = 0
@@ -679,7 +683,30 @@ for (const [i, terminal] of field.connectors.entries()) {
               ) < 0.05,
           ),
     )
-    assert(emission(terminal, 0xc4b9a6) >= 1, 'mapped bridge glass walls')
+    const glazed = terminal.children.filter(
+      (o) =>
+        o.material?.transparent &&
+        o.material.emissive?.getHex() === bridgeTones.shellEmission,
+    )
+    assert(glazed.length >= 1, 'mapped bridge glazed walls')
+    assert(
+      glazed.every(
+        (o) =>
+          !o.material.depthWrite &&
+          o.material.opacity > 0.2 &&
+          o.material.opacity < 0.7 &&
+          o.material.glowStrength > 1,
+      ),
+      'mapped bridge translucent shell',
+    )
+    assert(
+      emission(terminal, bridgeTones.warmEmission) >= mapList.length,
+      'mapped bridge warm interior lights',
+    )
+    assert(
+      emission(terminal, bridgeTones.coolEmission) >= mapList.length,
+      'mapped bridge cool interior lights',
+    )
     assert(
       emission(terminal, 0xb9af9e) >= mapList.length,
       'mapped bridge rotundas',
@@ -689,7 +716,12 @@ for (const [i, terminal] of field.connectors.entries()) {
     mapBridgeCount += mapList.length
     continue
   }
-  const fixed = emission(terminal, 0xc4b9a6),
+  const fixed = emission(terminal, bridgeTones.shellEmission),
+    shell = terminal.children.filter(
+      (o) =>
+        o.material?.emissive?.getHex() === bridgeTones.shellEmission &&
+        o.material.transparent,
+    ),
     supplied = thresholds[i],
     unique = supplied.filter(
       ([x, z], j) =>
@@ -736,6 +768,25 @@ for (const [i, terminal] of field.connectors.entries()) {
   })
   assert.equal(decks.length, fixed, 'bridge decks must span')
   assert.equal(roofs.length, fixed, 'bridge roofs must span')
+  assert(
+    shell.length >= 1 &&
+      shell.every(
+        (o) =>
+          !o.material.depthWrite &&
+          o.material.opacity > 0.2 &&
+          o.material.opacity < 0.7 &&
+          o.material.glowStrength > 1,
+      ),
+    'T4 bridge translucent glazed walls',
+  )
+  assert(
+    emission(terminal, bridgeTones.warmEmission) >= fixed,
+    'T4 bridge warm interior lights',
+  )
+  assert(
+    emission(terminal, bridgeTones.coolEmission) >= fixed,
+    'T4 bridge cool interior lights',
+  )
   assert.equal(emission(terminal, 0xb9af9e), fixed)
   assert.equal(emission(terminal, 0xdfd7c2), unique.length)
   assert.equal(gateDet(roofs[0]) > 0, true)
@@ -761,8 +812,27 @@ assert(ribsChecked >= t4Bridges * 3)
 assert(skylightsChecked > 0)
 assert.equal(bridges, mapBridgeCount + t4Bridges)
 for (const { arm } of field.traffic.stands.values()) {
-  assert.equal(emission(arm, 0xc6bda9), 1)
-  assert.equal(emission(arm, 0xb4ad92), 1)
+  const armGlass = arm.children.find(
+    (o) => o.material?.emissive?.getHex() === bridgeTones.armShellEmission,
+  )
+  assert.equal(armGlass?.count, 1, 'arm glazed shell')
+  assert(
+    armGlass.material.transparent &&
+      !armGlass.material.depthWrite &&
+      armGlass.material.opacity > 0.2 &&
+      armGlass.material.opacity < 0.7 &&
+      armGlass.material.glowStrength > 1,
+    'arm shell is translucent',
+  )
+  assert.equal(emission(arm, bridgeTones.cabEmission), 1)
+  assert(
+    arm.children.some(
+      (o) =>
+        o.material?.emissive?.getHex() === bridgeTones.cabEmission &&
+        o.material.glowStrength > 1,
+    ),
+    'arm cab glows at night',
+  )
 }
 // The bright cyan band must project beyond the cap, or it disappears from above.
 const cylinder = (tint) => {
