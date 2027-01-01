@@ -287,8 +287,8 @@ try {
         if (
           outcome.startup.css[0] !== width ||
           outcome.startup.css[1] !== height ||
-          outcome.startup.buffer[0] !== Math.floor(width * 1.5) ||
-          outcome.startup.buffer[1] !== Math.floor(height * 1.5)
+          outcome.startup.buffer[0] !== Math.floor(width * 2) ||
+          outcome.startup.buffer[1] !== Math.floor(height * 2)
         )
           throw Error(engine + ' canvas size is wrong')
         if (outcome.firstLevel.clickMs > 15000)

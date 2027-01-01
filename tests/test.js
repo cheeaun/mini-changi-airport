@@ -92,7 +92,7 @@ import { airport, places, landmark } from '../src/airport.js'
   assert.equal(desktop.shadowSize, 2048)
   const phone = renderQuality({ coarse: true, devicePixelRatio: 3 })
   assert.equal(phone.antialias, false)
-  assert.equal(phone.pixelRatio, 1.5)
+  assert.equal(phone.pixelRatio, 2)
   assert.equal(phone.shadowSize, 1024)
   const lowDpr = renderQuality({ coarse: true, devicePixelRatio: 1 })
   assert.equal(lowDpr.pixelRatio, 1)

@@ -315,8 +315,8 @@ try {
       phone.height !== 844 ||
       phone.canvasWidth !== 390 ||
       phone.canvasHeight !== 844 ||
-      phone.bufferWidth !== 585 ||
-      phone.bufferHeight !== 1266 ||
+      phone.bufferWidth !== 780 ||
+      phone.bufferHeight !== 1688 ||
       phone.scrollWidth > 390
     )
       throw Error('Mobile canvas size is wrong: ' + JSON.stringify(phone))
