@@ -11,6 +11,7 @@ import {
   skyPalette,
 } from './lighting.js'
 import {
+  lockPageGestures,
   mapLabels,
   panGlide,
   placeLabels,
@@ -1021,6 +1022,7 @@ const dragSamples = []
 canvas.addEventListener('touchstart', (e) => e.preventDefault(), {
   passive: false,
 })
+lockPageGestures(document)
 canvas.oncontextmenu = (e) => e.preventDefault()
 function pan(dx, dy, immediate = true) {
   target.x -= dx * cos(yaw) + (dy * sin(yaw)) / sin(pitch)

@@ -1,6 +1,26 @@
 @import "@fontsource/lato/latin-400.css";
 @import "@fontsource/lato/latin-700.css";
 
+html,
+body,
+header,
+aside,
+footer,
+#help,
+#share,
+#walk,
+#airpanel,
+#radar,
+#pins {
+  touch-action: none;
+}
+#results,
+#levels,
+#hours,
+#links,
+dialog {
+  touch-action: pan-x pan-y;
+}
 :root {
   --panel-shadow:
     0 0 0 1px #00000012, 0 2px 5px #00000014, 0 6px 18px #00000014;

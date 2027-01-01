@@ -12,6 +12,7 @@ import {
   skyPalette,
 } from '../src/lighting.js'
 import {
+  lockPageGestures,
   mapLabels,
   panGlide,
   placeLabels,
@@ -1422,6 +1423,81 @@ for (const css of ['.pin', '.label', '.callsign']) {
   send('pointerup')
   assert(dragged && released && send('click').stopped)
   assert(!send('click', { detail: 0 }).stopped)
+}
+
+// A second touch on a control must not pinch the page or trigger the control.
+{
+  const listeners = {}
+  const root = {
+    addEventListener(type, fn) {
+      listeners[type] = fn
+    },
+    removeEventListener(type) {
+      delete listeners[type]
+    },
+  }
+  lockPageGestures(root)
+  const send = (type, props = {}) => {
+    const event = {
+      touches: [],
+      preventDefault() {
+        this.prevented = true
+      },
+      stopPropagation() {
+        this.stopped = true
+      },
+      ...props,
+    }
+    listeners[type](event)
+    return event
+  }
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend'])
+    assert(send(type).prevented)
+  send('touchstart', { touches: undefined })
+  assert(!listeners.touchmove)
+  const down = (pointerId, pointerType = 'touch') =>
+    send('pointerdown', { pointerId, pointerType })
+  assert(!down(1).prevented)
+  assert(!listeners.touchmove)
+  assert(!send('click').prevented)
+  assert(down(2).prevented)
+  assert(listeners.touchmove)
+  assert(!send('touchmove', { touches: [{}] }).prevented)
+  assert(send('touchmove', { touches: [{}, {}] }).prevented)
+  const blocked = send('click')
+  assert(blocked.prevented && blocked.stopped)
+  send('pointerup', { pointerId: 1 })
+  assert(listeners.touchmove)
+  send('pointerup', { pointerId: 2 })
+  assert(!listeners.touchmove)
+  assert(send('click').prevented)
+  down(3)
+  assert(!send('click').prevented)
+  down(4)
+  assert(send('click').prevented)
+  send('pointercancel', { pointerId: 3 })
+  send('pointercancel', { pointerId: 4 })
+  send('keydown')
+  assert(!send('click').prevented)
+  down(5)
+  down(6)
+  send('keydown')
+  assert(!send('click').prevented)
+  send('pointerup', { pointerId: 5 })
+  send('pointerup', { pointerId: 6 })
+  down(7)
+  down(8)
+  send('pointerdown', { pointerId: 9, pointerType: 'mouse' })
+  assert(!send('click').prevented)
+  send('touchstart', { touches: [{}, {}] })
+  assert(listeners.touchmove)
+  send('touchend', { touches: [{}] })
+  assert(listeners.touchmove)
+  send('touchend')
+  assert(!listeners.touchmove)
+  assert(send('click').prevented)
+  send('pointerdown', { pointerId: 10, pointerType: 'mouse' })
+  assert(!send('click').prevented)
 }
 
 const testPlane = jet(0x428f91, false, true)

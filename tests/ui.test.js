@@ -222,6 +222,76 @@ window.panPins = (dx) => {
         getComputedStyle(canvas).userSelect !== 'none'
       )
         throw Error('A long touch can start selection on the map')
+      if (
+        getComputedStyle(document.documentElement).touchAction !== 'none' ||
+        getComputedStyle(document.body).touchAction !== 'none'
+      )
+        throw Error('The page can pinch zoom under the map')
+      if (
+        getComputedStyle(document.getElementById('query')).touchAction ===
+        'none'
+      )
+        throw Error('The search input blocks touch gestures')
+      for (const selector of [
+        '#results',
+        '#levels',
+        '#hours',
+        '#links',
+        '#guide',
+      ])
+        if (
+          getComputedStyle(document.querySelector(selector)).touchAction !==
+          'pan-x pan-y'
+        )
+          throw Error(selector + ' blocks scrolling')
+      const gesture = new Event('gesturestart', { cancelable: true })
+      if (document.dispatchEvent(gesture))
+        throw Error('Safari page pinch is not blocked')
+      const control = document.createElement('button')
+      let clicks = 0
+      control.onclick = () => clicks++
+      document.body.append(control)
+      const down = (pointerId) =>
+        control.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId,
+            pointerType: 'touch',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      down(11)
+      down(12)
+      const move = new Event('touchmove', { cancelable: true })
+      move.touches = [{}, {}]
+      if (document.dispatchEvent(move))
+        throw Error('A two-finger touch can move the page')
+      control.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      )
+      if (clicks) throw Error('A control click ran during a two-finger gesture')
+      for (const pointerId of [11, 12])
+        control.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId,
+            pointerType: 'touch',
+            bubbles: true,
+          }),
+        )
+      down(13)
+      control.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      )
+      if (clicks !== 1)
+        throw Error('A single touch stopped working after a two-finger gesture')
+      control.dispatchEvent(
+        new PointerEvent('pointerup', {
+          pointerId: 13,
+          pointerType: 'touch',
+          bubbles: true,
+        }),
+      )
+      control.remove()
       const wheel = (deltaY, deltaMode = 0) =>
         canvas.dispatchEvent(
           new WheelEvent('wheel', {

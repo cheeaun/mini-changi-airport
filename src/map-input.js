@@ -78,6 +78,111 @@ export function touchPitch() {
   }
 }
 
+// Safari can start a page pinch when one finger touches a control. Block the
+// page gesture and ignore taps made during a multi-touch gesture.
+export function lockPageGestures(root) {
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend'])
+    root.addEventListener(type, (e) => e.preventDefault(), { passive: false })
+  const preventMove = (e) => {
+    if (e.touches?.length > 1) e.preventDefault()
+  }
+  let moveLocked = false
+  const lockMove = () => {
+    if (moveLocked) return
+    moveLocked = true
+    root.addEventListener('touchmove', preventMove, { passive: false })
+  }
+  const unlockMove = () => {
+    if (!moveLocked) return
+    moveLocked = false
+    root.removeEventListener('touchmove', preventMove)
+  }
+  const touches = new Set()
+  let blockTap = false,
+    timer = 0
+  const resetTap = () => {
+    blockTap = false
+    clearTimeout(timer)
+    timer = 0
+  }
+  const releaseAll = () => {
+    touches.clear()
+    unlockMove()
+    if (blockTap && !timer) timer = setTimeout(resetTap, 400)
+  }
+  root.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.pointerType !== 'touch') {
+        resetTap()
+        return
+      }
+      touches.add(e.pointerId)
+      if (touches.size === 1) {
+        resetTap()
+        return
+      }
+      lockMove()
+      blockTap = true
+      clearTimeout(timer)
+      timer = 0
+      e.preventDefault()
+    },
+    true,
+  )
+  for (const type of ['pointerup', 'pointercancel'])
+    root.addEventListener(
+      type,
+      (e) => {
+        if (touches.delete(e.pointerId) && !touches.size) releaseAll()
+      },
+      true,
+    )
+  root.addEventListener(
+    'touchstart',
+    (e) => {
+      const count = e.touches?.length
+      if (count === undefined) return
+      if (count <= 1) {
+        resetTap()
+        return
+      }
+      lockMove()
+      blockTap = true
+      clearTimeout(timer)
+      timer = 0
+    },
+    { capture: true, passive: true },
+  )
+  for (const type of ['touchend', 'touchcancel'])
+    root.addEventListener(
+      type,
+      (e) => {
+        const count = e.touches?.length
+        if (count === undefined || count) return
+        touches.clear()
+        unlockMove()
+        if (blockTap && !timer) timer = setTimeout(resetTap, 400)
+      },
+      { capture: true, passive: true },
+    )
+  root.addEventListener('keydown', resetTap, true)
+  root.defaultView?.addEventListener('blur', () => {
+    touches.clear()
+    unlockMove()
+    resetTap()
+  })
+  root.addEventListener(
+    'click',
+    (e) => {
+      if (!blockTap) return
+      e.preventDefault()
+      e.stopPropagation()
+    },
+    true,
+  )
+}
+
 export function mapLabels(root, canvas, dragged, release) {
   const label = (e) => e.target.closest('.pin,.label,.callsign')
   const taps = new Set()
