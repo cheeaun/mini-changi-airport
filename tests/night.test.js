@@ -155,13 +155,19 @@ for (const [h, strength] of [
 }
 let solarCells = 0
 const glossUsed = new Set()
+const cellColors = new Set()
 root.traverse((o) => {
   if (o.isInstancedMesh && glossMaterials.has(o.material)) {
     solarCells += o.count
     glossUsed.add(o.material)
+    for (let i = 0; i < o.count; i++)
+      cellColors.add(
+        new T.Color().fromBufferAttribute(o.instanceColor, i).getHex(),
+      )
   }
 })
 assert(solarCells > 150, 'solar cells use a glossy finish')
+assert.deepEqual([...cellColors], [0x385373], 'solar cells share one colour')
 assert(glossUsed.size > 0)
 for (const material of glossUsed)
   assert(material.envMap && material.roughness < 0.3 && material.metalness > 0)

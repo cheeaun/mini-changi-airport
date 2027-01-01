@@ -34,6 +34,7 @@ function cooling(k, x, y, z, s) {
   }
 }
 export function solar(k, i) {
+  const cell = shine(0x385373)
   for (const [j, [x, z, w, d, a]] of data.solar[i].entries()) {
     const bay = new Kit()
     if (j % 9 === 3) {
@@ -42,15 +43,7 @@ export function solar(k, i) {
       bay.box(0x92aab4, 0, 0.06, 0.84, w, 0.12, 0.08)
     } else {
       bay.box(0xb6c9cb, 0, 0.036, 0, w, 0.07, d)
-      bay.box(
-        shine(j % 7 === 0 ? 0x65abc7 : j % 3 === 0 ? 0x385373 : 0x455e7c),
-        0,
-        0.078,
-        0,
-        w - 0.075,
-        0.048,
-        d - 0.08,
-      )
+      bay.box(cell, 0, 0.078, 0, w - 0.075, 0.048, d - 0.08)
       let n = Math.ceil(w / 0.39)
       for (let b = 1; b < n; b++)
         bay.box(0x899fad, (b / n - 0.5) * w, 0.11, 0, 0.017, 0.015, d)
