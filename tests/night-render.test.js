@@ -603,13 +603,33 @@ window.panPins = (dx) => {
   assert.equal(startup.loadingVisibility, 'visible')
   assert.match(startup.loadingText, /Loading/)
   await page.waitForSelector('html:not(.loading)')
+  await page.waitForFunction(() => {
+    const loading = getComputedStyle(document.querySelector('#loading'))
+    const fade = getComputedStyle(document.body, '::after')
+    return (
+      loading.display === 'none' &&
+      loading.visibility === 'hidden' &&
+      loading.opacity === '0' &&
+      fade.visibility === 'hidden' &&
+      fade.opacity === '0'
+    )
+  })
   const loadedTheme = await page.evaluate(() => ({
     loading: getComputedStyle(document.querySelector('#loading')).display,
+    loadingVisibility: getComputedStyle(document.querySelector('#loading'))
+      .visibility,
+    loadingOpacity: getComputedStyle(document.querySelector('#loading')).opacity,
+    fadeOpacity: getComputedStyle(document.body, '::after').opacity,
+    mapAnimation: getComputedStyle(document.querySelector('#map')).animationName,
     theme: document.querySelector('meta[name="theme-color"]')?.content,
     body: getComputedStyle(document.body).backgroundColor,
     html: getComputedStyle(document.documentElement).backgroundColor,
   }))
   assert.equal(loadedTheme.loading, 'none')
+  assert.equal(loadedTheme.loadingVisibility, 'hidden')
+  assert.equal(loadedTheme.loadingOpacity, '0')
+  assert.equal(loadedTheme.fadeOpacity, '0')
+  assert.equal(loadedTheme.mapAnimation, 'page-zoom')
   assert.match(loadedTheme.theme, /^#[0-9a-f]{6}$/i)
   assert.notEqual(loadedTheme.body, 'rgba(0, 0, 0, 0)')
   assert.notEqual(loadedTheme.html, 'rgba(0, 0, 0, 0)')

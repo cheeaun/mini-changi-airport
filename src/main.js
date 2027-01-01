@@ -1454,7 +1454,14 @@ function render(now) {
       lastShadowMinute = minute
     }
     document.body.style.setProperty('--night', 1 - light.daylight)
+    const splash = document.getElementById('loading')
+    const wasLoading = document.documentElement.classList.contains('loading')
     document.documentElement.classList.remove('loading')
+    if (wasLoading && splash) {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches)
+        splash.hidden = true
+      else setTimeout(() => (splash.hidden = true), 500)
+    }
     applyThemeColor(palette)
     if (hours.matches(':popover-open')) markHour()
     $('time').innerHTML =
