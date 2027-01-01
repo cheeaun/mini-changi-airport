@@ -508,9 +508,6 @@ a {
   box-shadow: 0 1px 3px #24476544;
   pointer-events: none;
 }
-.label {
-  touch-action: manipulation;
-}
 @media (max-width: 430px) {
   #walk {
     max-width: 96vw;

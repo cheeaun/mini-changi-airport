@@ -78,25 +78,15 @@ export function touchPitch() {
   }
 }
 
-// Safari can start a page pinch when one finger touches a control. Block the
-// page gesture and ignore taps made during a multi-touch gesture.
+// Safari can start a page pinch when one finger touches a control. Keep the
+// non-passive listeners attached. WebKit ignores ones added during a gesture.
+// Ignore taps made during a multi-touch gesture.
 export function lockPageGestures(root) {
   for (const type of ['gesturestart', 'gesturechange', 'gestureend'])
-    root.addEventListener(type, (e) => e.preventDefault(), { passive: false })
-  const preventMove = (e) => {
-    if (e.touches?.length > 1) e.preventDefault()
-  }
-  let moveLocked = false
-  const lockMove = () => {
-    if (moveLocked) return
-    moveLocked = true
-    root.addEventListener('touchmove', preventMove, { passive: false })
-  }
-  const unlockMove = () => {
-    if (!moveLocked) return
-    moveLocked = false
-    root.removeEventListener('touchmove', preventMove)
-  }
+    root.addEventListener(type, (e) => e.preventDefault(), {
+      capture: true,
+      passive: false,
+    })
   const touches = new Set()
   let blockTap = false,
     timer = 0
@@ -105,11 +95,43 @@ export function lockPageGestures(root) {
     clearTimeout(timer)
     timer = 0
   }
-  const releaseAll = () => {
-    touches.clear()
-    unlockMove()
-    if (blockTap && !timer) timer = setTimeout(resetTap, 400)
+  const block = () => {
+    blockTap = true
+    clearTimeout(timer)
+    timer = 0
   }
+  root.addEventListener(
+    'touchstart',
+    (e) => {
+      const count = e.touches?.length
+      if (count === undefined) return
+      if (count <= 1) {
+        resetTap()
+        return
+      }
+      block()
+      e.preventDefault()
+    },
+    { capture: true, passive: false },
+  )
+  root.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches?.length > 1) e.preventDefault()
+    },
+    { capture: true, passive: false },
+  )
+  for (const type of ['touchend', 'touchcancel'])
+    root.addEventListener(
+      type,
+      (e) => {
+        const count = e.touches?.length
+        if (count === undefined || count) return
+        touches.clear()
+        if (blockTap && !timer) timer = setTimeout(resetTap, 400)
+      },
+      { capture: true, passive: true },
+    )
   root.addEventListener(
     'pointerdown',
     (e) => {
@@ -122,10 +144,7 @@ export function lockPageGestures(root) {
         resetTap()
         return
       }
-      lockMove()
-      blockTap = true
-      clearTimeout(timer)
-      timer = 0
+      block()
       e.preventDefault()
     },
     true,
@@ -134,42 +153,14 @@ export function lockPageGestures(root) {
     root.addEventListener(
       type,
       (e) => {
-        if (touches.delete(e.pointerId) && !touches.size) releaseAll()
+        if (touches.delete(e.pointerId) && !touches.size)
+          if (blockTap && !timer) timer = setTimeout(resetTap, 400)
       },
       true,
-    )
-  root.addEventListener(
-    'touchstart',
-    (e) => {
-      const count = e.touches?.length
-      if (count === undefined) return
-      if (count <= 1) {
-        resetTap()
-        return
-      }
-      lockMove()
-      blockTap = true
-      clearTimeout(timer)
-      timer = 0
-    },
-    { capture: true, passive: true },
-  )
-  for (const type of ['touchend', 'touchcancel'])
-    root.addEventListener(
-      type,
-      (e) => {
-        const count = e.touches?.length
-        if (count === undefined || count) return
-        touches.clear()
-        unlockMove()
-        if (blockTap && !timer) timer = setTimeout(resetTap, 400)
-      },
-      { capture: true, passive: true },
     )
   root.addEventListener('keydown', resetTap, true)
   root.defaultView?.addEventListener('blur', () => {
     touches.clear()
-    unlockMove()
     resetTap()
   })
   root.addEventListener(
