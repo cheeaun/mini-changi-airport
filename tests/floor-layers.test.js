@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { bridgeRise, interior, levels } from '../src/inside.js'
 import { floorFinish } from '../src/carpet.js'
 import { XRAY_SLAB_HEIGHT } from '../src/xray.js'
+import map from '../data/geography.json' with { type: 'json' }
 
 const finishHeight = (level) => (level.endsWith('.l1') ? 0.009 : 0)
 const FLOOR_CEILING = 0.03 // The lowest raised floor feature is a shop platform at 0.032.
@@ -240,6 +241,33 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
   const strip = runway.find((o) => o.geometry.type === 'BoxGeometry')
   assert(paint && units(paint) <= -64, 'runway paint depth bias')
   assert(units(paint) < units(strip), 'runway paint above strip')
+  // The paint must move with the lights at the displaced threshold.
+  const T = await import('three')
+  const keys = []
+  for (const mesh of fieldObj.ground.children) {
+    if (!mesh.isInstancedMesh || mesh.geometry.type !== 'PlaneGeometry')
+      continue
+    const m = new T.Matrix4()
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m)
+      const e = m.elements
+      if (
+        Math.abs(e[13] - 0.213) < 0.0001 &&
+        Math.abs(e[0] - 0.25) < 0.0001 &&
+        Math.abs(e[10] - 6) < 0.0001
+      )
+        keys.push([e[12], e[14]])
+    }
+  }
+  for (const [[x, z], [u, v]] of map.runways) {
+    const cluster = keys.filter(([a]) => Math.abs(a - x) < 3)
+    assert.equal(cluster.length, 24)
+    for (const threshold of [z + 4 + (x < 0 ? 74 : 0), v - 4])
+      assert.equal(
+        cluster.filter(([, b]) => Math.abs(b - threshold) < 0.01).length,
+        12,
+      )
+  }
   let painted = 0
   const ground = named('Stand paint')
   assert(ground, 'Stand paint missing')
@@ -262,7 +290,6 @@ assert.equal(levelsChecked, 29, 'checked every mapped floor')
   // either sit far enough above the lower layer or carry a stronger
   // negative polygon offset than it.
   const triangles = []
-  const T = await import('three')
   const color = new T.Color()
   function collect(mesh, matrix, instanceColor) {
     const pos = mesh.geometry.attributes.position

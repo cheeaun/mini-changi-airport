@@ -71,7 +71,7 @@ function icon(key) {
   )
 }
 document
-  .querySelectorAll('i')
+  .querySelectorAll('i[data-icon]')
   .forEach((e) => (e.innerHTML = icon(e.dataset.icon)))
 const quality = renderQuality({
   coarse: matchMedia('(pointer: coarse)').matches,

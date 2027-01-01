@@ -102,31 +102,6 @@ for (const [[x, z], [u, v]] of map.runways) {
     }
   }
 }
-// The paint must move with the lights at the displaced threshold.
-const keys = []
-for (const mesh of field.ground.children) {
-  if (!mesh.isInstancedMesh || mesh.geometry.type !== 'PlaneGeometry') continue
-  const m = new T.Matrix4()
-  for (let i = 0; i < mesh.count; i++) {
-    mesh.getMatrixAt(i, m)
-    const e = m.elements
-    if (
-      Math.abs(e[13] - 0.213) < 0.0001 &&
-      Math.abs(e[0] - 0.25) < 0.0001 &&
-      Math.abs(e[10] - 6) < 0.0001
-    )
-      keys.push([e[12], e[14]])
-  }
-}
-for (const [[x, z], [u, v]] of map.runways) {
-  const cluster = keys.filter(([a]) => Math.abs(a - x) < 3)
-  assert.equal(cluster.length, 24)
-  for (const threshold of [z + 4 + (x < 0 ? 74 : 0), v - 4])
-    assert.equal(
-      cluster.filter(([, b]) => Math.abs(b - threshold) < 0.01).length,
-      12,
-    )
-}
 const taxi = named('Airfield lighting').geometry.attributes
 let blue = 0
 for (let i = 0; i < taxi.position.count; i++) {

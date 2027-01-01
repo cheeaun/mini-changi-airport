@@ -20,5 +20,5 @@
 - Run `npm run test:interactions` after each change. The test fails when frame pacing or cached floor response slows down. Use `--report` only to measure a known regression.
 - Run each script that you change. Use a temporary copy if the script replaces data.
 - For map changes, run `npm run test:map` and `npm run map -- verify`. Report deferred changes.
-- For visual changes, run `npm run test:night:render`. Inspect the app at phone and desktop widths. Check the controls that you changed.
+- For visual changes, run `npm run test:browser`. Inspect the app at phone and desktop widths. Check the controls that you changed.
 - Report failed or skipped checks. State whether you tested live data.
