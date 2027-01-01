@@ -194,6 +194,10 @@ for (let [i, [name, x, y, z]] of places.entries())
   )
 const firstField = airport(aircraftFixtures)
 check(firstField)
+const kerbGroups = firstField.group.getObjectsByProperty('name', 'Kerb portico')
+assert(kerbGroups.length > 0)
+for (const group of kerbGroups)
+  assert.equal(group.userData.viewDynamic, true, 'kerb portico stays dynamic')
 
 for (const [p, links] of stairPairs) {
   const floors = levels[p.index]
@@ -337,6 +341,7 @@ assert(
 assert.equal(levels.flat().length, 29)
 assert(directory.length > 2000)
 let carousels = 0
+let kineticChecked = false
 let boarding = 0,
   connections = 0,
   transfers = 0
@@ -345,6 +350,23 @@ for (let [i, deck] of levels.entries()) {
   const models = deck.map((level) => interior(i, level))
   for (let model of models) {
     check(model)
+    if (!kineticChecked)
+      model.group.traverse((o) => {
+        if (kineticChecked || o.material?.name !== 'Kinetic Rain') return
+        const shader = {
+          uniforms: {},
+          vertexShader: T.ShaderLib.standard.vertexShader,
+          fragmentShader: T.ShaderLib.standard.fragmentShader,
+        }
+        o.material.onBeforeCompile(shader)
+        model.update(3.25, 500)
+        assert.equal(shader.uniforms.kineticTime.value, 3.25)
+        assert.match(
+          shader.vertexShader,
+          /#define instanceMatrix animatedMatrix/,
+        )
+        kineticChecked = true
+      })
     if (model.level.endsWith('.l1')) {
       // The tile finish must clear asphalt and white edge paint, even
       // where the simplified service road overlaps the T2 pier.
@@ -372,9 +394,22 @@ for (let [i, deck] of levels.entries()) {
     }
     model.group.traverse((o) => {
       if (o.name !== 'Baggage carousel') return
+      const time = o.userData.shaderTime
+      assert(time)
       const before = o.instanceMatrix.array.slice()
       model.update(7 + carousels, 500)
-      assert(o.instanceMatrix.array.some((v, i) => v !== before[i]))
+      assert.equal(time.value, 7 + carousels)
+      assert(o.instanceMatrix.array.every((v, i) => v === before[i]))
+      if (!carousels) {
+        const shader = {
+          uniforms: {},
+          vertexShader: T.ShaderLib.standard.vertexShader,
+          fragmentShader: T.ShaderLib.standard.fragmentShader,
+        }
+        o.material.onBeforeCompile(shader)
+        assert.equal(shader.uniforms.carouselTime, time)
+        assert.match(shader.vertexShader, /gl_InstanceID/)
+      }
       carousels++
     })
     assert(model.bases.length, model.level)
@@ -422,6 +457,7 @@ for (let [i, deck] of levels.entries()) {
   console.log(places[i][0], deck.length, 'levels verified')
 }
 assert.equal(carousels, 33)
+assert(kineticChecked)
 assert.equal(boarding, 129)
 console.log(
   boarding,
@@ -433,6 +469,7 @@ console.log(
 )
 const hotel = interior(5)
 check(hotel)
+assert.equal(hotel.player.userData.viewDynamic, true)
 assert(hotel.spawn(V(13, 0, 4)))
 for (let i = 0; i < 1460; i++) hotel.move(V(0, 0, -1), 1 / 60)
 assert(hotel.player.position.y >= 5)
@@ -562,21 +599,22 @@ for (let label of cuts) {
           assert(mechanism.group.visible && world.visibleBanks.has(mechanism))
           const travel = mechanism.belt - (world.ride?.ticket.start ?? Infinity)
           if (travel > 0.08 && travel < mechanism.run - 0.08) {
-            // Read the actual instance buffer. The upper surface of a
+            // Read the shader tread formula. The upper surface of a
             // dark tread in the correct lane must coincide with the feet.
             const local = mechanism.group.worldToLocal(
               world.avatar.position.clone(),
             )
-            const m = mechanism.treads.instanceMatrix.array
+            const count = mechanism.treads.count
             let contact = false
             for (
-              let i = r.up ? 0 : m.length / 2;
-              i < (r.up ? m.length / 2 : m.length);
-              i += 32
+              let i = r.up ? 0 : count / 2;
+              i < (r.up ? count / 2 : count);
+              i += 2
             ) {
-              if (Math.abs(m[i + 14] - local.z) < 1e-5) {
-                assert(Math.abs(m[i + 12] - local.x) < 1e-5)
-                assert(Math.abs(m[i + 13] + m[i + 5] * 0.5 - local.y) < 1e-5)
+              const pose = mechanism.treadAt(mechanism.belt, i)
+              if (Math.abs(pose.z - local.z) < 1e-5) {
+                assert(Math.abs(pose.x - local.x) < 1e-5)
+                assert(Math.abs(pose.y + pose.sy * 0.5 - local.y) < 1e-5)
                 contact = true
               }
             }
@@ -859,14 +897,22 @@ world.stop()
 world.slice('L2')
 const idle = [...world.visibleBanks][0]
 idle.update(0.012)
-const buffer = idle.treads.instanceMatrix.array
-const up = buffer[32 * 3 + 14],
-  down = buffer[buffer.length / 2 + 32 * 3 + 14]
+const beltTime = idle.treads.userData.shaderTime
+assert(beltTime)
+const beltStart = beltTime.value
+const treadCount = idle.treads.count
+const up = idle.treadAt(beltStart, 6).z,
+  down = idle.treadAt(beltStart, treadCount / 2 + 6).z
 world.update(1, 520, 0.016)
-assert(Math.abs(buffer[32 * 3 + 14] - up - idle.speed * 0.016) < 1e-6)
+assert(Math.abs(beltTime.value - beltStart - idle.speed * 0.016) < 1e-6)
+assert(
+  Math.abs(idle.treadAt(beltTime.value, 6).z - up - idle.speed * 0.016) < 1e-6,
+)
 assert(
   Math.abs(
-    buffer[buffer.length / 2 + 32 * 3 + 14] - down + idle.speed * 0.016,
+    idle.treadAt(beltTime.value, treadCount / 2 + 6).z -
+      down +
+      idle.speed * 0.016,
   ) < 1e-6,
 )
 console.log(

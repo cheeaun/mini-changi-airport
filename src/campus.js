@@ -908,12 +908,15 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
       for (const b of visibleBanks) {
         b.riding.value = b === ride?.bank
         if (b === ride?.bank || span > 85 || !dt) continue
+        if (b.group.userData.viewVisible === false) continue
         if (focus && distance(focus, b.group.position) > span * 2 + b.run)
           continue
         b.update(b.belt + b.speed * dt * speed)
       }
-      field.update(t, m, ride, seconds)
-      for (const d of decks) d?.update(t, m, dt)
+      if (field.group.userData.viewVisible !== false)
+        field.update(t, m, ride, seconds)
+      for (const d of decks)
+        if (d && d.group.userData.viewVisible !== false) d.update(t, m, dt)
     },
   }
 }

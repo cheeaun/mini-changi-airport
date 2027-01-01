@@ -93,3 +93,132 @@ export function updateExteriorDetail(state, hidden) {
     for (const { object, mask } of meshes)
       object.layers.mask = hidden ? 0 : mask
 }
+
+// Cull whole groups against the camera frustum. Cached local bounds follow
+// group transforms, and visibility changes apply only during one draw call.
+// Offscreen groups stop both draw work and matrix updates.
+export function viewCulling(padding = 2) {
+  const entries = new Map()
+  const frustum = new T.Frustum()
+  const projection = new T.Matrix4()
+  const inverse = new T.Matrix4()
+  const worldBox = new T.Box3()
+  const box = new T.Box3()
+  const noop = () => {}
+  let lastSignature = '',
+    version = 0
+  function track(object, fixed = false) {
+    if (!object || entries.has(object) || object.userData?.noViewCull)
+      return false
+    object.updateWorldMatrix(true, false)
+    box.setFromObject(object)
+    if (box.isEmpty()) return false
+    if (fixed) {
+      const bounds = box.clone().expandByScalar(padding)
+      entries.set(object, { object, bounds, fixed: true, inView: true })
+      object.userData.viewVisible = true
+      version++
+      return true
+    }
+    if (Math.abs(object.matrixWorld.determinant()) < 1e-12) return false
+    inverse.copy(object.matrixWorld).invert()
+    const localBox = box.clone().applyMatrix4(inverse).expandByScalar(padding)
+    entries.set(object, { object, localBox, fixed: false, inView: true })
+    object.userData.viewVisible = true
+    version++
+    return true
+  }
+  function update(camera, revision) {
+    camera.updateMatrixWorld()
+    projection.multiplyMatrices(
+      camera.projectionMatrix,
+      camera.matrixWorldInverse,
+    )
+    if (revision !== undefined) {
+      const signature =
+        projection.elements.join(',') + '|' + revision + '|' + version
+      if (signature === lastSignature) return
+      lastSignature = signature
+    }
+    frustum.setFromProjectionMatrix(projection)
+    for (const entry of entries.values()) {
+      const { object, localBox, bounds, fixed } = entry
+      if (fixed) worldBox.copy(bounds)
+      else {
+        object.updateWorldMatrix(true, false)
+        worldBox.copy(localBox).applyMatrix4(object.matrixWorld)
+      }
+      const inView = frustum.intersectsBox(worldBox)
+      entry.inView = inView
+      object.userData.viewVisible = inView
+    }
+  }
+  function prune(root) {
+    for (const [object, entry] of entries) {
+      let parent = object
+      while (parent && parent !== root) parent = parent.parent
+      if (!parent) {
+        entries.delete(object)
+        version++
+        entry.object.userData.viewVisible = true
+      }
+    }
+  }
+  function apply() {
+    const saved = []
+    for (const entry of entries.values()) {
+      const { object, inView } = entry
+      if (inView) continue
+      saved.push([
+        object,
+        object.visible,
+        Object.hasOwn(object, 'updateMatrixWorld'),
+        object.updateMatrixWorld,
+      ])
+      object.visible = false
+      object.updateMatrixWorld = noop
+    }
+    return () => {
+      for (let i = saved.length - 1; i >= 0; i--) {
+        const [object, visible, own, updateMatrixWorld] = saved[i]
+        object.visible = visible
+        if (own) object.updateMatrixWorld = updateMatrixWorld
+        else delete object.updateMatrixWorld
+      }
+    }
+  }
+  function render(renderer, scene, camera) {
+    const restore = apply()
+    try {
+      renderer.render(scene, camera)
+    } finally {
+      restore()
+    }
+  }
+  return {
+    track,
+    update,
+    prune,
+    apply,
+    render,
+    inView(object) {
+      return entries.get(object)?.inView ?? true
+    },
+    has(object) {
+      return entries.has(object)
+    },
+  }
+}
+export function staticViewGroup(object) {
+  if (!object || object.userData?.noViewCull) return false
+  let moving = false
+  object.traverse((child) => {
+    if (child.userData?.dynamic || child.userData?.viewDynamic) moving = true
+    else if (
+      child.isInstancedMesh &&
+      child.instanceMatrix?.usage === T.DynamicDrawUsage
+    )
+      moving = true
+  })
+  return !moving
+}

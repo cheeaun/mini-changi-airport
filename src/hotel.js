@@ -248,6 +248,7 @@ export function hotel() {
   sign('Lobby ↓', ink, -19.78, 2.53, -5.08, 2, 0.36)
   block(-19.78, -5.97, 2.7, 1.51)
   let player = traveller(coral)
+  player.userData.viewDynamic = true
   player.visible = false
   let group = new T.Group()
   group.add(k.group, player)

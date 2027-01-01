@@ -107,6 +107,7 @@ function rider(color, skin) {
   illuminateTraffic(model)
   model.name = 'Cyclist'
   model.userData.exteriorDetail = true
+  model.userData.noViewCull = true
   return {
     model,
     move(distance) {

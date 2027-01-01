@@ -41,6 +41,7 @@ export function walkways(k, level, anim, offset) {
     for (const s of [-1, 1])
       arrow.stroke(0xeaffe9, [s * 0.052, 0, -0.033], [0, 0, 0.022], 0.017)
     const mover = arrow.finish(false)
+    mover.userData.viewDynamic = true
     k.group.add(mover)
     mover.rotation.y = yaw
     anim.push((t) => {
@@ -257,6 +258,7 @@ export function publicBays(parent, level, labels, anim) {
     }
   }
   const bus = publicBus()
+  bus.userData.viewDynamic = true
   k.group.add(bus)
   const stopAt = bays[0] * side,
     run = length / 0.48

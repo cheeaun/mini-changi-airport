@@ -274,6 +274,7 @@ function populate(p, roof, anim) {
     car.box(white, 0, 0.2, 0, 0.095, 0.039, 0.051)
     const cab = car.finish(false)
     cab.name = 'Pickup taxi'
+    cab.userData.viewDynamic = true
     k.group.add(cab)
     const halt = doors[1],
       start = w / 2,
@@ -302,6 +303,8 @@ function populate(p, roof, anim) {
     }
   g.rotation.y = a
   g.position.set(x, 0, z)
+  g.name = 'Kerb portico'
+  g.userData.viewDynamic = true
   return g
 }
 export function kerbs(root, anim) {

@@ -3244,6 +3244,7 @@ export function interior(
     },
     dispose() {
       resources.forEach((r) => r.dispose())
+      group.traverse((o) => o.userData.dispose?.())
       mesh.geometry.dispose()
       mesh.material.dispose()
     },

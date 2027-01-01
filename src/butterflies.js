@@ -86,6 +86,7 @@ export function butterflies(garden, x, z, anim) {
       k.line(0x291e21, V(0, 0, 0.054), V(0.023 * s, 0.023, 0.096), 0.005)
     const body = k.finish(false)
     body.name = 'Butterfly'
+    body.userData.viewDynamic = true
     garden.group.add(body)
     bodies.push(body)
   }

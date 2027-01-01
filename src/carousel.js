@@ -1,4 +1,14 @@
-import { Kit, T, V, dark, white, blue, gold } from './kit.js'
+import { animateInstances } from './shader-motion.js'
+import {
+  Kit,
+  T,
+  V,
+  dark,
+  white,
+  blue,
+  gold,
+  animatedHallMaterial,
+} from './kit.js'
 
 // Trace the actual rim of each claim island, including the returns on
 // L- and T-shaped belts. Sample once at equal distances along the path.
@@ -48,33 +58,61 @@ export function carousel(k, ring, anim) {
   const mesh = cases.finish(false).children[0]
   mesh.name = 'Baggage carousel'
   mesh.userData.dynamic = true
-  const original = mesh.instanceMatrix.array.slice()
-  const transform = new T.Matrix4(),
-    part = new T.Matrix4(),
-    pos = V()
-  const move = (t) => {
-    for (let j = 0; j < n; j++) {
-      const u =
-        (((j + 0.17 * Math.sin(j * 7)) / n + (t * 0.29) / length) % 1) *
-        (samples.length - 1)
-      const index = Math.floor(u),
-        a = samples[index],
-        b = samples[index + 1]
-      pos.lerpVectors(a, b, u - index)
-      transform
-        .makeRotationY(Math.atan2(b.x - a.x, b.z - a.z) + 0.13 * Math.cos(j))
-        .setPosition(pos)
-      for (let f = j * 6; f < j * 6 + 6; f++)
-        mesh.setMatrixAt(
-          f,
-          part.fromArray(original, f * 16).premultiply(transform),
-        )
-    }
-    mesh.instanceMatrix.needsUpdate = true
-  }
-  move(0)
   mesh.boundingSphere = new T.Sphere().setFromPoints(samples)
   mesh.boundingSphere.radius += 0.38
+  // Bake the sampled route into a float texture for the vertex shader.
+  const segments = samples.length - 1
+  const routeData = new Float32Array(segments * 4)
+  for (let i = 0; i < segments; i++) {
+    const a = samples[i],
+      b = samples[i + 1]
+    routeData.set([a.x, a.z, b.x, b.z], i * 4)
+  }
+  const pathTexture = new T.DataTexture(
+    routeData,
+    segments,
+    1,
+    T.RGBAFormat,
+    T.FloatType,
+  )
+  pathTexture.minFilter = pathTexture.magFilter = T.NearestFilter
+  pathTexture.wrapS = pathTexture.wrapT = T.ClampToEdgeWrapping
+  pathTexture.generateMipmaps = false
+  pathTexture.needsUpdate = true
+  const time = { value: 0 }
+  const material = animatedHallMaterial('baggage-carousel', (shader) =>
+    animateInstances(shader, {
+      declarations:
+        'uniform float carouselTime, carouselCount, carouselLength, carouselWidth; uniform sampler2D carouselPath;',
+      uniforms: {
+        carouselTime: time,
+        carouselCount: { value: n },
+        carouselLength: { value: length },
+        carouselWidth: { value: segments },
+        carouselPath: { value: pathTexture },
+      },
+      body: `
+  float j = floor(float(gl_InstanceID) / 6.0);
+  float u = mod((j + 0.17 * sin(j * 7.0)) / carouselCount + (carouselTime * 0.29) / carouselLength, 1.0) * carouselWidth;
+  float index = min(floor(u), carouselWidth - 1.0);
+  vec4 segment = texelFetch(carouselPath, ivec2(int(index), 0), 0);
+  vec2 position = mix(segment.xy, segment.zw, u - index);
+  float angle = atan(segment.z - segment.x, segment.w - segment.y) + 0.13 * cos(j);
+  float c = cos(angle), s = sin(angle);
+  mat4 bag = mat4(c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, position.x, 0.0, position.y, 1.0);
+  animatedMatrix = bag * instanceBase;
+`,
+    }),
+  )
+  material.name = 'Baggage carousel'
+  mesh.material = material
+  mesh.userData.shaderTime = time
+  mesh.userData.dispose = () => {
+    material.dispose()
+    pathTexture.dispose()
+  }
   k.group.add(mesh)
-  anim.push(move)
+  anim.push((t) => {
+    time.value = t
+  })
 }

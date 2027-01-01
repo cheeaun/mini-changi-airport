@@ -246,10 +246,15 @@ const { escalator } = await import('../src/escalator.js')
 const bank = escalator({ origin: new T.Vector3(), run: 1.6, rise: 0.6, yaw: 0 })
 bank.group.traverse((o) => {
   if (!o.isMesh) return
-  const { uniforms, fragmentShader } = compile(o)
+  const { uniforms, vertexShader, fragmentShader } = compile(o)
   assert.equal(uniforms.night, night)
   assert.equal(uniforms.landingHeight, bank.cutHeight)
   assert.match(fragmentShader, /totalEmissiveRadiance\+=night/)
+  if (o === bank.treads) {
+    assert.equal(uniforms.treadTime, o.userData.shaderTime)
+    assert.match(vertexShader, /gl_InstanceID/)
+    assert.match(vertexShader, /#define instanceMatrix animatedMatrix/)
+  }
 })
 const { basementRoads, drives } = await import('../src/basement.js')
 for (const level of ['B1', 'B2']) {

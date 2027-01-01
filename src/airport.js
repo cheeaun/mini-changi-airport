@@ -1662,6 +1662,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       slider.cyl(0x455a76, elbow.x, elbow.y / 2, elbow.z, 0.112, elbow.y)
       arm = slider.finish(false)
       arm.name = 'Boarding bridge ' + ref
+      arm.userData.viewDynamic = true
       arm.position.copy(tip)
       for (const child of arm.children) child.position.sub(tip)
       link.group.add(arm)
@@ -1692,6 +1693,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
           ref,
         )
       : jet(color, false, true)
+    plane.userData.viewDynamic = true
     if (!fixtures) {
       plane.visible = false
       k.group.add(plane)
@@ -2168,6 +2170,8 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
   group.add(...halos, crownGlow)
   // Keep the shallow facade cap out of sightlines into a basement
   // opening. Bit zero is set only on the projected terrain cuts.
+  for (const o of [...shells, jewelBase, network])
+    if (o) o.userData.viewDynamic = true
   const recessed = new Map()
   for (const shell of [...shells.slice(0, 4), jewelBase])
     shell.traverse((o) => {

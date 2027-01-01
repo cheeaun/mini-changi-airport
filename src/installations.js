@@ -1,4 +1,15 @@
-import { Kit, V, white, dark, gold, pi, sin, cos } from './kit.js'
+import { animateInstances } from './shader-motion.js'
+import {
+  Kit,
+  V,
+  white,
+  dark,
+  gold,
+  pi,
+  sin,
+  cos,
+  animatedHallMaterial,
+} from './kit.js'
 
 // The two T1 map markers represent the two halves of the 1,216-drop
 // installation. Both use the same phase so travelling waves meet in the middle.
@@ -24,25 +35,33 @@ function kinetic(k, x, z, anim) {
   rows.userData.dynamic = true
   rows.position.set(x, 0, z)
   rows.children.forEach((o) => (o.frustumCulled = false))
+  const time = { value: 0 }
+  const material = animatedHallMaterial('kinetic-rain', (shader) =>
+    animateInstances(shader, {
+      declarations: 'uniform float kineticTime;',
+      uniforms: { kineticTime: time },
+      body: `
+  float sx = length(instanceBase[0].xyz);
+  float u = instanceBase[3].x;
+  float v = instanceBase[3].z;
+  float y = 1.0
+    + 0.28 * sin(3.7 * u + 1.83 * kineticTime + v * 3.0)
+    + 0.16 * cos(5.25 * v - 1.34 * kineticTime)
+    + 0.1 * sin(1.76 * kineticTime + 7.0 * u * v);
+  animatedMatrix = instanceBase;
+  if (sx < 0.006) {
+    animatedMatrix[1].y = 1.72 - y;
+    animatedMatrix[3].y = (y + 1.78) * 0.5;
+  } else animatedMatrix[3].y = instanceBase[3].y + y;
+`,
+    }),
+  )
+  material.name = 'Kinetic Rain'
+  for (const mesh of rows.children) mesh.material = material
+  rows.userData.dispose = () => material.dispose()
   k.group.add(rows)
   anim.push((t) => {
-    for (const mesh of rows.children) {
-      const m = mesh.instanceMatrix.array
-      for (let j = 0; j < m.length; j += 16) {
-        const u = m[j + 12],
-          v = m[j + 14]
-        const y =
-          1 +
-          0.28 * sin(3.7 * u + 1.83 * t + v * 3) +
-          0.16 * cos(5.25 * v - 1.34 * t) +
-          0.1 * sin(1.76 * t + 7 * u * v)
-        if (m[j] < 0.006) {
-          m[j + 5] = 1.72 - y
-          m[j + 13] = (y + 1.78) / 2
-        } else m[j + 13] = y + (m[j] < 0.021 ? 0.039 : 0)
-      }
-      mesh.instanceMatrix.needsUpdate = true
-    }
+    time.value = t
   })
 }
 

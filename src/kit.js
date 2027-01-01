@@ -161,6 +161,15 @@ export function illuminateTraffic(group) {
     else if (o.material === markMat) o.material = trafficMark
   })
 }
+export function animatedHallMaterial(key, setup) {
+  const material = indoorMat.clone()
+  material.onBeforeCompile = (shader) => {
+    hallLight(shader)
+    setup(shader)
+  }
+  material.customProgramCacheKey = () => 'animated/' + key
+  return material
+}
 export function illuminateHall(group, garden = false) {
   group.traverse((o) => {
     if (o.material === mat)
@@ -507,8 +516,7 @@ export function mergeInstances(
         entry = groups.get(key),
         merged = entry.merged
       merged.setMatrixAt(entry.index, matrix)
-      if (colors)
-        merged.setColorAt(entry.index, color.fromArray(colors, i * 3))
+      if (colors) merged.setColorAt(entry.index, color.fromArray(colors, i * 3))
       entry.index++
     }
   }
@@ -594,6 +602,7 @@ export function train(k, count, scale) {
     let car = m.finish(false)
     illuminateTraffic(car)
     car.name = 'Skytrain car'
+    car.userData.viewDynamic = true
     car.scale.setScalar(scale)
     k.group.add(car)
     cars.push(car)

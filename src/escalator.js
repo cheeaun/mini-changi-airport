@@ -1,3 +1,4 @@
+import { animateInstances } from './shader-motion.js'
 import { hallLight } from './lighting.js'
 import { Kit, T, V, dark, gold, white, pi } from './kit.js'
 
@@ -27,7 +28,6 @@ export function escalator({
   const slope = Math.atan2(rise, run - 2 * flat)
   const n = Math.ceil(run / 0.072),
     pitch = run / n
-  const matrix = new T.Matrix4()
   const steps = new Kit()
   for (let i = 0; i < 2 * (n + 1); i++) {
     steps.box(0x455568, 0, 0, 0, 1, 1, 1)
@@ -169,14 +169,59 @@ export function escalator({
   group.rotation.y = yaw
   group.scale.x = width
   const cutHeight = { value: -100 },
-    riding = { value: false }
+    riding = { value: false },
+    treadTime = { value: 0 }
+  treads.userData.shaderTime = treadTime
+  const treadsMaterial = {
+    declarations:
+      'uniform float treadTime, treadRun, treadRise, treadPitch, treadHalf, treadLane, treadHeight;',
+    uniforms: {
+      treadTime,
+      treadRun: { value: run },
+      treadRise: { value: rise },
+      treadPitch: { value: pitch },
+      treadHalf: { value: 2 * (n + 1) },
+      treadLane: { value: lane },
+      treadHeight: { value: 0.029 + Math.tan(slope) * pitch },
+    },
+    body: `
+  float halfCount = treadHalf;
+  float id = float(gl_InstanceID);
+  float sign = id < halfCount ? 1.0 : -1.0;
+  float local = id - (sign < 0.0 ? halfCount : 0.0);
+  float i = floor(local * 0.5);
+  float part = mod(local, 2.0);
+  float f = mod(treadTime, treadPitch);
+  float a = max(0.0, f + (i - 1.0) * treadPitch);
+  float b = min(treadRun, f + i * treadPitch);
+  float zc = (a + b) * 0.5;
+  float z = sign > 0.0 ? zc : treadRun - zc;
+  float y = treadRise * clamp((z - 0.132) / (treadRun - 0.264), 0.0, 1.0);
+  float w = max(0.00001, b - a);
+  bool line = part > 0.5;
+  vec3 scale = line
+    ? vec3(0.209, 0.005, 0.007)
+    : vec3(0.209, treadHeight, w);
+  vec3 pos = line
+    ? vec3(sign * treadLane, y + 0.002, z - w * 0.41)
+    : vec3(sign * treadLane, y - treadHeight * 0.5, z);
+  animatedMatrix = mat4(
+    scale.x, 0.0, 0.0, 0.0,
+    0.0, scale.y, 0.0, 0.0,
+    0.0, 0.0, scale.z, 0.0,
+    pos.x, pos.y, pos.z, 1.0
+  );
+`,
+  }
   // The finished floor outline owns the well railings. Attaching a
   // second straight pair here would span the void at shared landings.
   const finishes = new Map()
   group.traverse((mesh) => {
     if (!mesh.isMesh) return
     const source = mesh.material
-    if (!finishes.has(source)) {
+    const tread = mesh === treads
+    const key = tread ? 'treads:' + source.uuid : source.uuid
+    if (!finishes.has(key)) {
       const material = source.clone()
       material.onBeforeCompile = (shader) => {
         hallLight(shader)
@@ -205,10 +250,12 @@ export function escalator({
                 if(noise<fade)discard;
             }`,
           )
+        if (tread) animateInstances(shader, treadsMaterial)
       }
-      finishes.set(source, material)
+      if (tread) material.customProgramCacheKey = () => 'escalator-treads'
+      finishes.set(key, material)
     }
-    mesh.material = finishes.get(source)
+    mesh.material = finishes.get(key)
   })
   const along = V(Math.sin(yaw), 0, Math.cos(yaw)),
     across = V(Math.cos(yaw), 0, -Math.sin(yaw))
@@ -224,31 +271,7 @@ export function escalator({
   let belt = 0
   function update(t) {
     belt = t
-    const f = ((t % pitch) + pitch) % pitch
-    let index = 0
-    for (const sign of [1, -1]) {
-      for (let i = 0; i <= n; i++) {
-        const a = Math.max(0, f + (i - 1) * pitch),
-          b = Math.min(run, f + i * pitch)
-        const z = sign > 0 ? (a + b) * 0.5 : run - (a + b) * 0.5
-        const y = height(z),
-          h = 0.029 + Math.tan(slope) * pitch
-        const w = Math.max(0.00001, b - a)
-        treads.setMatrixAt(
-          index++,
-          matrix
-            .makeScale(0.209, h, w)
-            .setPosition(sign * lane, y - h * 0.5, z),
-        )
-        treads.setMatrixAt(
-          index++,
-          matrix
-            .makeScale(0.209, 0.005, 0.007)
-            .setPosition(sign * lane, y + 0.002, z - w * 0.41),
-        )
-      }
-    }
-    treads.instanceMatrix.needsUpdate = true
+    treadTime.value = t
   }
   update(0)
   // Reserve the first tread that will reach the comb after the approach.
@@ -283,6 +306,30 @@ export function escalator({
     if (side > 0.022 && (t > -0.156 || Math.abs(side - lane) < 0.036)) return 1
     return 0
   }
+  function treadAt(t, index) {
+    const half = 2 * (n + 1),
+      sign = index < half ? 1 : -1,
+      local = index - (sign < 0 ? half : 0),
+      i = Math.floor(local / 2),
+      part = local % 2,
+      f = ((t % pitch) + pitch) % pitch,
+      a = Math.max(0, f + (i - 1) * pitch),
+      b = Math.min(run, f + i * pitch),
+      z = sign > 0 ? (a + b) * 0.5 : run - (a + b) * 0.5,
+      y = height(z),
+      h = 0.029 + Math.tan(slope) * pitch,
+      w = Math.max(0.00001, b - a)
+    return part === 0
+      ? { x: sign * lane, y: y - h * 0.5, z, sx: 0.209, sy: h, sz: w }
+      : {
+          x: sign * lane,
+          y: y + 0.002,
+          z: z - w * 0.41,
+          sx: 0.209,
+          sy: 0.005,
+          sz: 0.007,
+        }
+  }
   function occupied(x, z, padding = 0, deck) {
     const dx = x - origin.x,
       dz = z - origin.z
@@ -306,6 +353,7 @@ export function escalator({
     update,
     ticket,
     treads,
+    treadAt,
     run,
     pitch,
     speed,

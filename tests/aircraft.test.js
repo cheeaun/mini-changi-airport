@@ -16,6 +16,11 @@ globalThis.document = {
 }
 const field = airport(aircraftFixtures),
   { stands } = field.traffic
+// Gate aircraft move to stands after the board loads, so culling must not
+// freeze their matrices at the origin.
+const liveField = airport()
+for (const plane of liveField.traffic.fleet)
+  assert.equal(plane.userData.viewDynamic, true, 'gate plane ' + plane.name)
 const frames = ['twin', 'quad', 'hump', 'double']
 const box = () => new T.Box3()
 const grid = new Map()

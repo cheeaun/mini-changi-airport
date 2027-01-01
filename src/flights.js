@@ -209,6 +209,7 @@ function aircraftShadow(group, plane) {
     }),
   )
   group.add(shadow)
+  shadow.userData.viewDynamic = true
   return {
     shadow,
     update(fade = 1) {
@@ -268,6 +269,7 @@ export function runwayTraffic(k, anim) {
   const planes = Array.from({ length: Math.ceil(flightPeriod / 67) }, (_, i) =>
     jet(colours[i % colours.length]),
   )
+  for (const plane of planes) plane.userData.viewDynamic = true
   const gears = []
   for (const [i, p] of planes.entries()) {
     p.repaint(undefined, demoFleet[i % demoFleet.length])
@@ -289,6 +291,7 @@ export function runwayTraffic(k, anim) {
   const jets = [jet(0x207d91, false, true), jet(0xf1a520, false, true)]
   jets[0].repaint(undefined, 'SQ')
   jets[1].repaint(undefined, 'TR')
+  for (const plane of jets) plane.userData.viewDynamic = true
   const traffic = {
     planes,
     ...gateTraffic(k, anim),

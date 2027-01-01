@@ -102,6 +102,7 @@ export function turnaround(
   ref,
 ) {
   const plane = jet(color, false, true)
+  plane.userData.viewDynamic = true
   k.group.add(plane)
   const pose = turnaroundPose(plane, bridge, center, end, direction, size, ref)
   const phase = reserve(reservations, plane, pose, center)

@@ -37,6 +37,8 @@ import {
   setupStaticCulling,
   updateExteriorDetail,
   updateStaticCulling,
+  viewCulling,
+  staticViewGroup,
 } from './culling.js'
 import { cuts } from './campus.js'
 import {
@@ -169,6 +171,79 @@ const exteriorDetail = flags.has('nocull')
 const farDetail = flags.has('nocull')
   ? null
   : setupExteriorDetail(world.field.group, 'farDetail')
+const viewCuller = flags.has('nocull') ? null : viewCulling()
+let prunedRevision = -1
+if (viewCuller) {
+  scene.matrixAutoUpdate = false
+  world.group.matrixAutoUpdate = false
+}
+function freezeStatic(object) {
+  if (
+    !object ||
+    object.userData?.noViewCull ||
+    object.userData?.dynamic ||
+    object.userData?.viewDynamic
+  )
+    return
+  if (
+    object.isMesh ||
+    object.isGroup ||
+    object.isPoints ||
+    object.isLine ||
+    object.isSprite
+  ) {
+    if (object.matrixAutoUpdate) object.updateMatrix()
+    object.matrixAutoUpdate = false
+  }
+  for (const child of object.children) freezeStatic(child)
+}
+function trackViewFixed(object) {
+  if (!staticViewGroup(object)) return
+  if (viewCuller.track(object, true)) freezeStatic(object)
+}
+function trackDeck(deck) {
+  if (!viewCuller.track(deck.group)) return
+  for (const child of deck.group.children) {
+    if (child.userData.dynamic || child.userData.viewDynamic) continue
+    if (child.isMesh || child.isPoints || child.isLine) trackViewFixed(child)
+    else if (child.isGroup)
+      for (const part of child.children) trackViewFixed(part)
+  }
+  freezeStatic(deck.group)
+}
+function syncViewCulling() {
+  if (!viewCuller) return
+  const field = world.field.group
+  if (viewCuller.track(field)) {
+    field.matrixAutoUpdate = false
+    for (const child of field.children) {
+      viewCuller.track(child)
+      if (child === world.field.ground)
+        for (const part of child.children) trackViewFixed(part)
+    }
+    freezeStatic(field)
+  }
+  if (prunedRevision !== world.revision) {
+    prunedRevision = world.revision
+    viewCuller.prune(world.group)
+  }
+  for (const deck of world.decks)
+    if (deck) {
+      trackDeck(deck)
+      for (const bank of deck.mechanisms || [])
+        if (viewCuller.track(bank.group)) freezeStatic(bank.group)
+    }
+  for (const { model } of world.lower) {
+    if (viewCuller.track(model.group)) freezeStatic(model.group)
+    for (const link of model.links)
+      if (link.up) {
+        const bank = world.bankFor(link)
+        if (viewCuller.track(bank.group)) freezeStatic(bank.group)
+      }
+  }
+  for (const bank of world.visibleBanks)
+    if (viewCuller.track(bank.group)) freezeStatic(bank.group)
+}
 // Keep each field's own floor and show settings when daylight hides its glow.
 for (const material of lightMaterials) material.visible = initialLight.night > 0
 if (!world.group.userData.shadersPrepared) prepareShaders(world.group)
@@ -1325,6 +1400,13 @@ function drawScene(clock, paused, dt, speed, settled = true) {
   // switched off too. Only the active floor writes the X-ray stencil.
   // At far mobile views drop lower-floor overlays and cut mechanisms.
   const far = quality.coarse && span > FAR_VIEW
+  // Skip view culling when the shadow map rebuilds, so offscreen casters
+  // still contribute shadows to the visible frame.
+  const cull = viewCuller && !renderer.shadowMap.needsUpdate
+  if (cull) {
+    syncViewCulling()
+    viewCuller.update(camera, world.revision)
+  }
   const exposed = []
   for (const { model } of world.lower) {
     if (far) break
@@ -1338,6 +1420,7 @@ function drawScene(clock, paused, dt, speed, settled = true) {
       focus.z > b + reach
     )
       continue
+    if (cull && model.group.userData.viewVisible === false) continue
     // An exposed lower floor should keep its travellers, luggage and
     // moving walks in sync even if it has never been selected.
     model.update(time, clock, paused ? 0 : dt)
@@ -1348,49 +1431,73 @@ function drawScene(clock, paused, dt, speed, settled = true) {
     exposed.push(model)
   }
   if (renderer.shadowMap.needsUpdate) world.field.updateShadow()
-  renderer.render(scene, camera)
-  for (const model of exposed) {
-    model.group.visible = false
-    model.mesh.material.stencilRef = 2
+  let restoreCull, previousAuto
+  if (cull) {
+    restoreCull = viewCuller.apply()
+    scene.updateMatrixWorld()
+    previousAuto = scene.matrixWorldAutoUpdate
+    scene.matrixWorldAutoUpdate = false
   }
-  if (xray && world.lower.length && settled) drawLower(camera, world)
-  // Draw the exposed mechanism on both cut faces. The group, material
-  // and tread positions stay identical when crossing the floor plane.
-  // Lower flights seen through a real atrium are full colour. Leave
-  // the depth buffer intact so floors and kerbs still occlude them.
-  const lowerFlights = new Set()
-  for (const model of exposed)
-    for (const link of model.links) {
-      if (!link.up) continue
-      const bank = world.bankFor(link)
-      if (world.visibleBanks.has(bank) || lowerFlights.has(bank)) continue
-      lowerFlights.add(bank)
-      if (
-        !paused &&
-        span < 85 &&
-        bank.group.position.distanceTo(focus) < span * 2 + bank.run
-      )
-        bank.update(bank.belt + bank.speed * dt * speed)
-      bank.cutHeight.value = -100
-      bank.group.visible = true
+  try {
+    renderer.render(scene, camera)
+    for (const model of exposed) {
+      model.group.visible = false
+      model.mesh.material.stencilRef = 2
     }
-  if (settled && !far && (world.visibleBanks.size || lowerFlights.size)) {
-    renderer.autoClear = false
-    camera.layers.set(2)
-    renderer.render(scene, camera)
-    camera.layers.set(0)
-    renderer.autoClear = true
-  }
-  for (const bank of lowerFlights) bank.group.visible = false
-  if (settled && !far) world.field.land.drawGhost(renderer, camera)
-  // Keep the traveller legible behind railings and shop walls at low angles.
-  if (walking) {
-    renderer.autoClear = false
-    renderer.clearDepth()
-    camera.layers.set(1)
-    renderer.render(scene, camera)
-    camera.layers.set(0)
-    renderer.autoClear = true
+    if (xray && world.lower.length && settled) drawLower(camera, world)
+    // Draw the exposed mechanism on both cut faces. The group, material
+    // and tread positions stay identical when crossing the floor plane.
+    // Lower flights seen through a real atrium are full colour. Leave
+    // the depth buffer intact so floors and kerbs still occlude them.
+    const lowerFlights = new Set()
+    for (const model of exposed)
+      for (const link of model.links) {
+        if (!link.up) continue
+        const bank = world.bankFor(link)
+        if (world.visibleBanks.has(bank) || lowerFlights.has(bank)) continue
+        if (cull && bank.group.userData.viewVisible === false) continue
+        lowerFlights.add(bank)
+        if (
+          !paused &&
+          span < 85 &&
+          bank.group.position.distanceTo(focus) < span * 2 + bank.run
+        )
+          bank.update(bank.belt + bank.speed * dt * speed)
+        bank.cutHeight.value = -100
+        bank.group.visible = true
+      }
+    if (settled && !far && (world.visibleBanks.size || lowerFlights.size)) {
+      renderer.autoClear = false
+      camera.layers.set(2)
+      renderer.render(scene, camera)
+      camera.layers.set(0)
+      renderer.autoClear = true
+    }
+    for (const bank of lowerFlights) bank.group.visible = false
+    if (
+      settled &&
+      !far &&
+      (!cull || world.field.ground.userData.viewVisible !== false)
+    )
+      world.field.land.drawGhost(renderer, camera)
+    // Keep the traveller legible behind railings and shop walls at low angles.
+    if (walking) {
+      renderer.autoClear = false
+      renderer.clearDepth()
+      camera.layers.set(1)
+      renderer.render(scene, camera)
+      camera.layers.set(0)
+      renderer.autoClear = true
+    }
+  } finally {
+    if (cull) {
+      scene.matrixWorldAutoUpdate = previousAuto
+      restoreCull()
+    }
+    for (const model of exposed) {
+      model.group.visible = false
+      model.mesh.material.stencilRef = 2
+    }
   }
 }
 let lastBuilding,
@@ -1400,11 +1507,7 @@ let lastBuilding,
   lastShadowMinute = -1
 function render(now) {
   const idle =
-    quality.coarse &&
-    !mode &&
-    $('airpanel').hidden &&
-    !walking &&
-    !drop
+    quality.coarse && !mode && $('airpanel').hidden && !walking && !drop
   if (
     lastMinute !== -1 &&
     now - before < 1000 / (idle ? 30 : 45) &&
@@ -1697,8 +1800,7 @@ function render(now) {
     buildLower()
   const busy = !walking && moving
   const settled = !quality.coarse || !(moving || walking)
-  const stale =
-    shadowRadius !== r || shadowAt.distanceTo(focus) > r * 0.25
+  const stale = shadowRadius !== r || shadowAt.distanceTo(focus) > r * 0.25
   // Keep the shadow map still during a gesture. Rebuild it when the view
   // settles, or when a floor or light change asks for a new shadow pass.
   if (busy) {
@@ -1763,9 +1865,7 @@ function render(now) {
   updateInteriorLod(span, focus)
   updateExteriorDetail(
     exteriorDetail,
-    world.cut !== 'Roof' &&
-      span < 220 &&
-      (quality.coarse || walking),
+    world.cut !== 'Roof' && span < 220 && (quality.coarse || walking),
   )
   updateExteriorDetail(
     farDetail,

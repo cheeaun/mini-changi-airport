@@ -491,6 +491,7 @@ function circuits(k, anim, traffic) {
       k.group.add(car)
       traffic.push(car)
       car.userData.circuit = true
+      car.userData.viewDynamic = true
       car.scale.setScalar(1.24)
       anim.push((t) => {
         const u = ((j + (t + offsets[i]) / 30) / n) % 1
