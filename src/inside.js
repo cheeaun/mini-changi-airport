@@ -2928,7 +2928,7 @@ export function interior(
   k.group.position.copy(origin).negate()
   // Larger bins keep a floor to a small set of instanced draw calls.
   const finished = k.finish(true, 1024)
-  mergeInstances(finished, { detailTile: 0 })
+  mergeInstances(finished)
   const detailMeshes = finished.userData.detailMeshes ?? []
   group.add(finished, player)
   illuminateHall(group)

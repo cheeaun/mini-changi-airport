@@ -84,12 +84,15 @@ import { airport, places, landmark } from '../src/airport.js'
   assert(packed < source * 0.6, 'Packed data is not small enough')
 }
 
-// Phones get a lower pixel ratio, no MSAA and a smaller shadow map.
+// High-DPI desktop views skip MSAA. Phones use a lower pixel ratio and a
+// smaller shadow map.
 {
   const desktop = renderQuality({ coarse: false, devicePixelRatio: 3 })
-  assert.equal(desktop.antialias, true)
+  assert.equal(desktop.antialias, false)
   assert.equal(desktop.pixelRatio, 2)
   assert.equal(desktop.shadowSize, 2048)
+  const standard = renderQuality({ coarse: false, devicePixelRatio: 1 })
+  assert.equal(standard.antialias, true)
   const phone = renderQuality({ coarse: true, devicePixelRatio: 3 })
   assert.equal(phone.antialias, false)
   assert.equal(phone.pixelRatio, 2)
@@ -121,20 +124,40 @@ import { airport, places, landmark } from '../src/airport.js'
 }
 
 // Small static details get separate tile batches for interior LOD.
+function detailSpan(mesh) {
+  const a = mesh.instanceMatrix.array
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity
+  for (let i = 0; i < mesh.count; i++) {
+    const o = i * 16,
+      x = a[o + 12],
+      z = a[o + 14]
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return Math.max(maxX - minX, maxZ - minZ)
+}
 {
   const kit = new Kit()
   kit.box(0xffffff, 0, 0, 0, 4, 4, 4)
   kit.box(0xffffff, 1, 0, 0, 0.05, 0.05, 0.05)
+  kit.box(0xffffff, 40, 0, 0, 0.05, 0.05, 0.05)
   const root = kit.finish(true, 1024)
   mergeInstances(root)
-  assert(root.userData.detailMeshes.length >= 1)
+  assert(root.userData.detailMeshes.length >= 2)
   assert(root.userData.detailMeshes.every((m) => m.userData.detail))
   const all = root.children.filter((o) => o.isInstancedMesh)
   assert(all.every((m) => m.isInstancedMesh))
   assert.equal(
     all.reduce((sum, m) => sum + m.count, 0),
-    2,
+    3,
   )
+  for (const mesh of root.userData.detailMeshes)
+    assert(detailSpan(mesh) < 19, 'detail batches must stay inside a tile')
 }
 
 // Search must work before the first visit to a floor. Keep its decoded
@@ -477,12 +500,31 @@ for (let i = 0; i < 1520; i++) hotel.move(V(0, 0, 1), 1 / 60)
 assert(hotel.player.position.y < 0.15)
 hotel.dispose()
 const world = campus(aircraftFixtures)
+{
+  const tiles = []
+  world.field.group.traverse((o) => {
+    if (o.isInstancedMesh && o.userData.detail) tiles.push(o)
+  })
+  assert(tiles.length > 1, 'ground details must have tile batches')
+  for (const mesh of tiles)
+    assert(
+      detailSpan(mesh) < 19,
+      'ground detail batches must stay inside a tile',
+    )
+}
 let journeys = 0
 let liftTrips = 0,
   network = new Map()
 for (let label of cuts) {
   world.slice(label)
   assert.equal(world.cut, label)
+  if (label === 'L2') {
+    const decks = world.decks.filter((m) => m?.detailMeshes?.length)
+    assert(decks.length > 1, 'interior floors must keep detail batches')
+    for (const model of decks)
+      for (const mesh of model.detailMeshes)
+        assert(detailSpan(mesh) < 19, 'interior detail batch crosses a tile')
+  }
   assert(world.field.group.parent === world.group)
   // The X-ray pass must borrow real lower plans without activating them.
   assert.equal(

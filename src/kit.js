@@ -426,7 +426,7 @@ function footprint(box, matrix) {
 }
 export function mergeInstances(
   root,
-  { directOnly = false, groupByName = false, detailTile = DETAIL_TILE } = {},
+  { directOnly = false, groupByName = false } = {},
 ) {
   root.updateMatrixWorld(true)
   const inverse = root.matrixWorld.clone().invert(),
@@ -475,12 +475,9 @@ export function mergeInstances(
     const detail = footprint(source.box, matrix) < DETAIL_SIZE
     let key = source.base
     if (detail) {
-      key += '|d'
-      if (detailTile > 0) {
-        const tx = Math.floor(matrix.elements[12] / detailTile),
-          tz = Math.floor(matrix.elements[14] / detailTile)
-        key += '|' + tx + '|' + tz
-      }
+      const tx = Math.floor(matrix.elements[12] / DETAIL_TILE),
+        tz = Math.floor(matrix.elements[14] / DETAIL_TILE)
+      key += '|d|' + tx + '|' + tz
     }
     return { key, detail }
   }
