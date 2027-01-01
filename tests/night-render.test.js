@@ -831,7 +831,6 @@ window.panPins = (dx) => {
     test.remove()
     for (const selector of [
       'header',
-      'nav',
       '#help',
       '#share',
       '#find',
@@ -904,6 +903,97 @@ window.panPins = (dx) => {
   }
   for (const width of [360, 1024]) {
     await page.setViewportSize({ width, height: 660 })
+    const person = await page.locator('#person').boundingBox()
+    const north = await page.locator('#north').boundingBox()
+    assert(
+      person.y + person.height <= north.y,
+      'Traveller is not above the compass at ' + width,
+    )
+    assert(
+      await page.locator('#person svg').count(),
+      'Traveller button has no icon',
+    )
+    const find = await page.locator('#find').boundingBox()
+    assert(
+      find.x + find.width >= width - 24,
+      'Search is not at the top right at ' + width,
+    )
+    if (width <= 720) {
+      assert(!(await page.locator('#query').isVisible()), 'Search field shows')
+      await page.click('#search')
+      assert(await page.locator('#query').isVisible(), 'Search does not open')
+      assert.equal(await page.getAttribute('#search', 'aria-expanded'), 'true')
+      assert(
+        (await page.locator('#find').boundingBox()).width > 200,
+        'Search does not expand at ' + width,
+      )
+      await page.keyboard.press('Escape')
+      assert(
+        !(await page.locator('#query').isVisible()),
+        'Search does not close',
+      )
+      assert.equal(await page.getAttribute('#search', 'aria-expanded'), 'false')
+    } else {
+      assert(await page.locator('#query').isVisible(), 'Search field hides')
+    }
+  }
+  for (const width of [360, 1024]) {
+    await page.setViewportSize({ width, height: 660 })
+    await page.waitForTimeout(50)
+    if (width <= 720) await page.click('#search')
+    await page.fill('#query', 'Jurassic')
+    await page.waitForSelector('#results button')
+    const clipped = await page.evaluate(() =>
+      [...document.querySelectorAll('#results button')].some((button) => {
+        const row = button.getBoundingClientRect()
+        const meta = button.querySelector('span').getBoundingClientRect()
+        return (
+          button.scrollWidth > button.clientWidth ||
+          meta.right > row.right + 0.5 ||
+          meta.left < row.left - 0.5
+        )
+      }),
+    )
+    assert(!clipped, 'Search result clips at ' + width)
+    await page.keyboard.press('ArrowDown')
+    assert.equal(
+      await page.getAttribute('#query', 'aria-activedescendant'),
+      'search-result-0',
+    )
+    await page.keyboard.press('ArrowDown')
+    assert.equal(
+      await page.getAttribute('#query', 'aria-activedescendant'),
+      'search-result-1',
+    )
+    assert.equal(
+      await page.locator('#results [aria-selected="true"]').count(),
+      1,
+    )
+    assert.equal(await page.getAttribute('#results', 'role'), 'listbox')
+    await page.fill('#query', 'zzzzzz')
+    await page.waitForFunction(
+      () => document.querySelector('#results')?.textContent === 'No matches',
+    )
+    assert.equal(await page.getAttribute('#results', 'role'), 'status')
+    assert.equal(await page.getAttribute('#query', 'aria-expanded'), 'true')
+    await page.fill('#query', '')
+    if (width <= 720) {
+      await page.keyboard.press('Escape')
+      assert.equal(
+        await page.evaluate(() => document.activeElement.id),
+        'search',
+      )
+    } else {
+      await page.keyboard.press('Escape')
+      assert.equal(
+        await page.evaluate(() => document.activeElement.id),
+        'query',
+      )
+      await page.locator('#query').blur()
+    }
+  }
+  for (const width of [360, 1024]) {
+    await page.setViewportSize({ width, height: 660 })
     const level = page.locator('#levels button:enabled').first()
     await level.hover()
     const tip = page.locator('#controlTip')
@@ -967,6 +1057,20 @@ window.panPins = (dx) => {
     assert.equal(panel.controls, 'rgba(0, 0, 0, 0)')
     assert.equal(panel.info, 'rgba(0, 0, 0, 0)')
     assert(panel.gap <= 1, 'Close button has extra space at ' + width)
+    const tracked = await page.evaluate(() => [
+      window.cameraAngles(),
+      window.mapTarget(),
+    ])
+    await page.click('#flight')
+    await page.waitForFunction(() => document.querySelector('#airpanel').hidden)
+    assert.deepEqual(
+      await page.evaluate(() => [window.cameraAngles(), window.mapTarget()]),
+      tracked,
+      'Leaving gate tracking moves the camera at ' + width,
+    )
+    await page.click('#flight')
+    await page.click('#gateFlight')
+    await page.locator('#airinfo').filter({ hasText: 'SQ100' }).waitFor()
     await page.click('#play')
     await page.click('#flight')
     await page.waitForSelector('#gateFlight:disabled')

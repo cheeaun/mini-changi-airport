@@ -15,7 +15,7 @@ export function feedback() {
     owner = null
   }
   for (const b of document.querySelectorAll(
-    'aside button,footer button,#help,#levels button,#mini,#person',
+    'aside button,footer button,#help,#levels button,#mini,#search',
   )) {
     const text = b.title || b.getAttribute('aria-label') || b.textContent
     if (
@@ -34,11 +34,9 @@ export function feedback() {
         if (!b.getClientRects().length) return hide()
         const r = b.getBoundingClientRect()
         tip.textContent =
-          b.id === 'person'
-            ? b.textContent
-            : b.id === 'play'
-              ? b.getAttribute('aria-label')
-              : b.dataset.tip || text
+          b.id === 'person' || b.id === 'play'
+            ? b.getAttribute('aria-label')
+            : b.dataset.tip || text
         tip.hidden = false
         const w = tip.offsetWidth,
           h = tip.offsetHeight

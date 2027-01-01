@@ -57,6 +57,7 @@ const icons = {
   play: 'M7 5l11 7-11 7z',
   plane:
     'M10 9V4Q12 -1 14 4V9L22 14V16L14 14V19L17 21V22L12 21L7 22V21L10 19V14L2 16V14Z',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z M16.5 16.5 21 21',
 }
 function icon(key) {
   return (
@@ -657,8 +658,7 @@ let gatePlane,
   followedFlight,
   reportEnded = ''
 let mode = '',
-  selected = null,
-  saved
+  selected = null
 const traffic = world.field.traffic
 const live = airspace(scene, $('airlabels'), (id) => {
   watch('live', id)
@@ -744,18 +744,11 @@ $('gateFlight').onclick = () => watch('gateFlight')
 $('exitFlight').onclick = () => closeTracking()
 $('live').onclick = () => watch('live', live.nearest())
 function closeTracking() {
-  if (saved) {
-    target.copy(saved.target)
-    ;({ yaw, pitch, zoom } = saved)
-    focus.copy(target)
-    span = outdoorSpan() / zoom
-  }
   for (const b of document.querySelectorAll('.aircontrols button')) {
     b.classList.remove('active')
     b.removeAttribute('aria-pressed')
   }
   reportEnded = ''
-  saved = null
   mode = ''
   selected = null
   $('airpanel').hidden = $('radar').hidden = true
@@ -764,7 +757,6 @@ function closeTracking() {
 }
 function watch(next, id, plane) {
   if (walking || drop || (next === 'live' && !id)) return
-  saved ??= { target: target.clone(), yaw, pitch, zoom }
   reportEnded = ''
   mode = next
   selected = id || null
@@ -1575,6 +1567,7 @@ function render(now) {
   }
   showLift()
   if (revision !== world.revision) refresh()
+  const person = $('person')
   const caption = walking
     ? 'Stop walking'
     : drop
@@ -1582,7 +1575,11 @@ function render(now) {
       : indoor.selection
         ? 'Start here'
         : 'Drop a traveller'
-  if ($('person').textContent !== caption) $('person').textContent = caption
+  if (person.getAttribute('aria-label') !== caption)
+    person.setAttribute('aria-label', caption)
+  const pressed = String(walking || drop)
+  if (person.getAttribute('aria-pressed') !== pressed)
+    person.setAttribute('aria-pressed', pressed)
   $('board').hidden = !(
     walking &&
     !world.ride &&

@@ -21,8 +21,11 @@ const descriptions = {
   lift: 'Lift',
 }
 const $ = (id) => document.getElementById(id)
-const query = $('query'),
+const find = $('find'),
+  search = $('search'),
+  query = $('query'),
   results = $('results'),
+  compact = matchMedia('(max-width: 720px)'),
   mini = $('mini').querySelector('canvas')
 // Search the cutaway without adding a vehicle lane to pedestrian POIs.
 const service = drives.find((d) => d.service)
@@ -79,11 +82,46 @@ export function guide(locate, pan) {
     miniDeck,
     miniDirty = true,
     projectPoint = V(),
-    used = []
+    used = [],
+    activeResult = -1
+  function hideResults() {
+    results.hidden = true
+    query.setAttribute('aria-expanded', 'false')
+    query.removeAttribute('aria-activedescendant')
+    activeResult = -1
+  }
+  function showResults() {
+    results.hidden = false
+    query.setAttribute('aria-expanded', 'true')
+    results.setAttribute(
+      'role',
+      results.querySelector('button') ? 'listbox' : 'status',
+    )
+  }
+  function setActive(index) {
+    const options = [...results.querySelectorAll('button')]
+    if (!options.length) return
+    activeResult = (index + options.length) % options.length
+    for (let i = 0; i < options.length; i++) {
+      options[i].setAttribute('aria-selected', String(i === activeResult))
+    }
+    const active = options[activeResult]
+    query.setAttribute('aria-activedescendant', active.id)
+    active.scrollIntoView({ block: 'nearest' })
+  }
+  function collapseSearch(restoreFocus = false) {
+    if (!find.classList.contains('open')) return
+    find.classList.remove('open')
+    search.setAttribute('aria-expanded', 'false')
+    hideResults()
+    if (restoreFocus) search.focus()
+    else query.blur()
+  }
   function choose(p) {
     query.value = ''
+    hideResults()
+    collapseSearch(true)
     query.blur()
-    results.hidden = true
     locate(p)
     selected = p.level === 'outdoors' ? null : p
     previous = ''
@@ -95,11 +133,13 @@ export function guide(locate, pan) {
           if (!results.hidden) suggestions()
         })
         .catch(() => {
+          if (results.hidden) return
           results.textContent = 'Search unavailable'
-          results.hidden = false
+          showResults()
         })
+      results.replaceChildren()
       results.textContent = 'Loading places…'
-      results.hidden = false
+      showResults()
       return
     }
     const searchPlaces = [...directory, ...searchExtras]
@@ -132,45 +172,106 @@ export function guide(locate, pan) {
       (term && p.title.toLowerCase().startsWith(term) ? 30 : 0)
     matches.sort((a, b) => score(a) - score(b))
     results.replaceChildren()
+    let index = 0
     for (let p of matches.slice(0, 100)) {
       let b = document.createElement('button'),
         s = document.createElement('span')
+      b.type = 'button'
+      b.id = 'search-result-' + index
+      b.setAttribute('role', 'option')
+      b.setAttribute('aria-selected', 'false')
+      b.tabIndex = -1
       b.textContent = p.title
       s.textContent =
         p.level.replace('.', ' · ').toUpperCase() +
         (p.area ? ' · ' + p.area : '')
       b.append(s)
       b.onclick = () => choose(p)
+      b.onpointerenter = () => setActive(index)
       results.append(b)
+      index++
     }
+    query.removeAttribute('aria-activedescendant')
+    activeResult = -1
     if (!matches.length) results.textContent = 'No matches'
-    results.hidden = false
+    showResults()
   }
+  function openSearch() {
+    find.classList.add('open')
+    search.setAttribute('aria-expanded', 'true')
+    query.focus()
+  }
+  search.tabIndex = compact.matches ? 0 : -1
+  search.onclick = () => {
+    if (compact.matches && !find.classList.contains('open')) openSearch()
+    else query.focus()
+  }
+  compact.addEventListener('change', () => {
+    search.tabIndex = compact.matches ? 0 : -1
+    if (compact.matches) {
+      hideResults()
+      return
+    }
+    find.classList.remove('open')
+    search.setAttribute('aria-expanded', 'false')
+    hideResults()
+  })
   query.onfocus = query.oninput = suggestions
   query.onkeydown = (e) => {
     e.stopPropagation()
     if (e.key === 'Escape') {
-      query.blur()
-      results.hidden = true
+      hideResults()
+      if (find.classList.contains('open')) collapseSearch(true)
+      else query.focus()
+      return
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (results.hidden) {
+        suggestions()
+        setActive(0)
+      } else setActive(activeResult + 1)
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (results.hidden) suggestions()
+      else {
+        const count = results.querySelectorAll('button').length
+        setActive(activeResult <= 0 ? count - 1 : activeResult - 1)
+      }
+      return
     }
     if (e.key === 'Enter') {
       e.preventDefault()
-      const first = () => results.querySelector('button')?.click()
+      const pick = () => {
+        const options = [...results.querySelectorAll('button')]
+        ;(options[activeResult] ?? options[0])?.click()
+      }
       if (!directory.length)
         loadDirectory()
           .then(() => {
             suggestions()
-            first()
+            pick()
           })
           .catch(() => {})
-      else first()
+      else {
+        if (results.hidden) suggestions()
+        pick()
+      }
     }
   }
   document.addEventListener('pointerdown', (e) => {
-    if (!$('find').contains(e.target)) results.hidden = true
+    if (!find.contains(e.target)) {
+      hideResults()
+      collapseSearch()
+    }
   })
-  $('find').onfocusout = (e) => {
-    if (!$('find').contains(e.relatedTarget)) results.hidden = true
+  find.onfocusout = (e) => {
+    if (!find.contains(e.relatedTarget)) {
+      hideResults()
+      collapseSearch()
+    }
   }
   const areaLabels = []
   function set(next) {
@@ -222,7 +323,7 @@ export function guide(locate, pan) {
       }
     }
     stairs = new Set(decks.flatMap((m) => m.links.map((a) => a.p)))
-    results.hidden = true
+    hideResults()
     query.value = ''
   }
   function drawMini(yaw, pitch, focus, span, now, force = false) {
@@ -305,7 +406,11 @@ export function guide(locate, pan) {
       if (!miniHidden) miniDirty = true
     }
     $('pins').hidden = drop || !labels || !decks.length || span > 72
-    $('find').hidden = walking || drop
+    const findHidden = walking || drop
+    if (find.hidden !== findHidden) {
+      find.hidden = findHidden
+      if (findHidden) collapseSearch()
+    }
 
     drawMini(yaw, pitch, focus, span, performance.now(), miniDirty)
     miniDirty = false

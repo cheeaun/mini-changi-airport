@@ -95,7 +95,6 @@ canvas:active {
   display: none !important;
 }
 header,
-nav,
 aside,
 footer,
 #help,
@@ -163,7 +162,6 @@ svg {
 i {
   display: grid;
 }
-nav,
 aside > *,
 footer,
 #help,
@@ -175,26 +173,19 @@ dialog {
   border-radius: 999px;
   backdrop-filter: blur(15px);
 }
-nav {
-  right: 24px;
-  top: 24px;
-  padding: 4px;
-}
-nav button,
-#person {
-  padding: 0 17px;
-}
 .active,
-#person,
 #play {
   color: white;
   background: var(--action);
 }
 .active:hover,
-#person:hover,
 #play:hover {
   background: var(--hover);
   color: white;
+}
+#person[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
 }
 aside {
   right: 24px;
@@ -208,6 +199,16 @@ aside button,
 #share {
   width: 44px;
   height: 44px;
+}
+#person svg {
+  width: 29px;
+  height: 29px;
+}
+#person .travellerBackdrop {
+  fill: transparent;
+}
+body.dark #person .travellerBackdrop {
+  fill: #f5f3fb;
 }
 aside button,
 #help {
@@ -432,13 +433,6 @@ a {
     width: 34px;
     height: 34px;
   }
-  nav {
-    right: 10px;
-    top: 14px;
-  }
-  nav i {
-    display: none;
-  }
   aside {
     right: 10px;
     top: auto;
@@ -452,6 +446,10 @@ a {
     width: 36px;
     min-width: 36px;
     height: 36px;
+  }
+  #person svg {
+    width: 24px;
+    height: 24px;
   }
   #help {
     bottom: 85px;
@@ -538,13 +536,27 @@ a {
   font-size: 13px;
 }
 #find {
-  top: 92px;
-  left: 24px;
-  width: 267px;
+  top: 24px;
+  right: 24px;
+  width: clamp(220px, 24vw, 300px);
   overflow: hidden;
 }
+#search {
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  color: var(--accent);
+  z-index: 1;
+}
+#search svg {
+  width: 18px;
+  height: 18px;
+}
 #query {
-  padding: 13px 14px 13px 38px;
+  padding: 13px 14px 13px 42px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -569,26 +581,6 @@ a {
     0 8px 28px #13365338;
   z-index: 6;
 }
-#find:before {
-  content: "";
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--accent);
-  border-radius: 50%;
-  left: 15px;
-  top: 13px;
-}
-#find:after {
-  content: "";
-  position: absolute;
-  top: 26px;
-  left: 25px;
-  width: 7px;
-  height: 2px;
-  transform: rotate(45deg);
-  background: var(--accent);
-}
 #results {
   max-height: 45vh;
   overflow: auto;
@@ -597,18 +589,35 @@ a {
 }
 #results button {
   width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
   text-align: left;
   padding: 8px 10px;
-  justify-content: space-between;
   height: auto;
   min-height: 38px;
   border-radius: 15px;
   font-size: 13px;
 }
 #results span {
+  max-width: 100%;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   color: var(--secondary);
+}
+#results button[aria-selected="true"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+#results:not(:has(button)) {
+  padding: 12px 17px 13px;
+  color: var(--secondary);
+  font-weight: 400;
+  font-size: 13px;
+  line-height: 1.35;
 }
 #pins {
   position: fixed;
@@ -709,11 +718,6 @@ a {
   display: none;
 }
 @media (max-width: 979px) {
-  #find {
-    top: 146px;
-    left: 13px;
-    width: 236px;
-  }
   #levels {
     left: 10px;
   }
@@ -723,17 +727,45 @@ a {
 }
 @media (max-width: 720px) {
   #find {
-    top: 114px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 266px;
+    top: 11px;
+    right: 10px;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+  }
+  #search {
+    position: static;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+  }
+  #find:not(.open) #query,
+  #find:not(.open) #results {
+    display: none;
+  }
+  #find.open {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    height: auto;
+    border-radius: 22px;
+    z-index: 6;
+  }
+  #find.open #search {
+    position: absolute;
+    left: 5px;
+    top: 4px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
   }
   #query {
     font-size: 13px;
+    padding-block: 12px;
   }
   #levels {
     flex-direction: row;
-    top: 164px;
+    top: 67px;
     left: 50%;
     transform: translateX(-50%);
     padding: 3px;
@@ -785,12 +817,6 @@ a {
 header {
   pointer-events: none;
 }
-#find {
-  top: 26px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: clamp(270px, 26vw, 340px);
-}
 #levels {
   border-radius: 21px;
 }
@@ -798,31 +824,14 @@ header {
   opacity: 0.55;
 }
 @media (max-width: 880px) {
-  #find {
-    left: 15px;
-    top: 87px;
-    transform: none;
-  }
   #levels {
     left: 10px;
     top: calc(50% + 22px);
   }
 }
 @media (max-width: 720px) {
-  #person {
-    padding: 0 12px;
-    font-size: 12px;
-  }
-  #find {
-    left: 12px;
-    top: 65px;
-    width: calc(100% - 24px);
-  }
-  #query {
-    padding-block: 12px;
-  }
   #levels {
-    top: 114px;
+    top: 67px;
     max-height: none;
     left: 50%;
     transform: translateX(-50%);
@@ -842,9 +851,6 @@ header {
     flex: 0 0 10vw;
     font-size: 11px;
   }
-  body:has(#find[hidden]) #levels {
-    top: 67px;
-  }
   #rides {
     flex-wrap: wrap;
     justify-content: center;
@@ -859,11 +865,6 @@ header {
     left: 50%;
     transform: translateX(-50%);
     max-height: 50px;
-  }
-  #find {
-    top: 26px;
-    left: 52%;
-    transform: translateX(-50%);
   }
 }
 
@@ -896,10 +897,6 @@ body.dark header.overview {
     width: calc(100% - 20px);
     border-radius: 18.5px;
     justify-content: space-around;
-  }
-  #find {
-    width: calc(100% - 20px);
-    left: 10px;
   }
   #levels button {
     font-size: clamp(10px, 2.8vw, 12px);
@@ -1124,9 +1121,6 @@ body.dark header.overview {
     left: 12px;
     width: 96px;
     height: 96px;
-  }
-  body:has(#airpanel:not([hidden])) aside {
-    bottom: 217px;
   }
 }
 @media (max-width: 360px) {
@@ -1370,7 +1364,6 @@ body.dark header.overview {
 
 /* Fade controls that sit over the map when the pointer is not on them. */
 header,
-nav,
 aside > *,
 footer,
 #help,
@@ -1396,7 +1389,6 @@ dialog,
     scale 0.15s;
 }
 header:hover,
-nav:hover,
 aside > :hover,
 footer:hover,
 #help:hover,
@@ -1426,7 +1418,6 @@ dialog:focus-within,
 /* Blurred panels over a moving WebGL canvas are costly on mobile GPUs. */
 @media (pointer: coarse) {
   header,
-  nav,
   aside > *,
   footer,
   #help,
