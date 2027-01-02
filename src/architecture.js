@@ -446,8 +446,8 @@ export function panes(k, skin, opacity = 0.89, material = null) {
   for (const mesh of g.children) mesh.material = m
   k.group.add(g)
 }
-// Clear glass shows a warm lower interior and a cool crown at night.
-// The light follows 24 facade bays and soft floor bands.
+// Warm interior light shows through the lower and middle storeys at night.
+// The upper glass stays cooler and darker so the crown stays subdued.
 function jewelGlass(shader) {
   ambientShade(shader)
   shader.uniforms.night = night
@@ -460,7 +460,7 @@ function jewelGlass(shader) {
       #ifdef USE_INSTANCING
         jewelPlace=instanceMatrix*jewelPlace;
       #endif
-      jewelPanel=vec2(jewelPlace.y,atan(jewelPlace.z+14.,jewelPlace.x));`,
+      jewelPanel=vec2(jewelPlace.y,atan(jewelPlace.z,jewelPlace.x));`,
     )
   shader.fragmentShader =
     'uniform float night;varying vec2 jewelPanel;\n' +
@@ -468,12 +468,11 @@ function jewelGlass(shader) {
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>
       float jewelHigh=clamp(jewelPanel.x/5.72,0.,1.);
-      float jewelSpill=1.-smoothstep(.42,.88,jewelHigh);
-      float jewelBays=.62+.38*cos(jewelPanel.y*24.);
-      float jewelFloors=.72+.28*cos(jewelPanel.x*3.1);
-      float jewelTop=smoothstep(.52,.97,jewelHigh);
-      vec3 jewelLight=vec3(2.6,1.58,.68)*jewelSpill*(.55+.45*jewelBays)*jewelFloors;
-      jewelLight+=vec3(.22,.48,.74)*jewelTop*(.68+.32*jewelBays);
+      float jewelSpill=1.-smoothstep(.36,.84,jewelHigh);
+      float jewelBays=.7+.3*sin(jewelPanel.y*9.+jewelHigh*7.);
+      float jewelTop=smoothstep(.46,.95,jewelHigh);
+      vec3 jewelLight=vec3(1.15,.74,.32)*jewelSpill*jewelBays;
+      jewelLight+=vec3(.16,.3,.46)*jewelTop;
       totalEmissiveRadiance+=night*jewelLight;`,
     )
 }
@@ -483,11 +482,11 @@ function jewelPaneMaterial(opacity) {
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 4,
-    emissive: 0x0c2131,
+    emissive: 0x12334a,
     transparent: true,
     opacity,
     depthWrite: false,
-    roughness: 0.2,
+    roughness: 0.29,
   })
   m.onBeforeCompile = jewelGlass
   m.customProgramCacheKey = () => 'jewel-facade'
@@ -528,11 +527,10 @@ export function jewelWall(k, links) {
     portals = new Kit(),
     portalLights = []
   const n = 168
-  const ribEmission = 0xcfe8f6,
-    latticeEmission = 0x9cc4dc,
-    diagonalEmission = 0x477a9c,
-    baseEmission = 0x5f96bd,
-    eaveEmission = 0x8fb9d0
+  const ribEmission = 0xa9cbff,
+    latticeEmission = 0x6f9dbb,
+    baseEmission = 0x6fb6e8,
+    bandEmission = 0xb98d52
   const at = (j, r, y) =>
     V(
       (15 + r) * sin((2 * pi * j) / n),
@@ -573,20 +571,44 @@ export function jewelWall(k, links) {
       line(skin, 0, 5.47, 0.5, 0.055, glass)
       line(k, -0.18, 4.55, 1.7, 0.06, glass)
     }
-    const p = at(i, 0.06, 0),
-      theta = (2 * pi * i) / n,
-      prev = portal((i + n - 1) % n)
+    const p = at(i, 0.06, 0)
+    const prev = portal((i + n - 1) % n)
     const height = prev && gap ? base : 5.72
     k.box(
-      lit(0xe2f0f4, ribEmission),
+      lit(0xb0d2db, ribEmission),
       p.x,
       height / 2,
       p.z,
-      0.044,
+      0.057,
       height,
-      0.06,
-      theta,
+      0.072,
     )
+    for (const y of [0.33, 1.82, 3.24, 4.61, 5.69]) {
+      if (gap && y > base && y < 5.65) continue
+      line(k, 0.035, y, 0.122, 0.15, lit(white, latticeEmission))
+      const inner =
+        y < 1
+          ? lit(0xe8ddcb, baseEmission)
+          : y < 4.8
+            ? lit(0xe8ddcb, bandEmission)
+            : 0xe8ddcb
+      line(k, -0.71, y - 0.07, 0.14, 1.49, inner)
+      if (
+        i % 2 === 0 &&
+        y < 5.65 &&
+        Math.abs(p.z + 14.63) > 1.87 &&
+        Math.abs(p.z + 7.75) > 1.72
+      ) {
+        const v = at(i, -0.78, y + 0.46)
+        const pane =
+          i % 4 !== 0
+            ? lit(0xefbb71, 0xffc685)
+            : y < 1.9 && i % 12 === 0
+              ? lit(0x82bbce, 0x4f8cff)
+              : lit(0x82bbce, 0xdcebff)
+        k.box(pane, v.x, v.y, v.z, 0.51, 0.77, 0.47)
+      }
+    }
     if (gap) {
       if (gap === 1) line(k, 0.13, 5.57, 0.16, 0.36, white)
       line(k, 0.11, base, 0.12, 0.32, 0xb3cdd8)
@@ -598,31 +620,18 @@ export function jewelWall(k, links) {
         1.6,
         gap === 1 ? lit(dark, 0xffb45e) : dark,
       )
-    } else {
-      // Slim white ribs frame clear glass. A darker fine diagrid fills each
-      // bay between the ribs. The base and eave stay light and thin.
-      for (let b = 0; b < 4; b++) {
-        const y0 = 0.3 + b * 1.355,
-          y1 = y0 + 1.355
-        const dia = lit(0x9cc0cf, diagonalEmission)
-        k.line(dia, at(i, 0.02, y0), at(i + 1, 0.02, y1), 0.022, 0.028)
-        k.line(dia, at(i, 0.02, y1), at(i + 1, 0.02, y0), 0.022, 0.028)
-        if (b < 3)
-          line(k, 0.02, y1, 0.05, 0.075, lit(0xd8eaf0, latticeEmission))
-      }
-      line(k, 0.04, 0.15, 0.3, 0.34, lit(0xdce9ec, baseEmission))
-      line(k, 0.06, 5.68, 0.12, 0.24, lit(0xf1f7f7, eaveEmission))
     }
     if (!!gap !== !!prev) {
       const h = gap || prev
       const y = h === 1 ? 4.28 : 3.72
+      const theta = (2 * pi * i) / n
       k.box(white, p.x, (y + 5.55) * 0.5, p.z, 0.164, 5.55 - y, 0.39, theta)
       const v = at(i, -0.63, (y + 5.5) * 0.5)
       k.box(dark, v.x, v.y, v.z, 0.11, 5.5 - y, 1.09, theta)
     }
   }
-  panes(k, skin, 0.42, jewelPaneMaterial(0.42))
-  if (portals.parts.size) panes(k, portals, 0.42, jewelPortalMaterial(0.42))
+  panes(k, skin, 0.88, jewelPaneMaterial(0.88))
+  if (portals.parts.size) panes(k, portals, 0.88, jewelPortalMaterial(0.88))
   if (portalLights.length) {
     const glow = lightField(portalLights, 'Jewel portal glow', false, true)
     glow.renderOrder = 6
