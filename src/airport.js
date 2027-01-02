@@ -35,7 +35,9 @@ import {
   bridgeLights,
   bridgeFrame,
   bridgeGlass,
-  bridgeArmGlass,
+  bridgeClad,
+  bridgeCladShare,
+  bridgeShell,
   bridgeTones,
   markings,
 } from './apron.js'
@@ -1288,9 +1290,28 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
           roofY + 0.065,
         ),
       )
+      // The aircraft end of the mapped tunnel is opaque. The terminal end
+      // keeps the translucent shell.
+      const shellLength = length - neck,
+        clad = Math.min(
+          shellLength * 0.55,
+          Math.max(0.2, shellLength * bridgeCladShare),
+        ),
+        split = length - clad,
+        splitX = item.root[0] + ax * (split / length),
+        splitZ = item.root[1] + az * (split / length)
       link.deck(
         bridgeGlass,
         V(jointX, bodyY, jointZ),
+        V(splitX, bodyY, splitZ),
+        px,
+        pz,
+        perp,
+        height,
+      )
+      link.deck(
+        bridgeClad,
+        V(splitX, bodyY, splitZ),
         V(hx, bodyY, hz),
         px,
         pz,
@@ -1548,7 +1569,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
             from = V(mapItem.tip[0], 0.9 + height / 2, mapItem.tip[1]),
             to = V(oldTip.x, 0.9 + height / 2, oldTip.z),
             roofY = 0.9 + height + 0.065
-          link.line(bridgeGlass, from, to, lane, height)
+          link.line(bridgeClad, from, to, lane, height)
           link.line(
             bridgeTones.under,
             V(from.x, from.y - height / 2 - 0.012, from.z),
@@ -1616,7 +1637,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
           ux = -ux
           uz = -uz
         }
-        link.deck(bridgeGlass, at(root, 1.2), tip, ux, uz, gateLane, 0.6)
+        bridgeShell(link, at(root, 1.2), tip, gateLane, 0.6, [ux, uz])
         link.deck(
           white,
           at(root, 1.55),
@@ -1628,7 +1649,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         )
         bridge(link, root, tip, gateLane, ux, uz)
       } else if (!mapped) {
-        link.line(bridgeGlass, at(root, 1.2), tip, 0.56, 0.6)
+        bridgeShell(link, at(root, 1.2), tip, 0.56, 0.6)
         link.line(
           white,
           at(root, 1.55),
@@ -1664,7 +1685,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
     if (/^[A-Z]/.test(ref)) {
       const slider = new Kit(),
         elbow = door.clone().addScaledVector(side, 0.61)
-      slider.line(bridgeArmGlass, tip, elbow, 0.34, 0.32)
+      slider.line(bridgeClad, tip, elbow, 0.34, 0.32)
       slider.line(
         white,
         tip.clone().add(V(0, 0.18, 0)),

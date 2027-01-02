@@ -1,16 +1,17 @@
 import { lit, glazed, Kit, V, dark, white, gold, pi, glass } from './kit.js'
 
-// Boarding bridge tones. The side walls are translucent glazed panels.
-// The pale frame and roof stay opaque. The warm and cool interior lights
-// use the shared night emissive system.
+// Boarding bridge tones. The terminal-side side walls are translucent
+// glazed panels. The aircraft end is opaque cladding, as on the real
+// bridges. The pale frame and roof stay opaque. The warm and cool interior
+// lights use the shared night emissive system.
 export const bridgeTones = {
   shell: glass,
   shellEmission: 0x8bbfd1,
   shellOpacity: 0.4,
   shellGlow: 1.25,
-  armShellEmission: 0xffb866,
-  armShellOpacity: 0.42,
-  armShellGlow: 1.55,
+  clad: 0xd2dadb,
+  cladEmission: 0x93a7ad,
+  cladGlow: 0.5,
   under: 0x333a40,
   warmEmission: 0xffc978,
   warmGlow: 1.9,
@@ -21,18 +22,40 @@ export const bridgeTones = {
   cabEmission: 0xb4ad92,
   cabGlow: 1.5,
 }
+// Part of the tunnel length that uses opaque cladding at the aircraft end.
+export const bridgeCladShare = 0.34
 export const bridgeGlass = glazed(
   bridgeTones.shell,
   bridgeTones.shellEmission,
   bridgeTones.shellOpacity,
   bridgeTones.shellGlow,
 )
-export const bridgeArmGlass = glazed(
-  bridgeTones.shell,
-  bridgeTones.armShellEmission,
-  bridgeTones.armShellOpacity,
-  bridgeTones.armShellGlow,
+export const bridgeClad = lit(
+  bridgeTones.clad,
+  bridgeTones.cladEmission,
+  bridgeTones.cladGlow,
 )
+// Build the tunnel shell in two parts. The terminal side stays translucent.
+// The aircraft end uses opaque cladding. Pass the lateral axis for a sheared
+// deck. Omit it for a straight line.
+export function bridgeShell(
+  k,
+  a,
+  b,
+  width,
+  height,
+  axis,
+  share = bridgeCladShare,
+) {
+  const clad = Math.min(0.5, Math.max(0.25, share)),
+    mid = a.clone().lerp(b, 1 - clad)
+  for (const [from, to, color] of [
+    [a, mid, bridgeGlass],
+    [mid, b, bridgeClad],
+  ])
+    if (axis) k.deck(color, from, to, axis[0], axis[1], width, height)
+    else k.line(color, from, to, width, height)
+}
 export const bridgeWarm = lit(
   0xffecce,
   bridgeTones.warmEmission,
