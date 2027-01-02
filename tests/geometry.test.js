@@ -15,7 +15,7 @@ import {
   BOARDING_DOOR_WIDTH,
 } from '../src/gateway.js'
 import { T, V, Kit } from '../src/kit.js'
-import { bridgeTones } from '../src/apron.js'
+import { bridge, bridgeShell, bridgeTones } from '../src/apron.js'
 import { height, cuts } from '../src/campus.js'
 import { sharedCampus } from './shared-world.js'
 import { stairPairs, levels, levelName } from '../src/directory.js'
@@ -2307,6 +2307,213 @@ console.log(
     'bridge shell parts and',
     arms,
     'arms keep the terminal end glazed and the aircraft end opaque',
+  )
+}
+
+// Aircraft-end bridge parts must not share coplanar faces or cross the walls.
+{
+  const shell = new Kit(),
+    start = V(0, 1.2, 0),
+    end = V(2, 1.17, 1)
+  bridgeShell(shell, start, end, 0.56, 0.6)
+  const pieces = [...shell.parts].flatMap(([geometry, items]) =>
+    items.map(([m, c]) => ({ geometry, m, c })),
+  )
+  assert.equal(pieces.length, 2, 'bridge shell has two pieces')
+  const glassPiece = pieces.find(
+      (p) => p.c.emission === bridgeTones.shellEmission,
+    ),
+    cladPiece = pieces.find((p) => p.c.emission === bridgeTones.cladEmission)
+  assert(glassPiece && cladPiece, 'bridge shell has glass and cladding')
+  assert(
+    pieces.every((p) => p.geometry.name === 'BridgeDeckGeometry'),
+    'straight bridge shell uses closed decks',
+  )
+  const originOf = (m) => V(m.elements[12], m.elements[13], m.elements[14]),
+    zAxisOf = (m) => V(m.elements[8], m.elements[9], m.elements[10]),
+    glassEnd = originOf(glassPiece.m).add(zAxisOf(glassPiece.m))
+  assert(
+    glassEnd.distanceTo(originOf(cladPiece.m)) < 1e-6,
+    'bridge glass meets cladding at the split',
+  )
+  assert(
+    Math.abs(
+      zAxisOf(glassPiece.m).length() +
+        zAxisOf(cladPiece.m).length() -
+        start.distanceTo(end),
+    ) < 1e-6,
+    'bridge shell pieces do not overlap at the split',
+  )
+  const skew = new Kit(),
+    skewAxis = [0.6, 0.8]
+  bridge(skew, [0, 0], V(2, 1.17, 0), 0.56, skewAxis[0], skewAxis[1])
+  const wall = 0.56 * 0.5 * Math.abs(skewAxis[1])
+  let strips = 0
+  for (const [geometry, items] of skew.parts) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    const box = geometry.boundingBox,
+      baseY = box.max.y - box.min.y
+    for (const [m, c] of items) {
+      if (c.emission !== bridgeTones.coolEmission) continue
+      const e = m.elements,
+        height = baseY * Math.hypot(e[4], e[5], e[6])
+      if (height < 0.05) continue
+      const outer = Math.abs(e[14]) + 0.5 * Math.hypot(e[0], e[1], e[2])
+      assert(
+        outer <= wall - 0.01,
+        'bridge wall light stays inside the clad wall',
+      )
+      strips++
+    }
+  }
+  assert(strips >= 2, 'sheared bridge wall strips checked')
+}
+{
+  const armColor = new T.Color(0x264966).getHexString()
+  let armsChecked = 0
+  for (const { arm } of world.field.traffic.stands.values()) {
+    arm.updateWorldMatrix(true, true)
+    let cabMesh = null,
+      darkMesh = null,
+      darkIndex = -1
+    const tint = new T.Color()
+    arm.traverse((mesh) => {
+      if (!mesh.isInstancedMesh) return
+      if (mesh.material?.emissive?.getHex() === bridgeTones.cabEmission)
+        cabMesh = mesh
+      for (let k = 0; k < mesh.count; k++) {
+        mesh.getColorAt(k, tint)
+        if (tint.getHexString() === armColor) {
+          darkMesh = mesh
+          darkIndex = k
+        }
+      }
+    })
+    assert(cabMesh && cabMesh.count === 1, 'arm cab has one shell')
+    assert(darkMesh && darkIndex >= 0, 'arm door bellows exist')
+    const local = new T.Matrix4(),
+      worldMatrix = new T.Matrix4(),
+      cabMatrix = new T.Matrix4()
+    cabMesh.getMatrixAt(0, local)
+    cabMatrix.multiplyMatrices(cabMesh.matrixWorld, local)
+    darkMesh.getMatrixAt(darkIndex, local)
+    worldMatrix.multiplyMatrices(darkMesh.matrixWorld, local).invert()
+    for (const x of [-0.5, 0.5])
+      for (const y of [-0.5, 0.5]) {
+        const p = V(x, y, 0.5).applyMatrix4(cabMatrix).applyMatrix4(worldMatrix)
+        assert(
+          Math.abs(p.x) <= 0.49 &&
+            Math.abs(p.y) <= 0.49 &&
+            p.z >= -0.5 &&
+            p.z <= 0.49,
+          'cab end hides inside the door bellows',
+        )
+      }
+    armsChecked++
+  }
+  assert(armsChecked > 0, 'bridge arm door caps checked')
+}
+{
+  const deckColor = new T.Color(0xfffdf3).getHexString(),
+    underColor = new T.Color(bridgeTones.under).getHexString(),
+    tint = new T.Color(),
+    local = new T.Matrix4(),
+    worldMatrix = new T.Matrix4(),
+    bounds = new T.Box3()
+  let roofPairs = 0,
+    unders = 0,
+    tunnelDecks = 0,
+    warmLights = 0,
+    coolLights = 0
+  for (const connector of world.field.connectors) {
+    connector.updateWorldMatrix(true, true)
+    let glassMesh = null,
+      cladMesh = null
+    const roofs = []
+    connector.traverse((mesh) => {
+      if (!mesh.isInstancedMesh) return
+      const emissive = mesh.material?.emissive?.getHex()
+      if (emissive === bridgeTones.warmEmission) warmLights += mesh.count
+      if (emissive === bridgeTones.coolEmission) coolLights += mesh.count
+      if (mesh.geometry.name === 'BridgeDeckGeometry') {
+        if (emissive === bridgeTones.shellEmission) {
+          glassMesh = mesh
+          tunnelDecks += mesh.count
+        } else if (emissive === bridgeTones.cladEmission) {
+          cladMesh = mesh
+        } else {
+          for (let k = 0; k < mesh.count; k++) {
+            mesh.getColorAt(k, tint)
+            if (tint.getHexString() === deckColor) {
+              mesh.getMatrixAt(k, local)
+              roofs.push(
+                new T.Matrix4().multiplyMatrices(mesh.matrixWorld, local),
+              )
+            }
+          }
+        }
+      }
+      const geometry = mesh.geometry
+      if (!geometry.boundingBox) geometry.computeBoundingBox()
+      for (let k = 0; k < mesh.count; k++) {
+        mesh.getColorAt(k, tint)
+        if (tint.getHexString() !== underColor) continue
+        mesh.getMatrixAt(k, local)
+        worldMatrix.multiplyMatrices(mesh.matrixWorld, local)
+        bounds.copy(geometry.boundingBox).applyMatrix4(worldMatrix)
+        assert(
+          bounds.max.y <= 0.901,
+          'bridge underside stays below the tunnel floor',
+        )
+        unders++
+      }
+    })
+    assert(glassMesh && cladMesh, 'bridge shell decks exist')
+    assert.equal(
+      roofs.length,
+      glassMesh.count,
+      'each bridge shell has one roof deck',
+    )
+    assert.equal(cladMesh.count, glassMesh.count, 'bridge shell counts match')
+    const glassMatrix = new T.Matrix4(),
+      cladMatrix = new T.Matrix4()
+    for (let i = 0; i < roofs.length; i++) {
+      glassMesh.getMatrixAt(i, local)
+      glassMatrix.multiplyMatrices(glassMesh.matrixWorld, local)
+      cladMesh.getMatrixAt(i, local)
+      cladMatrix.multiplyMatrices(cladMesh.matrixWorld, local)
+      const roof = roofs[i],
+        ge = glassMatrix.elements,
+        ce = cladMatrix.elements,
+        re = roof.elements
+      assert(
+        Math.hypot(re[12] - ge[12], re[14] - ge[14]) < 1e-4,
+        'bridge roof aligns with its shell',
+      )
+      const glassTop = ge[13] + 0.5 * ge[5],
+        cladTop = ce[13] + 0.5 * ce[5] + ce[9],
+        roofStart = re[13] - 0.5 * re[5],
+        roofEnd = re[13] - 0.5 * re[5] + re[9]
+      assert(
+        roofStart >= glassTop - 1e-4,
+        'bridge roof sits above the shell at the terminal end',
+      )
+      assert(
+        roofEnd >= cladTop - 1e-4,
+        'bridge roof sits above the shell at the aircraft end',
+      )
+      roofPairs++
+    }
+  }
+  assert(roofPairs >= 89, 'bridge roof pairs checked')
+  assert(unders > 89, 'bridge undersides checked')
+  assert.equal(warmLights, tunnelDecks * 2, 'one warm light set per tunnel')
+  assert.equal(coolLights, tunnelDecks * 3, 'one cool light set per tunnel')
+  console.log(
+    roofPairs,
+    'bridge roofs clear the shells and',
+    unders,
+    'undersides stay below the floors',
   )
 }
 
