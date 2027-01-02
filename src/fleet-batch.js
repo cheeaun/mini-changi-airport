@@ -29,7 +29,10 @@ export function fleetBatch(fleet, parent) {
       .join('|')
     if (next === signature) return
     signature = next
-    for (const mesh of batches) mesh.dispose()
+    for (const mesh of batches) {
+      if (mesh.userData.localPaint) mesh.geometry.dispose()
+      mesh.dispose()
+    }
     group.clear()
     batches = []
     const parts = new Map()
@@ -57,7 +60,36 @@ export function fleetBatch(fleet, parent) {
     }
     for (const { source, meshes } of parts.values()) {
       const count = meshes.reduce((sum, { mesh }) => sum + mesh.count, 0)
-      const batch = new T.InstancedMesh(source.geometry, source.material, count)
+      const localPaint = !!source.material.userData?.livery
+      const geometry = localPaint ? source.geometry.clone() : source.geometry
+      if (localPaint) {
+        const live = new Float32Array(count).fill(1)
+        const columns = [0, 1, 2, 3].map(() => new Float32Array(count * 4))
+        let offset = 0
+        for (const { mesh } of meshes) {
+          const local = mesh.instanceMatrix.array
+          for (let i = 0; i < mesh.count; i++) {
+            const from = i * 16
+            for (let c = 0; c < 4; c++)
+              columns[c].set(
+                local.subarray(from + c * 4, from + c * 4 + 4),
+                (offset + i) * 4,
+              )
+          }
+          offset += mesh.count
+        }
+        geometry.setAttribute(
+          'airframeLocal',
+          new T.InstancedBufferAttribute(live, 1),
+        )
+        for (const [c, values] of columns.entries())
+          geometry.setAttribute(
+            'airframeCol' + c,
+            new T.InstancedBufferAttribute(values, 4),
+          )
+      }
+      const batch = new T.InstancedMesh(geometry, source.material, count)
+      batch.userData.localPaint = localPaint
       batch.castShadow = source.castShadow
       batch.receiveShadow = source.receiveShadow
       batch.renderOrder = source.renderOrder

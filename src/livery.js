@@ -192,6 +192,7 @@ export function painted(base, operator, fin, upper) {
       : logo(name)
   const material = base.clone()
   material.name = key
+  material.userData.livery = true
   const reverse = fin && operator === 'SV'
   const mode = reverse
     ? 'reverse'
@@ -227,11 +228,19 @@ export function painted(base, operator, fin, upper) {
       centre: { value: centre },
     })
     shader.vertexShader =
+      'attribute float airframeLocal;\n' +
+      'attribute vec4 airframeCol0;\n' +
+      'attribute vec4 airframeCol1;\n' +
+      'attribute vec4 airframeCol2;\n' +
+      'attribute vec4 airframeCol3;\n' +
       'varying vec3 airframePoint;\n' +
       shader.vertexShader.replace(
         '#include <project_vertex>',
         `#include <project_vertex>
-   airframePoint=(instanceMatrix*vec4(transformed,1.)).xyz;`,
+   vec4 airframePosition=instanceMatrix*vec4(transformed,1.);
+   if(airframeLocal>.5)
+    airframePosition=airframeCol0*transformed.x+airframeCol1*transformed.y+airframeCol2*transformed.z+airframeCol3;
+   airframePoint=airframePosition.xyz;`,
       )
     let uv = 'vec2(.5)+vec2(-sign(p.x)*(p.z-centre.x),p.y-centre.y)/logoSize'
     if (mode === 'SQ')
