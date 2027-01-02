@@ -465,28 +465,84 @@ export function facetLighting(mesh, colours) {
   }
 }
 
-// Space overlapping, coreless halos by perimeter distance. Extra vertices
-// along a curved wall must not make it brighter than a straight one.
+// Draw the window glow as flat quads on the ground. Screen-facing point
+// sprites were clipped by the ground depth, which made horizontal stripes.
+// They also hit the point size limit when the camera zoomed in.
 export function facadeGlow(rings) {
-  const points = []
+  const radius = 2.1,
+    // Stay above the apron surface and paint, but below walls and props.
+    y = 0.125,
+    tint = new T.Color(0xffcc83)
+  const pos = [],
+    color = [],
+    uv = [],
+    index = []
+  let base = 0
   for (const ring of rings) {
     let d = 0.32
     for (let i = 0; i < ring.length; i++) {
       const [x, z] = ring.at(i - 1),
         [u, v] = ring[i]
       const length = Math.hypot(u - x, v - z)
-      for (; d < length; d += 0.64)
-        points.push([
-          x + ((u - x) * d) / length,
-          0.77,
-          z + ((v - z) * d) / length,
-          0xffcc83,
-          4.2,
-        ])
+      for (; d < length; d += 0.64) {
+        const px = x + ((u - x) * d) / length,
+          pz = z + ((v - z) * d) / length
+        for (const [sx, sz] of [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ]) {
+          pos.push(px + radius * sx, y, pz + radius * sz)
+          color.push(tint.r, tint.g, tint.b)
+          uv.push(sx, sz)
+        }
+        index.push(base, base + 1, base + 2, base, base + 2, base + 3)
+        base += 4
+      }
       d -= length
     }
   }
-  return lightField(points, 'Window glow', false, true)
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3))
+  geometry.setAttribute('glowUV', new T.Float32BufferAttribute(uv, 2))
+  geometry.setIndex(index)
+  const material = new T.ShaderMaterial({
+    defines: { DIFFUSE_GLOW: 1 },
+    uniforms: { night },
+    stencilWrite: true,
+    stencilRef: 1,
+    stencilFunc: T.NotEqualStencilFunc,
+    stencilFuncMask: 1,
+    stencilWriteMask: 0,
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    blending: T.AdditiveBlending,
+    vertexColors: true,
+    vertexShader: `attribute vec2 glowUV;
+    varying vec2 glowUVV;
+    varying vec3 tint;
+    void main(){
+      glowUVV=glowUV;
+      tint=color;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`,
+    fragmentShader: `varying vec2 glowUVV;
+    varying vec3 tint;
+    uniform float night;
+    void main(){
+      float r=length(glowUVV);
+      float glow=.085*pow(max(0.,1.-r*r),3.);
+      gl_FragColor=vec4(tint,night*glow);
+      #include <colorspace_fragment>
+    }`,
+  })
+  lightMaterials.add(material)
+  const field = new T.Mesh(geometry, material)
+  field.name = 'Window glow'
+  return field
 }
 
 // Active and exposed floors share their base materials. Use a second

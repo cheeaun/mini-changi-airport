@@ -115,6 +115,7 @@ export async function run({ browser, url }) {
       model.position.y = 2
       draw(planes)
       const airborne = sample(0, -1)
+      lane.position.y = 0
       const fill = (hook) => {
         lane.material = new T.MeshStandardMaterial()
         lane.material.onBeforeCompile = hook
@@ -157,6 +158,24 @@ export async function run({ browser, url }) {
       night.value = 1
       lane.material = new T.MeshStandardMaterial()
       const evening = spill()
+      const atZoom = (zoom) => {
+        camera.zoom = zoom
+        camera.updateProjectionMatrix()
+        renderer.render(scene, camera)
+        renderer.readRenderTargetPixels(
+          target,
+          128,
+          Math.floor(128 + 0.5 * 64 * zoom),
+          1,
+          1,
+          pixel,
+        )
+        return pixel[0]
+      }
+      const zoomOne = atZoom(1),
+        zoomTwo = atZoom(2)
+      camera.zoom = 1
+      camera.updateProjectionMatrix()
       lane.position.y = 1
       const occluded = spill()
 
@@ -222,6 +241,9 @@ export async function run({ browser, url }) {
         unlit,
         noon,
         evening,
+        zoomOne,
+        zoomTwo,
+        glowMesh: glow.isMesh && !glow.isPoints,
         occluded,
         eveningGarden,
         eveningMall,
@@ -262,6 +284,10 @@ export async function run({ browser, url }) {
     assert(
       core > mid && mid > edge + 10 && edge < 6,
       JSON.stringify(results.evening),
+    )
+    assert(
+      results.glowMesh && Math.abs(results.zoomTwo - results.zoomOne) <= 1,
+      JSON.stringify([results.glowMesh, results.zoomOne, results.zoomTwo]),
     )
     assert(
       results.ramp > results.behind + 10 &&

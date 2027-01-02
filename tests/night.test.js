@@ -1009,6 +1009,7 @@ const halos = root.getObjectsByProperty('name', 'Window glow')
 assert.equal(halos.length, 6)
 for (const o of halos) {
   assert(o.geometry.attributes.position.count > 30)
+  assert(o.isMesh && !o.isPoints, 'window glow is a ground mesh')
   assert(
     o.material.defines.DIFFUSE_GLOW &&
       o.material.depthTest &&
