@@ -898,6 +898,17 @@ for (const [i, terminal] of field.connectors.entries()) {
       ),
       'mapped bridge translucent shell',
     )
+    const clad = terminal.children.filter(
+      (o) => o.material?.emissive?.getHex() === bridgeTones.cladEmission,
+    )
+    assert(
+      emission(terminal, bridgeTones.cladEmission) >= mapList.length,
+      'mapped bridge aircraft-end cladding',
+    )
+    assert(
+      clad.every((o) => !o.material.transparent && o.material.opacity === 1),
+      'mapped bridge aircraft-end cladding is opaque',
+    )
     assert(
       emission(terminal, bridgeTones.warmEmission) >= mapList.length,
       'mapped bridge warm interior lights',
@@ -927,9 +938,11 @@ for (const [i, terminal] of field.connectors.entries()) {
         !supplied.slice(0, j).some(([u, v]) => Math.hypot(u - x, v - z) < 0.05),
     )
   const decks = [],
+    cladDecks = [],
     roofs = [],
     ribs = [],
-    skylights = []
+    skylights = [],
+    cladHex = new T.Color(bridgeTones.clad).getHexString()
   terminal.traverse((o) => {
     if (!o.isInstancedMesh) return
     const deckGeometry = o.geometry.name === 'BridgeDeckGeometry',
@@ -950,6 +963,7 @@ for (const [i, terminal] of field.connectors.entries()) {
         )
         assert(gateDet(m) > 0, 'bridge deck is mirrored')
         if (hex === '4986a2') decks.push(m)
+        else if (hex === cladHex) cladDecks.push(m)
         else if (hex === 'fffdf3') roofs.push(m)
       } else if (
         hex === 'e0e9e9' &&
@@ -978,6 +992,20 @@ for (const [i, terminal] of field.connectors.entries()) {
       ),
     'T4 bridge translucent glazed walls',
   )
+  const cladShells = terminal.children.filter(
+    (o) => o.material?.emissive?.getHex() === bridgeTones.cladEmission,
+  )
+  assert.equal(
+    emission(terminal, bridgeTones.cladEmission),
+    fixed,
+    'T4 bridge aircraft-end cladding',
+  )
+  assert(
+    cladShells.every(
+      (o) => !o.material.transparent && o.material.opacity === 1,
+    ),
+    'T4 bridge aircraft-end cladding is opaque',
+  )
   assert(
     emission(terminal, bridgeTones.warmEmission) >= fixed,
     'T4 bridge warm interior lights',
@@ -991,7 +1019,8 @@ for (const [i, terminal] of field.connectors.entries()) {
   assert.equal(gateDet(roofs[0]) > 0, true)
   for (const rib of ribs)
     assert(
-      decks.some((deck) => insideDeck(deck, rib, 0.05)),
+      decks.some((deck) => insideDeck(deck, rib, 0.05)) ||
+        cladDecks.some((deck) => insideDeck(deck, rib, 0.05)),
       'bridge rib crosses the wall or deck',
     )
   for (const sky of skylights)
@@ -1011,17 +1040,18 @@ assert(ribsChecked >= t4Bridges * 3)
 assert(skylightsChecked > 0)
 assert.equal(bridges, mapBridgeCount + t4Bridges)
 for (const { arm } of field.traffic.stands.values()) {
-  const armGlass = arm.children.find(
-    (o) => o.material?.emissive?.getHex() === bridgeTones.armShellEmission,
+  const armClad = arm.children.find(
+    (o) => o.material?.emissive?.getHex() === bridgeTones.cladEmission,
   )
-  assert.equal(armGlass?.count, 1, 'arm glazed shell')
+  assert.equal(armClad?.count, 1, 'arm clad shell')
   assert(
-    armGlass.material.transparent &&
-      !armGlass.material.depthWrite &&
-      armGlass.material.opacity > 0.2 &&
-      armGlass.material.opacity < 0.7 &&
-      armGlass.material.glowStrength > 1,
-    'arm shell is translucent',
+    !armClad.material.transparent && armClad.material.opacity === 1,
+    'arm shell is opaque',
+  )
+  assert.equal(
+    arm.children.filter((o) => o.material?.transparent).length,
+    0,
+    'aircraft-end arm has no glazed walls',
   )
   assert.equal(emission(arm, bridgeTones.cabEmission), 1)
   assert(

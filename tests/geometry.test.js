@@ -15,6 +15,7 @@ import {
   BOARDING_DOOR_WIDTH,
 } from '../src/gateway.js'
 import { T, V, Kit } from '../src/kit.js'
+import { bridgeTones } from '../src/apron.js'
 import { height, cuts } from '../src/campus.js'
 import { sharedCampus } from './shared-world.js'
 import { stairPairs, levels, levelName } from '../src/directory.js'
@@ -2199,6 +2200,116 @@ console.log(
   )
 }
 
+// The aircraft end of every boarding bridge is opaque cladding. The terminal
+// side keeps the translucent shell. The telescoping arm is opaque too.
+{
+  const matrix = new T.Matrix4(),
+    point = new T.Vector3(),
+    ids = ['t1.l2', 't2.l2', 't3.l2']
+  const spine = (bridge, p) => {
+    const [rx, rz] = bridge.root,
+      [tx, tz] = bridge.tip,
+      vx = tx - rx,
+      vz = tz - rz,
+      len = Math.hypot(vx, vz) || 1,
+      raw = ((p.x - rx) * vx + (p.z - rz) * vz) / (len * len),
+      t = Math.max(0, Math.min(1, raw))
+    return { t, d: Math.hypot(p.x - (rx + vx * t), p.z - (rz + vz * t)) }
+  }
+  let glassDecks = 0,
+    cladDecks = 0,
+    mappedGlass = 0,
+    mappedClad = 0
+  for (const [hall, connector] of world.field.connectors.entries()) {
+    const list = bridgeData[ids[hall]] || []
+    connector.updateMatrixWorld(true)
+    const decks = { glass: [], clad: [] }
+    connector.traverse((mesh) => {
+      if (!mesh.isInstancedMesh || mesh.geometry.name !== 'BridgeDeckGeometry')
+        return
+      const tint = mesh.material?.emissive?.getHex(),
+        key =
+          tint === bridgeTones.shellEmission
+            ? 'glass'
+            : tint === bridgeTones.cladEmission
+              ? 'clad'
+              : ''
+      if (!key) return
+      if (key === 'glass')
+        assert(
+          mesh.material.transparent &&
+            mesh.material.opacity > 0.2 &&
+            mesh.material.opacity < 0.7,
+          'terminal-side bridge shell is translucent',
+        )
+      else
+        assert(
+          !mesh.material.transparent && mesh.material.opacity === 1,
+          'aircraft-end bridge cladding is opaque',
+        )
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix)
+        decks[key].push(
+          point
+            .clone()
+            .setFromMatrixPosition(matrix)
+            .applyMatrix4(mesh.matrixWorld),
+        )
+      }
+    })
+    glassDecks += decks.glass.length
+    cladDecks += decks.clad.length
+    assert.equal(
+      decks.clad.length,
+      decks.glass.length,
+      'each bridge tunnel has glass and cladding',
+    )
+    for (const p of decks.clad) {
+      if (!list.length) continue
+      const match = list
+        .map((bridge) => spine(bridge, p))
+        .sort((a, b) => a.d - b.d)[0]
+      // Some stands have no mapped bridge art. Only mapped art has a spine.
+      if (match.d >= 0.4) continue
+      assert(match.t > 0.55, 'bridge cladding covers the aircraft end')
+      mappedClad++
+    }
+    for (const p of decks.glass) {
+      if (!list.length) continue
+      const match = list
+        .map((bridge) => spine(bridge, p))
+        .sort((a, b) => a.d - b.d)[0]
+      if (match.d >= 0.4) continue
+      assert(match.t < 0.5, 'bridge glass covers the terminal end')
+      mappedGlass++
+    }
+  }
+  assert(cladDecks >= 89 && glassDecks >= 89, 'bridge shells checked')
+  assert(mappedClad >= 89 && mappedGlass >= 89, 'mapped bridge ends checked')
+  let arms = 0
+  for (const { arm } of world.field.traffic.stands.values()) {
+    let clad = 0
+    arm.traverse((mesh) => {
+      if (!mesh.isInstancedMesh) return
+      assert(
+        !mesh.material?.transparent,
+        'aircraft-end arm has no glazed walls',
+      )
+      if (mesh.material?.emissive?.getHex() === bridgeTones.cladEmission)
+        clad += mesh.count
+    })
+    assert.equal(clad, 1, 'aircraft-end arm is clad')
+    arms++
+  }
+  assert(arms > 0, 'boarding bridge arms checked')
+  console.log(
+    glassDecks + cladDecks,
+    'bridge shell parts and',
+    arms,
+    'arms keep the terminal end glazed and the aircraft end opaque',
+  )
+}
+
 // Translucent bridge walls must not reveal opaque panels across the walkway.
 {
   const matrix = new T.Matrix4()
@@ -2208,6 +2319,8 @@ console.log(
     connector.updateMatrixWorld(true)
     for (const mesh of connector.children) {
       if (!mesh.isInstancedMesh || mesh.material?.transparent) continue
+      if (mesh.material?.emissive?.getHex() === bridgeTones.cladEmission)
+        continue
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
       const b = mesh.geometry.boundingBox,
         base = [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z]
