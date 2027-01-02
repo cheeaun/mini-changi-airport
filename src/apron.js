@@ -24,6 +24,10 @@ export const bridgeTones = {
 }
 // Part of the tunnel length that uses opaque cladding at the aircraft end.
 export const bridgeCladShare = 0.34
+// Return the opaque cladding length at the aircraft end.
+export function bridgeCladLength(length, share = bridgeCladShare) {
+  return Math.min(length * 0.55, Math.max(0.2, length * share))
+}
 export const bridgeGlass = glazed(
   bridgeTones.shell,
   bridgeTones.shellEmission,
@@ -47,11 +51,11 @@ export function bridgeShell(
   axis,
   share = bridgeCladShare,
 ) {
-  const clad = Math.min(0.5, Math.max(0.25, share)),
-    mid = a.clone().lerp(b, 1 - clad),
-    dx = b.x - a.x,
+  const dx = b.x - a.x,
     dz = b.z - a.z,
     len = Math.hypot(dx, dz) || 1,
+    clad = len > 0 ? bridgeCladLength(len, share) / len : share,
+    mid = a.clone().lerp(b, 1 - clad),
     latX = axis ? axis[0] : dz / len,
     latZ = axis ? axis[1] : -dx / len
   for (const [from, to, color] of [
@@ -71,15 +75,19 @@ export const bridgeCool = lit(
   bridgeTones.coolGlow,
 )
 // Add interior ceiling and wall lights plus end sill lights.
-// a and b sit on the tunnel centreline.
-export function bridgeLights(k, a, b, width, height) {
+// a and b sit on the tunnel centreline. Pass the lateral wall axis for a
+// sheared tunnel. Omit it for a perpendicular tunnel.
+export function bridgeLights(k, a, b, width, height, axis) {
   const dx = b.x - a.x,
     dz = b.z - a.z,
     len = Math.hypot(dx, dz) || 1,
     ux = dx / len,
     uz = dz / len,
-    px = uz,
-    pz = -ux,
+    rawX = axis ? axis[0] : uz,
+    rawZ = axis ? axis[1] : -ux,
+    scale = Math.hypot(rawX, rawZ) || 1,
+    px = rawX / scale,
+    pz = rawZ / scale,
     inner = Math.max(0.018, width * 0.5 - 0.032),
     strip = Math.min(0.14, Math.max(0.04, width * 0.28)),
     sill = Math.max(0.04, width * 0.72)
@@ -100,7 +108,7 @@ export function bridgeLights(k, a, b, width, height) {
     )
   if (len < 0.18) return
   const inset = Math.min(0.08, len * 0.12),
-    yaw = Math.atan2(dx, dz),
+    yaw = Math.atan2(-pz, px),
     floor = -height * 0.5 + 0.01
   k.box(
     bridgeCool,
@@ -281,10 +289,7 @@ export function bridge(k, root, tip, near = 0.56, ux, uz) {
     length = v.length(),
     n = Math.ceil(length / 0.49),
     dx = v.x / length,
-    dz = v.z / length,
-    flat = Math.hypot(v.x, v.z) || 1,
-    sheared = ux !== undefined,
-    across = sheared ? Math.abs(ux * (v.z / flat) - uz * (v.x / flat)) : 1
+    dz = v.z / length
   if (ux === undefined) {
     ux = dz
     uz = -dx
@@ -306,7 +311,7 @@ export function bridge(k, root, tip, near = 0.56, ux, uz) {
     near + 0.02,
     0.028,
   )
-  bridgeLights(k, a, tip, near * across, 0.6)
+  bridgeLights(k, a, tip, near, 0.6, [ux, uz])
   k.cyl(
     lit(0x365772, bridgeTones.rotundaEmission, bridgeTones.rotundaGlow),
     tip.x,

@@ -2284,8 +2284,14 @@ console.log(
       mappedGlass++
     }
   }
-  assert(cladDecks >= 89 && glassDecks >= 89, 'bridge shells checked')
-  assert(mappedClad >= 89 && mappedGlass >= 89, 'mapped bridge ends checked')
+  assert(
+    cladDecks >= bridgeCount && glassDecks >= bridgeCount,
+    'bridge shells checked',
+  )
+  assert(
+    mappedClad >= bridgeCount && mappedGlass >= bridgeCount,
+    'mapped bridge ends checked',
+  )
   let arms = 0
   for (const { arm } of world.field.traffic.stands.values()) {
     let clad = 0
@@ -2505,8 +2511,8 @@ console.log(
       roofPairs++
     }
   }
-  assert(roofPairs >= 89, 'bridge roof pairs checked')
-  assert(unders > 89, 'bridge undersides checked')
+  assert(roofPairs >= bridgeCount, 'bridge roof pairs checked')
+  assert(unders > bridgeCount, 'bridge undersides checked')
   assert.equal(warmLights, tunnelDecks * 2, 'one warm light set per tunnel')
   assert.equal(coolLights, tunnelDecks * 3, 'one cool light set per tunnel')
   console.log(

@@ -33,10 +33,10 @@ import {
   standPose,
   bridge,
   bridgeLights,
+  bridgeCladLength,
   bridgeFrame,
   bridgeGlass,
   bridgeClad,
-  bridgeCladShare,
   bridgeShell,
   bridgeTones,
   markings,
@@ -1293,10 +1293,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       // The aircraft end of the mapped tunnel is opaque. The terminal end
       // keeps the translucent shell.
       const shellLength = length - neck,
-        clad = Math.min(
-          shellLength * 0.55,
-          Math.max(0.2, shellLength * bridgeCladShare),
-        ),
+        clad = bridgeCladLength(shellLength),
         split = length - clad,
         splitX = item.root[0] + ax * (split / length),
         splitZ = item.root[1] + az * (split / length)
@@ -1333,6 +1330,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         V(hx, bodyY, hz),
         perp,
         height,
+        [px, pz],
       )
       link.deck(
         white,
