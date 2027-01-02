@@ -1859,35 +1859,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
           (tint) => new T.Color(tint),
         )
       const glow = []
-      let paneIndex = 0
-      const hash = (n) => {
-        const value = Math.sin(n * 91.3458) * 47453.5453
-        return value - Math.floor(value)
-      }
       function triangle(a, b, c, color) {
-        const index = paneIndex++
-        const pick = hash(index + 7),
-          tone = hash(index + 19)
-        const high = ((a.y + b.y + c.y) * 0.57) / 3
-        let pointR = 0,
-          pointG = 0,
-          pointB = 0
-        if (pick < 0.085) {
-          // Scatter warm retail points, cool panes and blue accents at the base.
-          if (tone < 0.8) {
-            pointR = 1.55
-            pointG = 0.98
-            pointB = 0.44
-          } else if (tone < 0.9 || high > 4.4) {
-            pointR = 0.8
-            pointG = 1
-            pointB = 1.28
-          } else {
-            pointR = 0.12
-            pointG = 0.38
-            pointB = 1.55
-          }
-        }
         for (const v of [a, b, c]) {
           verts.push(...v)
           colors.push(color.r, color.g, color.b)
@@ -1899,9 +1871,9 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
           const mix = 0.5 + 0.5 * Math.sin(angle * 3)
           const shade = 0.68 + 0.32 * Math.cos(8 * angle)
           glow.push(
-            0.12 * edge * shade + 0.2 * inner * mix + pointR,
-            0.14 * edge * shade + 0.28 * inner * (1 - mix) + pointG,
-            0.38 * edge * shade + 0.44 * inner + pointB,
+            0.09 * edge * shade + 0.15 * inner * mix,
+            0.1 * edge * shade + 0.21 * inner * (1 - mix),
+            0.28 * edge * shade + 0.32 * inner,
           )
         }
       }
@@ -1918,7 +1890,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
           const c = outer[first],
             d = outer[(first + 1) % outer.length]
           const tint = paneTints[(i * 7 + j * 3) % 4]
-          const rib = (p, q) => k.line(lit(0xd6eef4, 0x6f9fc4), p, q, 0.033)
+          const rib = (p, q) => k.line(lit(0xd6eef4, 0x456078), p, q, 0.033)
           rib(c, d)
           rib(a, c)
           if (ratio === 2) {
@@ -1947,7 +1919,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
       let shell = new T.Mesh(
         geo,
         new Illuminated({
-          emissive: 0x0f2238,
+          emissive: 0x0a1223,
           side: T.DoubleSide,
           vertexColors: true,
           roughness: 0.24,
@@ -2162,10 +2134,6 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
     const proxy = shell.clone(true)
     shareTree(shell, proxy)
     proxy.traverse((o) => {
-      if (o.isPoints) {
-        o.visible = false
-        return
-      }
       if (!o.isMesh) return
       o.material = shadowOnly
       o.castShadow = true
