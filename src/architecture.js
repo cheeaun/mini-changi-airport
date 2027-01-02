@@ -1,4 +1,4 @@
-import { Illuminated, glassMaterials, lightField, night } from './lighting.js'
+import { Illuminated, lightField, night } from './lighting.js'
 import { solar, skyGarden, palm } from './landscape.js'
 import {
   ambientShade,
@@ -12,7 +12,6 @@ import {
   cos,
   pi,
   T,
-  skyReflection,
 } from './kit.js'
 
 // Narrow photovoltaic banks, floating light scoops, planted margins and
@@ -485,34 +484,27 @@ function jewelPaneMaterial(opacity) {
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 4,
     emissive: 0x0c2131,
-    envMap: skyReflection(),
-    metalness: 0.38,
     transparent: true,
     opacity,
     depthWrite: false,
-    roughness: 0.14,
+    roughness: 0.2,
   })
   m.onBeforeCompile = jewelGlass
   m.customProgramCacheKey = () => 'jewel-facade'
-  glassMaterials.add(m)
   return m
 }
 function jewelPortalMaterial(opacity) {
-  const m = new Illuminated({
+  return new Illuminated({
     name: 'Jewel portal glass',
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 4,
     emissive: 0xffc478,
-    envMap: skyReflection(),
-    metalness: 0.34,
     transparent: true,
     opacity,
     depthWrite: false,
-    roughness: 0.16,
+    roughness: 0.29,
   })
-  glassMaterials.add(m)
-  return m
 }
 // Intersect the first straight span of each walkway with the elliptical
 // facade. Its centreline also defines the glazing cut and the weather seal.
@@ -629,12 +621,17 @@ export function jewelWall(k, links) {
       k.box(dark, v.x, v.y, v.z, 0.11, 5.5 - y, 1.09, theta)
     }
   }
-  panes(k, skin, 0.66, jewelPaneMaterial(0.66))
-  if (portals.parts.size) panes(k, portals, 0.66, jewelPortalMaterial(0.66))
+  panes(k, skin, 0.42, jewelPaneMaterial(0.42))
+  if (portals.parts.size) panes(k, portals, 0.42, jewelPortalMaterial(0.42))
   if (portalLights.length) {
     const glow = lightField(portalLights, 'Jewel portal glow', false, true)
     glow.renderOrder = 6
     k.group.add(glow)
+  }
+  for (let i = 0; i < 74; i++) {
+    const p = at((i * n) / 74, -4.1, 0)
+    if (Math.abs(p.z + 14.6) < 1.75) continue
+    k.tree(p.x, 3.52, p.z, 0.92 + (i % 5) * 0.087)
   }
   k.cyl(0xc7e0d7, 0, 0.14, -14, 29.98, 0.26, 27.98)
 }
