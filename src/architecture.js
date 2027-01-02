@@ -1,18 +1,6 @@
-import { Illuminated, lightField, night } from './lighting.js'
+import { Illuminated } from './lighting.js'
 import { solar, skyGarden, palm } from './landscape.js'
-import {
-  ambientShade,
-  lit,
-  Kit,
-  V,
-  white,
-  glass,
-  dark,
-  sin,
-  cos,
-  pi,
-  T,
-} from './kit.js'
+import { lit, Kit, V, white, glass, dark, sin, cos, pi, T } from './kit.js'
 
 // Narrow photovoltaic banks, floating light scoops, planted margins and
 // arrivals canopies distinguish the four main halls from their gate piers.
@@ -428,82 +416,21 @@ export function batik(base) {
 }
 
 // A separate skin lets the floor bands, garden and trains show through.
-export function panes(k, skin, opacity = 0.89, material = null) {
+export function panes(k, skin, opacity = 0.89) {
   const g = skin.finish(false)
-  const m =
-    material ??
-    new Illuminated({
-      // Keep the glass behind the floor bands that share its wall plane.
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 4,
-      emissive: 0xc4ab89,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-      roughness: 0.29,
-    })
+  const m = new Illuminated({
+    // Keep the glass behind the floor bands that share its wall plane.
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 4,
+    emissive: 0xc4ab89,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    roughness: 0.29,
+  })
   for (const mesh of g.children) mesh.material = m
   k.group.add(g)
-}
-// Warm interior light shows through the lower and middle storeys at night.
-// The upper glass stays cooler and darker so the crown stays subdued.
-function jewelGlass(shader) {
-  ambientShade(shader)
-  shader.uniforms.night = night
-  shader.vertexShader =
-    'varying vec2 jewelPanel;\n' +
-    shader.vertexShader.replace(
-      '#include <project_vertex>',
-      `#include <project_vertex>
-      vec4 jewelPlace=vec4(transformed,1.);
-      #ifdef USE_INSTANCING
-        jewelPlace=instanceMatrix*jewelPlace;
-      #endif
-      jewelPanel=vec2(jewelPlace.y,atan(jewelPlace.z,jewelPlace.x));`,
-    )
-  shader.fragmentShader =
-    'uniform float night;varying vec2 jewelPanel;\n' +
-    shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      `#include <emissivemap_fragment>
-      float jewelHigh=clamp(jewelPanel.x/5.72,0.,1.);
-      float jewelSpill=1.-smoothstep(.36,.84,jewelHigh);
-      float jewelBays=.7+.3*sin(jewelPanel.y*9.+jewelHigh*7.);
-      float jewelTop=smoothstep(.46,.95,jewelHigh);
-      vec3 jewelLight=vec3(1.15,.74,.32)*jewelSpill*jewelBays;
-      jewelLight+=vec3(.16,.3,.46)*jewelTop;
-      totalEmissiveRadiance+=night*jewelLight;`,
-    )
-}
-function jewelPaneMaterial(opacity) {
-  const m = new Illuminated({
-    name: 'Jewel facade glass',
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 4,
-    emissive: 0x12334a,
-    transparent: true,
-    opacity,
-    depthWrite: false,
-    roughness: 0.29,
-  })
-  m.onBeforeCompile = jewelGlass
-  m.customProgramCacheKey = () => 'jewel-facade'
-  return m
-}
-function jewelPortalMaterial(opacity) {
-  return new Illuminated({
-    name: 'Jewel portal glass',
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 4,
-    emissive: 0xffc478,
-    transparent: true,
-    opacity,
-    depthWrite: false,
-    roughness: 0.29,
-  })
 }
 // Intersect the first straight span of each walkway with the elliptical
 // facade. Its centreline also defines the glazing cut and the weather seal.
@@ -523,14 +450,8 @@ export function jewelLink([a, b]) {
   return { center, axis, inside: point(lo - 0.38) }
 }
 export function jewelWall(k, links) {
-  const skin = new Kit(),
-    portals = new Kit(),
-    portalLights = []
+  const skin = new Kit()
   const n = 168
-  const ribEmission = 0xa9cbff,
-    latticeEmission = 0x6f9dbb,
-    baseEmission = 0x6fb6e8,
-    bandEmission = 0xb98d52
   const at = (j, r, y) =>
     V(
       (15 + r) * sin((2 * pi * j) / n),
@@ -558,13 +479,7 @@ export function jewelWall(k, links) {
       base = gap === 1 ? 4.28 : 3.72
     const line = (kit, r, y, h, w, c) =>
       kit.line(c, at(i, r, y), at(i + 1, r, y), w, h)
-    if (gap === 1) line(portals, 0, base / 2, base, 0.05, glass)
-    else line(skin, 0, (gap ? base : 5.72) / 2, gap ? base : 5.72, 0.05, glass)
-    if (gap === 1)
-      for (const y of [1.2, 2.5]) {
-        const p = at(i + 0.5, 0.35, y)
-        portalLights.push([p.x, p.y, p.z, 0xffc070, 3.4])
-      }
+    line(skin, 0, (gap ? base : 5.72) / 2, gap ? base : 5.72, 0.05, glass)
     if (gap === 1) line(skin, 0, 5.61, 0.23, 0.052, glass)
     if (gap === 2) {
       // Glazed spandrel and infill above the curved roof of the link.
@@ -574,25 +489,11 @@ export function jewelWall(k, links) {
     const p = at(i, 0.06, 0)
     const prev = portal((i + n - 1) % n)
     const height = prev && gap ? base : 5.72
-    k.box(
-      lit(0xb0d2db, ribEmission),
-      p.x,
-      height / 2,
-      p.z,
-      0.057,
-      height,
-      0.072,
-    )
+    k.box(0xb0d2db, p.x, height / 2, p.z, 0.057, height, 0.072)
     for (const y of [0.33, 1.82, 3.24, 4.61, 5.69]) {
       if (gap && y > base && y < 5.65) continue
-      line(k, 0.035, y, 0.122, 0.15, lit(white, latticeEmission))
-      const inner =
-        y < 1
-          ? lit(0xe8ddcb, baseEmission)
-          : y < 4.8
-            ? lit(0xe8ddcb, bandEmission)
-            : 0xe8ddcb
-      line(k, -0.71, y - 0.07, 0.14, 1.49, inner)
+      line(k, 0.035, y, 0.122, 0.15, white)
+      line(k, -0.71, y - 0.07, 0.14, 1.49, 0xe8ddcb)
       if (
         i % 2 === 0 &&
         y < 5.65 &&
@@ -600,26 +501,13 @@ export function jewelWall(k, links) {
         Math.abs(p.z + 7.75) > 1.72
       ) {
         const v = at(i, -0.78, y + 0.46)
-        const pane =
-          i % 4 !== 0
-            ? lit(0xefbb71, 0xffc685)
-            : y < 1.9 && i % 12 === 0
-              ? lit(0x82bbce, 0x4f8cff)
-              : lit(0x82bbce, 0xdcebff)
-        k.box(pane, v.x, v.y, v.z, 0.51, 0.77, 0.47)
+        k.box(i % 4 ? 0xefbb71 : 0x82bbce, v.x, v.y, v.z, 0.51, 0.77, 0.47)
       }
     }
     if (gap) {
       if (gap === 1) line(k, 0.13, 5.57, 0.16, 0.36, white)
       line(k, 0.11, base, 0.12, 0.32, 0xb3cdd8)
-      line(
-        k,
-        -0.55,
-        base - 0.067,
-        0.13,
-        1.6,
-        gap === 1 ? lit(dark, 0xffb45e) : dark,
-      )
+      line(k, -0.55, base - 0.067, 0.13, 1.6, dark)
     }
     if (!!gap !== !!prev) {
       const h = gap || prev
@@ -630,13 +518,7 @@ export function jewelWall(k, links) {
       k.box(dark, v.x, v.y, v.z, 0.11, 5.5 - y, 1.09, theta)
     }
   }
-  panes(k, skin, 0.88, jewelPaneMaterial(0.88))
-  if (portals.parts.size) panes(k, portals, 0.88, jewelPortalMaterial(0.88))
-  if (portalLights.length) {
-    const glow = lightField(portalLights, 'Jewel portal glow', false, true)
-    glow.renderOrder = 6
-    k.group.add(glow)
-  }
+  panes(k, skin, 0.88)
   for (let i = 0; i < 74; i++) {
     const p = at((i * n) / 74, -4.1, 0)
     if (Math.abs(p.z + 14.6) < 1.75) continue

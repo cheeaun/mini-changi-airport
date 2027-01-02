@@ -194,39 +194,6 @@ for (const name of ['T2 Link', 'T3 Link', 'Jewel gridshell']) {
   }
   assert(bright > 20 && dark > 20, name)
 }
-// Jewel scatters lit panes over the gridshell. Keep most panes dark so the
-// shell does not read as a uniform white dome.
-{
-  const shell = named('Jewel gridshell')
-  const { position: points, backlight } = shell.geometry.attributes
-  let warm = 0,
-    cool = 0,
-    blue = 0,
-    dark = 0,
-    panes = 0
-  for (let i = 0; i < points.count; i += 3) {
-    panes++
-    let r = 0,
-      g = 0,
-      b = 0
-    for (let j = 0; j < 3; j++) {
-      r += backlight.getX(i + j) / 3
-      g += backlight.getY(i + j) / 3
-      b += backlight.getZ(i + j) / 3
-    }
-    const peak = Math.max(r, g, b)
-    if (peak < 0.01) dark++
-    else if (r > g * 1.25 && r > 0.8) warm++
-    else if (b > r * 1.3 && b > 0.8) {
-      if (b > g * 1.6) blue++
-      else cool++
-    }
-  }
-  assert(panes > 3000)
-  assert(warm > 150 && cool > 20 && blue > 0, 'Jewel lit pane colours')
-  assert(dark > panes * 0.3, 'Jewel keeps dark panes')
-  assert(warm + cool + blue < panes * 0.2, 'Jewel is not a white dome')
-}
 const surfaces = [
   named('Surface pavement'),
   named('Departure viaducts').children.find(
@@ -279,31 +246,6 @@ function compile(mesh) {
   mesh.material.onBeforeCompile(shader)
   return shader
 }
-let jewelGlass = null
-field.shells[4].traverse((o) => {
-  if (o.isMesh && o.material?.name === 'Jewel facade glass') jewelGlass ??= o
-})
-assert(jewelGlass, 'Jewel facade glass material')
-assert(jewelGlass.material instanceof Illuminated)
-assert.equal(jewelGlass.material.emissive.getHex(), 0x12334a)
-assert(
-  jewelGlass.material.transparent &&
-    jewelGlass.material.opacity === 0.88 &&
-    !jewelGlass.material.depthWrite,
-)
-const glassShader = compile(jewelGlass)
-assert.equal(glassShader.uniforms.night, night)
-assert.match(glassShader.vertexShader, /jewelPanel/)
-assert.match(
-  glassShader.fragmentShader,
-  /totalEmissiveRadiance\+=night\*jewelLight/,
-)
-const gridshellShader = compile(named('Jewel gridshell'))
-assert.equal(gridshellShader.uniforms.night, night)
-assert.match(
-  gridshellShader.fragmentShader,
-  /totalEmissiveRadiance\+=night\*glowRGB/,
-)
 const { escalator } = await import('../src/escalator.js')
 const bank = escalator({ origin: new T.Vector3(), run: 1.6, rise: 0.6, yaw: 0 })
 bank.group.traverse((o) => {
@@ -695,28 +637,6 @@ const emission = (group, tint) =>
   group.children
     .filter((o) => o.material?.emissive?.getHex() === tint)
     .reduce((n, o) => n + o.count, 0)
-// Cool ribs, cool base accents, warm interior bands and scattered panes.
-const jewelShell = field.shells[4]
-assert(emission(jewelShell, 0xa9cbff) > 100, 'Jewel cool ribs')
-assert(emission(jewelShell, 0x6f9dbb) > 100, 'Jewel cool lattice')
-assert(emission(jewelShell, 0x6fb6e8) > 20, 'Jewel cool base band')
-assert(emission(jewelShell, 0xb98d52) > 20, 'Jewel warm floor bands')
-assert(emission(jewelShell, 0xffc685) > 100, 'Jewel warm pane points')
-assert(emission(jewelShell, 0xdcebff) > 20, 'Jewel cool pane points')
-assert(emission(jewelShell, 0x4f8cff) > 0, 'Jewel blue base points')
-assert(emission(jewelShell, 0xffb45e) > 0, 'Jewel warm portal sill')
-assert(emission(jewelShell, 0x6f9fc4) > 1000, 'Jewel cool gridshell ribs')
-let portalGlass = null
-jewelShell.traverse((o) => {
-  if (o.material?.name === 'Jewel portal glass') portalGlass ??= o
-})
-assert(portalGlass, 'Jewel portal glass material')
-assert(portalGlass.material instanceof Illuminated)
-assert.equal(portalGlass.material.emissive.getHex(), 0xffc478)
-const portalGlow = jewelShell.getObjectByName('Jewel portal glow')
-assert(portalGlow, 'Jewel portal glow field')
-assert(portalGlow.geometry.attributes.position.count >= 8)
-assert.equal(portalGlow.material.uniforms.night, night)
 const thresholds = map.terminals.map(() => [])
 for (const entry of map.stands) {
   const [[root], ref] = entry

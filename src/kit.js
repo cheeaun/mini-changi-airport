@@ -38,7 +38,7 @@ const mat = new T.MeshStandardMaterial({ roughness: 0.78 })
 mat.onBeforeCompile = castContrast
 // Stylized ambient shade for vertical structure surfaces.
 // It darkens the base, the silhouette and the creases.
-export function ambientShade(shader) {
+function ambientShade(shader) {
   shader.vertexShader =
     'varying float shadeSide;\nvarying float shadeY;\n' +
     shader.vertexShader.replace(
