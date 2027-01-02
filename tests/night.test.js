@@ -12,6 +12,7 @@ import {
   streetBounds,
   trafficLight,
   glossMaterials,
+  glassMaterials,
 } from '../src/lighting.js'
 import { runwayDistance } from '../src/roads.js'
 import { nearTaxiway } from '../src/landscape.js'
@@ -195,13 +196,23 @@ for (const name of ['T2 Link', 'T3 Link', 'Jewel gridshell']) {
   }
   assert(bright > 20 && dark > 20, name)
 }
-// The clear Jewel roof shows one coherent interior light. The glow is
+// The partly clear Jewel roof shows one coherent interior light. The glow is
 // strongest at the oculus and the inner rings. It fades toward the outer
-// rings. No pane uses a random bright triangle.
+// rings. No pane uses a random bright triangle. The glass keeps a sky sheen.
 {
   const shell = named('Jewel gridshell')
   assert(shell.material.transparent && !shell.material.depthWrite)
-  assert(shell.material.opacity < 0.55, 'Jewel roof glass is clear')
+  assert(
+    shell.material.opacity >= 0.62 && shell.material.opacity <= 0.72,
+    'Jewel roof glass stays partly transparent',
+  )
+  assert(
+    shell.material.envMap &&
+      shell.material.roughness < 0.2 &&
+      shell.material.metalness > 0.25,
+    'Jewel roof glass is reflective',
+  )
+  assert(glassMaterials.has(shell.material))
   const { position: points, backlight } = shell.geometry.attributes
   shell.updateWorldMatrix(true, false)
   const world = new T.Vector3()
@@ -325,9 +336,18 @@ assert(jewelGlass.material instanceof Illuminated)
 assert.equal(jewelGlass.material.emissive.getHex(), 0x0c2131)
 assert(
   jewelGlass.material.transparent &&
-    jewelGlass.material.opacity === 0.42 &&
+    jewelGlass.material.opacity >= 0.62 &&
+    jewelGlass.material.opacity <= 0.72 &&
     !jewelGlass.material.depthWrite,
+  'Jewel facade glass stays partly transparent',
 )
+assert(
+  jewelGlass.material.envMap &&
+    jewelGlass.material.roughness < 0.2 &&
+    jewelGlass.material.metalness > 0.25,
+  'Jewel facade glass is reflective',
+)
+assert(glassMaterials.has(jewelGlass.material))
 const glassShader = compile(jewelGlass)
 assert.equal(glassShader.uniforms.night, night)
 assert.match(glassShader.vertexShader, /jewelPanel/)
@@ -753,6 +773,65 @@ jewelShell.traverse((o) => {
 assert(portalGlass, 'Jewel portal glass material')
 assert(portalGlass.material instanceof Illuminated)
 assert.equal(portalGlass.material.emissive.getHex(), 0xffc478)
+assert(
+  portalGlass.material.transparent &&
+    portalGlass.material.opacity >= 0.62 &&
+    portalGlass.material.opacity <= 0.72 &&
+    !portalGlass.material.depthWrite,
+  'Jewel portal glass stays partly transparent',
+)
+assert(
+  portalGlass.material.envMap &&
+    portalGlass.material.roughness < 0.2 &&
+    portalGlass.material.metalness > 0.25,
+  'Jewel portal glass is reflective',
+)
+assert(glassMaterials.has(portalGlass.material))
+let vortexGlass = null
+named('Rain Vortex').traverse((o) => {
+  if (o.material?.name === 'Jewel vortex glass') vortexGlass ??= o.material
+})
+assert(vortexGlass, 'Jewel exterior vortex glass')
+assert(
+  vortexGlass.transparent &&
+    vortexGlass.opacity >= 0.62 &&
+    vortexGlass.opacity <= 0.72 &&
+    !vortexGlass.depthWrite,
+  'Jewel exterior vortex glass stays partly transparent',
+)
+assert(
+  vortexGlass.envMap &&
+    vortexGlass.roughness < 0.2 &&
+    vortexGlass.metalness > 0.25,
+  'Jewel exterior vortex glass is reflective',
+)
+assert(glassMaterials.has(vortexGlass))
+setSun(sunlight(Date.UTC(2026, 2, 20, 4), map.bearing))
+const jewelDaySheen = jewelGlass.material.envMapIntensity
+setSun(sunlight(Date.UTC(2026, 2, 20, 15), map.bearing))
+const jewelNightSheen = jewelGlass.material.envMapIntensity
+assert(
+  jewelDaySheen > jewelNightSheen + 0.3 && jewelNightSheen >= 0.25,
+  'Jewel glass keeps a sky sheen day and night',
+)
+setSun(sunlight(Date.UTC(2026, 2, 20, 4), map.bearing))
+let facadeFoliage = 0
+jewelShell.traverse((o) => {
+  if (o.isInstancedMesh && o.geometry.type === 'DodecahedronGeometry')
+    facadeFoliage += o.count
+})
+assert.equal(facadeFoliage, 0, 'Jewel facade has no faux interior trees')
+let shellFoliage = 0
+named('Jewel gridshell').traverse((o) => {
+  if (o.geometry?.type === 'DodecahedronGeometry') shellFoliage++
+})
+assert.equal(shellFoliage, 0, 'Jewel gridshell has no faux trees')
+let exteriorTrees = 0
+field.ground.traverse((o) => {
+  if (o.isInstancedMesh && o.geometry.type === 'DodecahedronGeometry')
+    exteriorTrees += o.count
+})
+assert(exteriorTrees > 0, 'Exterior perimeter trees stay in place')
 const portalGlow = jewelShell.getObjectByName('Jewel portal glow')
 assert(portalGlow, 'Jewel portal glow field')
 assert(portalGlow.geometry.attributes.position.count >= 8)
