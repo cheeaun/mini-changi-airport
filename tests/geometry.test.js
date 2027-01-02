@@ -2552,11 +2552,34 @@ console.log(
             hit.point.y <= 0.901,
         )
       assert(floor, 'mapped bridge threshold floor reaches the tunnel')
+      const thresholdTop = heights.L2 + 0.021,
+        probeY = thresholdTop + (0.9 - thresholdTop) * 0.8 + 0.004,
+        sideX = az / length,
+        sideZ = -ax / length,
+        reach = Math.max(0.56, item.width) + 0.5
+      ray.set(
+        V(x + sideX * reach, probeY, z + sideZ * reach),
+        V(-sideX, 0, -sideZ),
+      )
+      ray.far = reach * 2
+      const wall = ray
+        .intersectObjects(connector.children, true)
+        .find(
+          (hit) =>
+            hit.object.material?.transparent &&
+            hit.object.material?.emissive?.getHex() ===
+              bridgeTones.shellEmission &&
+            Math.abs(hit.point.y - probeY) < 0.03,
+        )
+      assert(wall, 'mapped bridge threshold glass wall meets the floor')
       checked++
     }
   }
   assert.equal(checked, bridgeCount, 'mapped bridge threshold floors checked')
-  console.log(checked, 'bridge threshold floors connect to the tunnels')
+  console.log(
+    checked,
+    'bridge threshold floors and glass walls connect to the tunnels',
+  )
 }
 
 // Translucent bridge walls must not reveal opaque panels across the walkway.

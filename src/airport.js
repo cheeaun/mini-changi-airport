@@ -1277,13 +1277,23 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         [jointX - px * farGlass, jointZ - pz * farGlass],
         [item.root[0] - tx * nearGlass, item.root[1] - tz * nearGlass],
       ]
-      doorShells[hall].glass.push(
-        quadPrism(doorQuad, bodyY - height / 2, bodyY + height / 2),
-      )
-      // Connect the door threshold floor to the bridge deck floor.
+      // The door glass meets the floor ramp at the threshold.
       const thresholdTop = grade.L2 + 0.021,
         floorTop = bodyY - height / 2,
         floorThickness = 0.028
+      doorShells[hall].glass.push(
+        quadPrism(
+          doorQuad,
+          [
+            thresholdTop - floorThickness * 0.5,
+            floorTop - floorThickness * 0.5,
+            floorTop - floorThickness * 0.5,
+            thresholdTop - floorThickness * 0.5,
+          ],
+          bodyY + height / 2,
+        ),
+      )
+      // Connect the door threshold floor to the bridge deck floor.
       doorShells[hall].floor.push(
         quadPrism(
           doorQuad,
