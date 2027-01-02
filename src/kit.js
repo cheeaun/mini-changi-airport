@@ -90,7 +90,7 @@ function trafficShading(shader) {
 }
 const trafficMat = mat.clone()
 trafficMat.onBeforeCompile = trafficShading
-function skyReflection() {
+export function skyReflection() {
   const width = 64,
     height = 32,
     data = new Uint8Array(width * height * 4),

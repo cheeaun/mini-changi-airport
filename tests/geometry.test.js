@@ -5,8 +5,8 @@ import { transit } from '../src/access.js'
 import { porticos, t2Walk } from '../src/frontage.js'
 import { publicBus } from '../src/concourse.js'
 import outlines from '../data/outlines.json' with { type: 'json' }
-import { vortexView } from '../src/vortex.js'
-import { bridgeRise, inside, interior } from '../src/inside.js'
+import { vortexRim, vortexView } from '../src/vortex.js'
+import { inside, interior } from '../src/inside.js'
 import assert from 'node:assert/strict'
 import { OBB } from 'three/addons/math/OBB.js'
 import {
@@ -870,7 +870,9 @@ function vertices(mesh) {
   )
 }
 // Probe the two eaves of each rendered roof against the finished slab.
-// Each section has 13 quads. The first eight form the barrel vault.
+// Each opaque roof section has 11 strips. The first eight form the barrel
+// vault, and the last three form the floor and its sills. The side glass
+// strips sit between the eaves and the sills.
 // The entrance overlaps Jewel, and the far end enters a wider concourse.
 for (const [label, level, corners] of [
   [
@@ -896,7 +898,7 @@ for (const [label, level, corners] of [
 ]) {
   world.slice('Roof')
   const tube = world.field.group.getObjectByName(label)
-  const points = vertices(tube)
+  const points = vertices(tube.getObjectByName(label + ' roof'))
   world.slice(levelName(level))
   const deck = world.decks.find((m) => m?.level === level)
   // L5 shows these decks through the cutaway stack. Check the exact
@@ -914,13 +916,7 @@ for (const [label, level, corners] of [
   const attr = mesh.geometry.attributes.position
   const vertex = (i) =>
     V().fromBufferAttribute(attr, i).applyMatrix4(mesh.matrixWorld)
-  const bottom = (p) =>
-    Math.abs(
-      p.y -
-        height(level) -
-        (level === 't3.l2' ? bridgeRise(p.x, p.z) : 0) +
-        0.104,
-    ) < 0.001
+  const bottom = (p) => Math.abs(p.y - height(level) + 0.104) < 0.001
   for (let i = 0; i < attr.count; i += 3) {
     const a = vertex(i)
     if (!bottom(a)) continue
@@ -930,9 +926,9 @@ for (const [label, level, corners] of [
   }
   const eaves = []
   let checked = 0
-  for (let i = 0; i < points.length; i += 13 * 6) {
+  for (let i = 0; i < points.length; i += 11 * 6) {
     const a = points[i],
-      b = points[i + 8 * 6]
+      b = points[i + 47]
     eaves.push(a, b)
     const mid = a.clone().lerp(b, 0.5)
     const { x, z } = mid
@@ -966,7 +962,13 @@ for (const [label, level, corners] of [
   console.log(label, checked, 'roof sections checked against', level)
 }
 world.slice('Roof')
-const seam = vertices(roof).filter((p) => Math.abs(p.y - 4.9) < 0.0001)
+const seam = vertices(roof).filter(
+  (p) =>
+    Math.abs(p.y - 4.9) < 0.0001 &&
+    Math.abs(
+      Math.hypot(p.x - vortexRim.x, p.z - vortexRim.z) - vortexRim.radius,
+    ) < 0.0001,
+)
 assert(seam.length >= 32)
 function plants(root) {
   const result = []
@@ -2418,6 +2420,64 @@ console.log(
     armsChecked++
   }
   assert(armsChecked > 0, 'bridge arm door caps checked')
+
+  // Each boarding bridge arm runs straight from the mapped bridge tip to
+  // the aircraft door. It must not bend at a separate stand anchor.
+  const b9 = world.field.traffic.stands.get('B9')
+  assert(b9, 'B9 boarding bridge stand')
+  b9.arm.updateWorldMatrix(true, true)
+  let mainLine = null
+  for (const mesh of b9.arm.children) {
+    if (
+      mesh.isInstancedMesh &&
+      mesh.material?.emissive?.getHex() === bridgeTones.cladEmission
+    )
+      mainLine = mesh
+  }
+  assert(mainLine, 'B9 bridge arm tunnel')
+  const lineMatrix = new T.Matrix4(),
+    lineAxis = new T.Vector3(),
+    lineCenter = new T.Vector3()
+  mainLine.getMatrixAt(0, lineMatrix)
+  lineMatrix.premultiply(mainLine.matrixWorld)
+  lineCenter.setFromMatrixPosition(lineMatrix)
+  lineAxis.set(
+    lineMatrix.elements[8],
+    lineMatrix.elements[9],
+    lineMatrix.elements[10],
+  )
+  const lineA = lineCenter.clone().addScaledVector(lineAxis, -0.5),
+    lineB = lineCenter.clone().addScaledVector(lineAxis, 0.5),
+    tipDistanceA = Math.min(
+      ...bridgeData['t3.l2'].map((item) =>
+        Math.hypot(lineA.x - item.tip[0], lineA.z - item.tip[1]),
+      ),
+    ),
+    tipDistanceB = Math.min(
+      ...bridgeData['t3.l2'].map((item) =>
+        Math.hypot(lineB.x - item.tip[0], lineB.z - item.tip[1]),
+      ),
+    ),
+    tip = tipDistanceA < tipDistanceB ? lineA : lineB,
+    far = tipDistanceA < tipDistanceB ? lineB : lineA,
+    tipDistance = Math.min(tipDistanceA, tipDistanceB)
+  assert(tipDistance < 0.02, 'bridge arm does not start at mapped bridge tip')
+  const direction = V(-Math.sin(b9.yaw), 0, -Math.cos(b9.yaw)),
+    side = V(-direction.z, 0, direction.x),
+    door = b9.center
+      .clone()
+      .addScaledVector(direction, -2.72 * b9.size)
+      .addScaledVector(side, b9.size * 0.868)
+  door.y = b9.center.y + b9.size * 1.27
+  const elbow = door.clone().addScaledVector(side, 0.61),
+    toElbow = elbow.clone().sub(tip),
+    toFar = far.clone().sub(tip),
+    parallel = toElbow
+      .clone()
+      .normalize()
+      .cross(toFar.clone().normalize())
+      .length()
+  assert(parallel < 0.01, 'bridge arm bends away from the aircraft cab')
 }
 {
   const deckColor = new T.Color(0xfffdf3).getHexString(),
@@ -2431,9 +2491,11 @@ console.log(
     tunnelDecks = 0,
     warmLights = 0,
     coolLights = 0
-  for (const connector of world.field.connectors) {
+  for (const [ci, connector] of world.field.connectors.entries()) {
     connector.updateWorldMatrix(true, true)
-    let glassMesh = null,
+    const underLimit = 0.901 + (ci === 2 ? heights.L3 - heights.L2 : 0)
+    let underMax = 0,
+      glassMesh = null,
       cladMesh = null
     const roofs = []
     connector.traverse((mesh) => {
@@ -2467,14 +2529,20 @@ console.log(
         mesh.getMatrixAt(k, local)
         worldMatrix.multiplyMatrices(mesh.matrixWorld, local)
         bounds.copy(geometry.boundingBox).applyMatrix4(worldMatrix)
+        underMax = Math.max(underMax, bounds.max.y)
         assert(
-          bounds.max.y <= 0.901,
+          bounds.max.y <= underLimit + 1e-6,
           'bridge underside stays below the tunnel floor',
         )
         unders++
       }
     })
     assert(glassMesh && cladMesh, 'bridge shell decks exist')
+    if (ci === 2)
+      assert(
+        underMax > 0.95,
+        'T3 boarding bridge terminal end must rise to T3 L2',
+      )
     assert.equal(
       roofs.length,
       glassMesh.count,
@@ -2508,6 +2576,19 @@ console.log(
         roofEnd >= cladTop - 1e-4,
         'bridge roof sits above the shell at the aircraft end',
       )
+      if (ci === 2) {
+        const glassEnd = ge[13] + 0.5 * ge[5] + ge[9],
+          cladStart = ce[13] + 0.5 * ce[5],
+          cladEnd = ce[13] + 0.5 * ce[5] + ce[9]
+        assert(
+          Math.abs(glassEnd - cladStart) < 0.002,
+          'T3 bridge glass and cladding meet',
+        )
+        assert(
+          Math.abs(cladEnd - (0.9 + ce[5])) < 0.003,
+          'T3 bridge aircraft end stays fixed',
+        )
+      }
       roofPairs++
     }
   }
@@ -2523,6 +2604,49 @@ console.log(
   )
 }
 
+// Boarding bridges in the static model end at the mapped cab. They do not
+// draw the unused stand-anchor extension from fixture mode.
+{
+  for (const [hall, connector] of world.field.connectors.entries())
+    assert.equal(
+      connector.children.filter(
+        (mesh) =>
+          mesh.isInstancedMesh &&
+          mesh.material?.emissive?.getHex() === bridgeTones.cladEmission &&
+          mesh.geometry.name !== 'BridgeDeckGeometry',
+      ).length,
+      0,
+      'unused boarding bridge extension in hall ' + hall,
+    )
+  const connector = world.field.connectors[2],
+    warm = connector.children.filter(
+      (mesh) =>
+        mesh.isInstancedMesh &&
+        mesh.material?.emissive?.getHex() === bridgeTones.warmEmission,
+    ),
+    matrix = new T.Matrix4()
+  let strips = 0
+  for (const mesh of warm)
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix)
+      const length = Math.hypot(
+        matrix.elements[8],
+        matrix.elements[9],
+        matrix.elements[10],
+      )
+      if (length < 1) continue
+      strips++
+      assert(
+        matrix.elements[9] < -0.1,
+        'T3 bridge ceiling strip stays level through the roof',
+      )
+    }
+  assert(
+    strips >= bridgeData['t3.l2'].length,
+    'T3 bridge ceiling strips checked',
+  )
+}
+
 // Mapped bridge doors have an opaque floor from the threshold to the tunnel.
 {
   const ids = ['t1.l2', 't2.l2', 't3.l2'],
@@ -2533,6 +2657,7 @@ console.log(
     const list = bridgeData[ids[hall]] || []
     if (!list.length) continue
     connector.updateMatrixWorld(true)
+    const rise = hall === 2 ? heights.L3 - heights.L2 : 0
     for (const item of list) {
       const [rx, rz] = item.root,
         ax = item.tip[0] - rx,
@@ -2540,20 +2665,21 @@ console.log(
         length = Math.hypot(ax, az) || 1,
         neck = Math.min(0.36, length * 0.22),
         x = rx + (ax / length) * neck * 0.8,
-        z = rz + (az / length) * neck * 0.8
-      ray.set(V(x, 0.94, z), down)
+        z = rz + (az / length) * neck * 0.8,
+        lift = rise * (1 - (neck * 0.8) / length),
+        thresholdTop = heights.L2 + 0.021,
+        floorTop = thresholdTop + (0.9 - thresholdTop) * 0.8 + lift
+      ray.set(V(x, 0.94 + lift, z), down)
       ray.far = 0.3
       const floor = ray
         .intersectObjects(connector.children, true)
         .find(
           (hit) =>
             !hit.object.material?.transparent &&
-            hit.point.y > heights.L2 + 0.03 &&
-            hit.point.y <= 0.901,
+            Math.abs(hit.point.y - floorTop) < 0.03,
         )
       assert(floor, 'mapped bridge threshold floor reaches the tunnel')
-      const thresholdTop = heights.L2 + 0.021,
-        probeY = thresholdTop + (0.9 - thresholdTop) * 0.8 + 0.004,
+      const probeY = thresholdTop + (0.9 - thresholdTop) * 0.8 + 0.004 + lift,
         sideX = az / length,
         sideZ = -ax / length,
         reach = Math.max(0.56, item.width) + 0.5
@@ -2580,6 +2706,32 @@ console.log(
     checked,
     'bridge threshold floors and glass walls connect to the tunnels',
   )
+}
+
+// Bridge throats belong to the connectors, not the compressed cutaway shell.
+{
+  const previous = world.cut,
+    connector = world.field.connectors[2],
+    throats = connector.children.filter((mesh) => mesh.userData.bridgeThroat)
+  assert(throats.length > 0, 'T3 bridge throats live in the connector group')
+  world.slice('L3')
+  connector.updateWorldMatrix(true, true)
+  let top = 0
+  for (const mesh of throats) {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+    const matrix = new T.Matrix4()
+    mesh.getMatrixAt(0, matrix)
+    matrix.premultiply(mesh.matrixWorld)
+    top = Math.max(
+      top,
+      mesh.geometry.boundingBox.clone().applyMatrix4(matrix).max.y,
+    )
+  }
+  assert(
+    top > heights.L3 + 0.1,
+    'bridge throat collapses with the cutaway shell',
+  )
+  if (world.cut !== previous) world.slice(previous)
 }
 
 // Translucent bridge walls must not reveal opaque panels across the walkway.

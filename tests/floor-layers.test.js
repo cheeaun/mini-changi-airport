@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { bridgeRise, interior, levels } from '../src/inside.js'
+import { interior, levels } from '../src/inside.js'
 import { floorFinish } from '../src/carpet.js'
 import { XRAY_SLAB_HEIGHT } from '../src/xray.js'
 import map from '../data/geography.json' with { type: 'json' }
@@ -182,7 +182,7 @@ for (const [index, list] of levels.entries())
         const x = pos.getX(i),
           y = pos.getY(i),
           z = pos.getZ(i)
-        const expected = top + (level === 't3.l2' ? bridgeRise(x, z) : 0)
+        const expected = top
         assert(
           Math.abs(y - expected) < 1e-5,
           level + ' decal height ' + y + ' at ' + x + ',' + z,

@@ -1,6 +1,18 @@
-import { Illuminated } from './lighting.js'
+import { Illuminated, facetLighting, glossMaterials } from './lighting.js'
 import { solar, skyGarden, palm } from './landscape.js'
-import { lit, Kit, V, white, glass, dark, sin, cos, pi, T } from './kit.js'
+import {
+  lit,
+  Kit,
+  V,
+  white,
+  glass,
+  dark,
+  sin,
+  cos,
+  pi,
+  T,
+  skyReflection,
+} from './kit.js'
 
 // Narrow photovoltaic banks, floating light scoops, planted margins and
 // arrivals canopies distinguish the four main halls from their gate piers.
@@ -355,64 +367,6 @@ export function batik(base) {
   upper.name = 'Hotel rooms'
   upper.position.y = 0.72
   base.group.add(upper)
-  // Separate Jewel Wing along the link to T3. Vertical fins and V piers.
-  const wing = new Kit()
-  wing.box(pane, 0, 3.71, 0, 4.02, 4.02, 2.02)
-  wing.box(0xdee2dc, 0, 5.77, 0, 4.19, 0.12, 2.16)
-  for (const side of [-1, 1]) {
-    for (let i = -15; i <= 15; i++)
-      wing.box(
-        i % 3 ? 0xc2c7c2 : white,
-        i * 0.132,
-        3.71,
-        side * 1.04,
-        0.048,
-        4.12,
-        0.16,
-      )
-    for (let i = -7; i <= 7; i++)
-      wing.box(0xd2d7cf, side * 2.04, 3.71, i * 0.135, 0.16, 4.12, 0.058)
-    for (let j = 0; j < 8; j++) {
-      const x = (((j * 7) % 13) - 6) * 0.245,
-        y = 1.91 + j * 0.49
-      wing.box(frame, x, y, side * 1.13, 0.69, 0.12, 0.23)
-      wing.box(0x68a851, x, y + 0.103, side * 1.14, 0.67, 0.127, 0.209)
-    }
-    for (let x of [-1.26, 1.26])
-      for (let f of [-1, 1])
-        wing.line(
-          0x9c7159,
-          [x, 0.02, side * 0.68],
-          [x + f * 0.64, 1.75, side * 0.68],
-          0.17,
-        )
-  }
-  wing.box(0x465d62, 0, 0.68, 1.12, 2.43, 1.36, 0.079)
-  const wingSign = shopSigns(base, [])
-  wingSign.sign('Crowne Plaza', 0x465d62, -0.21, 0.97, -9.82, -0.026, 2.19)
-  wingSign.finish()
-  wing.box(0x7a9fad, -0.55, 1.45, 3.743, 0.71, 0.59, 5.836)
-  wing.box(white, -0.55, 1.78, 3.743, 0.83, 0.07, 5.836)
-  // The enclosed link lands on the podium at the north terrace edge.
-  wing.box(0x406780, -0.55, 1.06, 6.37, 0.74, 0.548, 0.54)
-  for (const side of [-1, 1]) {
-    wing.box(0x477288, -0.55 + side * 0.36, 1.446, 3.78, 0.02, 0.423, 5.48)
-    for (let i = 0; i < 13; i++)
-      wing.box(
-        0xd3dcda,
-        -0.55 + side * 0.368,
-        1.446,
-        1.32 + i * 0.43,
-        0.023,
-        0.447,
-        0.036,
-      )
-  }
-  const annex = wing.finish()
-  annex.name = 'Jewel Wing'
-  annex.position.set(-0.18, 0, -10.99)
-  annex.rotation.y = -0.026
-  base.group.add(annex)
 }
 
 // A separate skin lets the floor bands, garden and trains show through.
@@ -449,80 +403,390 @@ export function jewelLink([a, b]) {
   const center = point(lo)
   return { center, axis, inside: point(lo - 0.38) }
 }
-export function jewelWall(k, links) {
-  const skin = new Kit()
-  const n = 168
-  const at = (j, r, y) =>
-    V(
-      (15 + r) * sin((2 * pi * j) / n),
-      y,
-      -14 + (14 + r) * cos((2 * pi * j) / n),
-    )
-  const portal = (j) => {
-    const p = at(j + 0.5, 0, 0)
-    if (Math.abs(p.z + 14.63) < 1.08) return 1
-    const x = p.x * 0.69 - 4.6,
-      z = (p.z + 14) * 0.56 - 60.6
-    return links.some(({ center, axis }) => {
-      const u = x - center.x,
-        v = z - center.z
-      return (
-        Math.abs(u * axis.z - v * axis.x) < 0.54 &&
-        Math.abs(u * axis.x + v * axis.z) < 0.3
-      )
+// One continuous toroidal shell rises from the plinth to the crown and turns
+// inward to the oculus. Larger facets at the base keep the diorama readable.
+export function jewelWall(k, links, rim, seamY = 4.9, railDoors = []) {
+  const CX = -4.6,
+    CZ = -60.6,
+    AX = 10.35,
+    AZ = 7.84
+  const { x: ox, z: oz, radius: R0 } = rim
+  const toLocal = (x, y, z) =>
+    V((x + 4.6) / 0.69, y / 0.57, (z + 60.6) / 0.56 - 14)
+  // [radial blend, height]. The base tucks under the widest part of the shell.
+  const profile = [
+    [0, seamY],
+    [0.08, 5.06],
+    [0.17, 5.24],
+    [0.26, 5.4],
+    [0.36, 5.53],
+    [0.46, 5.62],
+    [0.56, 5.64],
+    [0.66, 5.58],
+    [0.75, 5.43],
+    [0.83, 5.2],
+    [0.9, 4.9],
+    [0.95, 4.55],
+    [0.985, 4.1],
+    [1, 3.5],
+    [1, 2.9],
+    [1, 2.3],
+    [0.995, 1.75],
+    [0.982, 1.2],
+    [0.962, 0.68],
+    [0.94, 0.02],
+  ]
+  // Three 2-to-3 bias transitions spread the hoops as the perimeter grows.
+  const countAt = (j) => (j < 3 ? 32 : j < 7 ? 48 : j < 12 ? 72 : 108)
+  const twist = 0.68
+  let phase = 0,
+    nextId = 0
+  const rings = profile.map(([u, y], j) => {
+    const n = countAt(j)
+    if (j) phase += (twist * 2 * pi) / n
+    const cx = ox + (CX - ox) * u,
+      cz = oz + (CZ - oz) * u,
+      rx = R0 + (AX - R0) * u,
+      rz = R0 + (AZ - R0) * u
+    return Array.from({ length: n }, (_, i) => {
+      const a = phase + (2 * pi * i) / n,
+        x = cx + rx * cos(a),
+        z = cz + rz * sin(a)
+      return { id: nextId++, ring: j, idx: i, x, y, z, l: toLocal(x, y, z) }
     })
-      ? 2
-      : 0
-  }
-  for (let i = 0; i < n; i++) {
-    const gap = portal(i),
-      base = gap === 1 ? 4.28 : 3.72
-    const line = (kit, r, y, h, w, c) =>
-      kit.line(c, at(i, r, y), at(i + 1, r, y), w, h)
-    line(skin, 0, (gap ? base : 5.72) / 2, gap ? base : 5.72, 0.05, glass)
-    if (gap === 1) line(skin, 0, 5.61, 0.23, 0.052, glass)
-    if (gap === 2) {
-      // Glazed spandrel and infill above the curved roof of the link.
-      line(skin, 0, 5.47, 0.5, 0.055, glass)
-      line(k, -0.18, 4.55, 1.7, 0.06, glass)
-    }
-    const p = at(i, 0.06, 0)
-    const prev = portal((i + n - 1) % n)
-    const height = prev && gap ? base : 5.72
-    k.box(0xb0d2db, p.x, height / 2, p.z, 0.057, height, 0.072)
-    for (const y of [0.33, 1.82, 3.24, 4.61, 5.69]) {
-      if (gap && y > base && y < 5.65) continue
-      line(k, 0.035, y, 0.122, 0.15, white)
-      line(k, -0.71, y - 0.07, 0.14, 1.49, 0xe8ddcb)
-      if (
-        i % 2 === 0 &&
-        y < 5.65 &&
-        Math.abs(p.z + 14.63) > 1.87 &&
-        Math.abs(p.z + 7.75) > 1.72
-      ) {
-        const v = at(i, -0.78, y + 0.46)
-        k.box(i % 4 ? 0xefbb71 : 0x82bbce, v.x, v.y, v.z, 0.51, 0.77, 0.47)
+  })
+  const tris = []
+  for (let j = 1; j < rings.length; j++) {
+    const A = rings[j - 1],
+      B = rings[j],
+      n = A.length,
+      m = B.length
+    const offset = (twist * 2 * pi) / m
+    let i = 0,
+      q = 0
+    while (i < n || q < m) {
+      const nextA = i < n ? (2 * pi * (i + 1)) / n : Infinity,
+        nextB = q < m ? offset + (2 * pi * (q + 1)) / m : Infinity
+      if (nextA < nextB) {
+        tris.push([[A[i % n], B[q % m], A[(i + 1) % n]], j])
+        i++
+      } else {
+        tris.push([[A[i % n], B[q % m], B[(q + 1) % m]], j])
+        q++
       }
     }
-    if (gap) {
-      if (gap === 1) line(k, 0.13, 5.57, 0.16, 0.36, white)
-      line(k, 0.11, base, 0.12, 0.32, 0xb3cdd8)
-      line(k, -0.55, base - 0.067, 0.13, 1.6, dark)
+  }
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
+  // The two gateway gardens away from the Skytrain crossings stay glazed.
+  // The east and west crossings stay solid so the train holes have no glass.
+  const gateways = [
+    { a: pi / 2, w: 0.265, top: 4.82, spring: 2.95 },
+    { a: -pi / 2, w: 0.21, top: 4.6, spring: 2.85 },
+  ]
+  const portalAt = (x, y, z) => {
+    const a = Math.atan2((z - CZ) / AZ, (x - CX) / AX)
+    for (const g of gateways) {
+      const d = Math.abs(wrap(a - g.a))
+      let w = g.w
+      if (y > g.spring) {
+        const f = (y - g.spring) / (g.top - g.spring)
+        if (f >= 1) continue
+        w *= Math.sqrt(1 - f * f)
+      }
+      if (y > 0.06 && d < w) return true
     }
-    if (!!gap !== !!prev) {
-      const h = gap || prev
-      const y = h === 1 ? 4.28 : 3.72
-      const theta = (2 * pi * i) / n
-      k.box(white, p.x, (y + 5.55) * 0.5, p.z, 0.164, 5.55 - y, 0.39, theta)
-      const v = at(i, -0.63, (y + 5.5) * 0.5)
-      k.box(dark, v.x, v.y, v.z, 0.11, 5.5 - y, 1.09, theta)
+    return false
+  }
+  // The rectangular train holes begin at the bottom edge of the guideway and
+  // rise just above the train roof. They are wide and shallow like the photos:
+  // long along the track and only as tall as the train needs.
+  const RAIL_HALF_Z = 0.52,
+    RAIL_HALF_Y = 0.3,
+    railOpenings = railDoors.map(({ a, y }) => ({
+      y: y + 0.09,
+      z: CZ + AZ * Math.sin(a),
+    }))
+  const nearRailOpening = (y, z) =>
+    railOpenings.some(
+      (door) =>
+        Math.abs(z - door.z) < RAIL_HALF_Z + 0.45 &&
+        Math.abs(y - door.y) < RAIL_HALF_Y + 0.42,
+    )
+  const crossesRailOpening = (u, v) =>
+    railOpenings.some((door) => {
+      for (let t = 0; t <= 1.0001; t += 0.05)
+        if (
+          Math.abs(u.z + (v.z - u.z) * t - door.z) < RAIL_HALF_Z + 0.015 &&
+          Math.abs(u.y + (v.y - u.y) * t - door.y) < RAIL_HALF_Y + 0.015
+        )
+          return true
+      return false
+    })
+  const linkAt = (x, z) => {
+    for (const { center, axis } of links) {
+      const u = x - center.x,
+        v = z - center.z
+      if (
+        Math.abs(u * axis.z - v * axis.x) < 0.58 &&
+        Math.abs(u * axis.x + v * axis.z) < 0.34
+      )
+        return true
+    }
+    return false
+  }
+  // Match the blue-grey steel roofs of the walking links. The panels still
+  // vary by facet, but they no longer read as flat white paint.
+  const silver = [
+    0x90bbc8, 0xa9cbd6, 0x88becf, 0x9cc2ce, 0xb6d3dc, 0x86b3c2,
+  ].map((c) => new T.Color(c))
+  const glaze = [0x9bbdca, 0x93b2c1, 0x89a8b8, 0xa6c4d0, 0x85a1b1].map(
+    (c) => new T.Color(c),
+  )
+  const deep = new T.Color(0x7791a2)
+  const portalTones = [0x6ba2ba, 0x5a93ad, 0x7aaec4].map((c) => new T.Color(c))
+  const linkTones = [0x5f8ea7, 0x6c9ab0, 0x4f7f9a].map((c) => new T.Color(c))
+  const opaque = { pos: [], color: [], glow: [] },
+    glazing = { pos: [], color: [], glow: [] },
+    windows = { pos: [], color: [], glow: [] },
+    oculus = { pos: [], color: [], glow: [] },
+    edges = new Map()
+  const glassWave = (az, band) =>
+    Math.sin(az * 4 + band * 0.72) +
+    0.75 * Math.sin(az * 3 - band * 1.05 + 0.9) +
+    0.35 * Math.cos(az * 7 + band * 0.4)
+  function addGlow(glass, az, band, idx) {
+    if (glass) {
+      const phase =
+          az * 1.8 + band * 0.42 + Math.sin(az * 3 - band * 0.6) * 0.8,
+        wave = 0.5 + 0.5 * Math.sin(phase),
+        wave2 = 0.5 + 0.5 * Math.sin(phase * 1.7 + 1.9),
+        warm = Math.max(0, Math.sin(phase * 0.9 + 2.6)) ** 2,
+        green = Math.max(0, Math.sin(phase * 1.2 + 4.2)) ** 3,
+        blue = 0.5 + 0.5 * Math.cos(phase * 0.8 + 0.5)
+      // Keep the night shell in a quiet steel-blue range. Strong hue changes
+      // turned the glazing into a light show.
+      return [
+        0.16 + 0.04 * wave2 + 0.02 * warm,
+        0.23 + 0.06 * wave + 0.02 * green,
+        0.34 + 0.08 * blue + 0.02 * wave2,
+      ]
+    }
+    const low = band === rings.length - 1 || idx % 3 === 0 ? 0.007 : 0.018
+    return [low * 0.8, low, low * 1.35]
+  }
+  function addTint(glass, idx, band) {
+    if (!glass) return silver[(idx + band * 3) % silver.length]
+    return (idx + band * 7) % 11 === 0
+      ? deep
+      : glaze[(idx + band * 2) % glaze.length]
+  }
+  function recordEdges(a, b, c, kind) {
+    for (const [u, v] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ]) {
+      const key = u.id < v.id ? u.id + ':' + v.id : v.id + ':' + u.id
+      let edge = edges.get(key)
+      if (!edge) edges.set(key, (edge = { a: u, b: v, kinds: new Set() }))
+      edge.kinds.add(kind)
     }
   }
-  panes(k, skin, 0.88)
-  for (let i = 0; i < 74; i++) {
-    const p = at((i * n) / 74, -4.1, 0)
-    if (Math.abs(p.z + 14.6) < 1.75) continue
-    k.tree(p.x, 3.52, p.z, 0.92 + (i % 5) * 0.087)
+  let triangleIndex = 0
+  for (const [[a, b, c], band] of tris) {
+    const x = (a.x + b.x + c.x) / 3,
+      y = (a.y + b.y + c.y) / 3,
+      z = (a.z + b.z + c.z) / 3
+    const az = Math.atan2((z - CZ) / AZ, (x - CX) / AX)
+    const portal = portalAt(x, y, z)
+    const link = !portal && linkAt(x, z)
+    const railFrame = nearRailOpening(y, z)
+    const glass = !portal && !link && !railFrame && glassWave(az, band) > 0.1
+    const window =
+      glass && band >= 3 && Math.sin(az * 2 + band * 0.28 + 0.6) > 0.45
+    let tint, target, glow, kind
+    if (portal) {
+      tint = portalTones[(triangleIndex + band) % portalTones.length]
+      target = glazing
+      kind = 'portal'
+      const warm = Math.max(0, 1 - y / 4.8)
+      glow = [0.3 + 0.18 * warm, 0.27 + 0.12 * warm, 0.22 + 0.06 * warm]
+    } else if (link) {
+      tint = linkTones[(triangleIndex + band * 2) % linkTones.length]
+      target = opaque
+      kind = 'link'
+      glow = [0.12, 0.15, 0.2]
+    } else {
+      tint = addTint(glass, triangleIndex, band)
+      target = window ? windows : opaque
+      kind = window ? 'window' : 'shell'
+      if (window) {
+        // Warm interior light behind the glass breaks up the cool shell.
+        const k = 0.9 + 0.1 * Math.sin(triangleIndex * 1.7 + band)
+        glow = [0.32 * k, 0.28 * k, 0.22 * k]
+      } else glow = addGlow(glass, az, band, a.idx + band)
+    }
+    for (const v of [a, b, c]) {
+      target.pos.push(v.l.x, v.l.y, v.l.z)
+      target.color.push(tint.r, tint.g, tint.b)
+      target.glow.push(glow[0], glow[1], glow[2])
+    }
+    recordEdges(a, b, c, kind)
+    triangleIndex++
   }
-  k.cyl(0xc7e0d7, 0, 0.14, -14, 29.98, 0.26, 27.98)
+  // A shallow apron continues the roof inward to the small oculus. It covers
+  // the wider interior seam above the cutaways so both views stay watertight.
+  const seam = rings[0]
+  let apron = seam,
+    apronPhase = 0,
+    apronIndex = 0
+  for (const [r, y] of [
+    [1.72, 4.86],
+    [1.28, 4.79],
+    [0.94, 4.72],
+    [0.72, 4.67],
+    [0.58, 4.64],
+  ]) {
+    apronPhase += (twist * 2 * pi) / seam.length
+    const next = Array.from({ length: seam.length }, (_, i) => {
+      const a = apronPhase + (2 * pi * i) / seam.length,
+        x = ox + r * cos(a),
+        z = oz + r * sin(a)
+      return { id: nextId++, ring: 0, idx: i, x, y, z, l: toLocal(x, y, z) }
+    })
+    const n = apron.length,
+      m = next.length,
+      offset = (twist * 2 * pi) / m
+    let i = 0,
+      q = 0
+    while (i < n || q < m) {
+      const nextA = i < n ? (2 * pi * (i + 1)) / n : Infinity,
+        nextB = q < m ? offset + (2 * pi * (q + 1)) / m : Infinity
+      let a, b, c
+      if (nextA < nextB) {
+        ;[a, b, c] = [apron[i % n], next[q % m], apron[(i + 1) % n]]
+        i++
+      } else {
+        ;[a, b, c] = [apron[i % n], next[q % m], next[(q + 1) % m]]
+        q++
+      }
+      const x = (a.x + b.x + c.x) / 3,
+        y = (a.y + b.y + c.y) / 3,
+        z = (a.z + b.z + c.z) / 3
+      const az = Math.atan2((z - CZ) / AZ, (x - CX) / AX)
+      const band = 20 + apronIndex
+      const glass = glassWave(az, band) > 0.1
+      const tint = addTint(glass, apronIndex, band)
+      const glow = addGlow(glass, az, band, a.idx + apronIndex)
+      for (const v of [a, b, c]) {
+        oculus.pos.push(v.l.x, v.l.y, v.l.z)
+        oculus.color.push(tint.r, tint.g, tint.b)
+        oculus.glow.push(glow[0], glow[1], glow[2])
+      }
+      recordEdges(a, b, c, 'shell')
+      apronIndex++
+    }
+    apron = next
+  }
+  function mesh(data, name, material, order) {
+    const geo = new T.BufferGeometry()
+    geo.setAttribute('position', new T.Float32BufferAttribute(data.pos, 3))
+    geo.setAttribute('color', new T.Float32BufferAttribute(data.color, 3))
+    geo.computeVertexNormals()
+    const m = new T.Mesh(geo, material)
+    facetLighting(m, data.glow)
+    m.name = name
+    m.renderOrder = order
+    k.group.add(m)
+  }
+  const reflection = skyReflection()
+  const shellMat = new Illuminated({
+    emissive: 0x0b121a,
+    side: T.DoubleSide,
+    vertexColors: true,
+    roughness: 0.3,
+    metalness: 0.16,
+    envMap: reflection,
+    envMapIntensity: 0.26,
+  })
+  shellMat.userData.glossScale = 0.26
+  glossMaterials.add(shellMat)
+  const glassMat = (opacity) => {
+    const material = new Illuminated({
+      emissive: 0x0a141d,
+      side: T.DoubleSide,
+      vertexColors: true,
+      roughness: 0.07,
+      metalness: 0.32,
+      envMap: reflection,
+      envMapIntensity: 0.55,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      forceSinglePass: true,
+    })
+    material.userData.glossScale = 0.55
+    glossMaterials.add(material)
+    return material
+  }
+  const windowsMat = glassMat(0.48),
+    portalsMat = glassMat(0.5)
+  mesh(opaque, 'Jewel gridshell', shellMat, 5)
+  mesh(oculus, 'Jewel oculus', shellMat, 5)
+  mesh(windows, 'Jewel windows', windowsMat, 5)
+  mesh(glazing, 'Jewel portals', portalsMat, 6)
+  // Discard shell, glass and ribs inside the two clean rectangular train holes.
+  const cutRailOpenings = (material) => {
+    const base = material.onBeforeCompile
+    material.customProgramCacheKey = () => 'jewelRailOpenings'
+    material.onBeforeCompile = (shader) => {
+      base(shader)
+      const check = railOpenings
+        .map(
+          ({ y, z }) =>
+            `(abs(jewelWorld.z-(${z.toFixed(4)}))<${RAIL_HALF_Z.toFixed(3)}&&abs(jewelWorld.y-(${y.toFixed(4)}))<${RAIL_HALF_Y.toFixed(3)})`,
+        )
+        .join('||')
+      shader.vertexShader =
+        'varying vec3 jewelWorld;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\njewelWorld=(modelMatrix*vec4(transformed,1.)).xyz;',
+        )
+      shader.fragmentShader =
+        'varying vec3 jewelWorld;\n' +
+        shader.fragmentShader.replace(
+          '#include <clipping_planes_fragment>',
+          `#include <clipping_planes_fragment>\nif(${check}) discard;`,
+        )
+    }
+  }
+  for (const material of [shellMat, windowsMat, portalsMat])
+    cutRailOpenings(material)
+  const lastRing = rings.length - 1
+  for (const edge of edges.values()) {
+    const { a: u, b: v, kinds } = edge
+    if (crossesRailOpening(u, v)) continue
+    const weight = ((u.ring + v.ring) / 2 / lastRing) ** 0.8
+    let width, colour
+    if (kinds.has('window')) {
+      const frame = kinds.has('shell') || kinds.has('portal')
+      width = frame ? 0.11 : 0.065
+      colour = lit(frame ? 0xf4f5f0 : 0xe4f0f2, frame ? 0x6c86a6 : 0x5a7a9a)
+    } else if (kinds.has('portal') && kinds.has('shell')) {
+      width = 0.19
+      colour = lit(0xfffdf4, 0x8ea6c6)
+    } else if (kinds.has('portal')) {
+      width = 0.075
+      colour = lit(0xe6f0f2, 0x607f9d)
+    } else if (kinds.has('link')) {
+      width = 0.115
+      colour = lit(0xf5f5ee, 0x6c86a6)
+    } else {
+      width = u.ring === v.ring ? 0.042 + 0.055 * weight : 0.05 + 0.085 * weight
+      colour = lit(0xf2f3ec, 0x6b82a4)
+    }
+    k.line(colour, u.l, v.l, width)
+  }
+  k.cyl(0xd7dcd3, 0, 0.14, -14, 29.98, 0.26, 27.98)
 }

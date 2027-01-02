@@ -380,7 +380,26 @@
           hidden
         ></div>
       </div>
-      <div id="levels" role="group" aria-label="Cutaway level"></div>
+      <div
+        id="levels"
+        role="group"
+        aria-label="Cutaway level"
+        title="Level numbers are local to each terminal. T3 L2 is level with Jewel L3."
+      >
+        <button
+          id="levelHelp"
+          type="button"
+          aria-label="About level numbers"
+          aria-expanded="false"
+          aria-controls="levelTip"
+        >
+          ?
+        </button>
+      </div>
+      <div id="levelTip" role="note" hidden>
+        <strong>Levels are local</strong>
+        <p>T3 L2 is at the same height as Jewel L3.</p>
+      </div>
       <div id="pins"></div>
       <button id="mini" title="Pan across floor">
         <canvas width="360" height="218"></canvas>
@@ -464,7 +483,13 @@
         <i data-icon="tag"></i>
       </button>
     </aside>
-    <button id="help" title="About and controls">?</button>
+    <button
+      id="help"
+      title="About and controls"
+      aria-label="About and controls"
+    >
+      <i data-icon="info"></i>
+    </button>
     <button id="share" title="Share" aria-label="Share" popovertarget="links">
       <i data-icon="share"></i>
     </button>
@@ -622,7 +647,11 @@
             <strong>Roof</strong> restores the exterior.
           </dd>
         </dl>
-        <p>If a floor is missing, the map shows the next floor below it.</p>
+        <p>
+          Level numbers are local to each terminal. T3 L2 is at the same height
+          as Jewel L3. If a floor is missing, the map shows the next floor below
+          it.
+        </p>
       </details>
       <details>
         <summary>Walk, ride &amp; board</summary>

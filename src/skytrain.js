@@ -75,6 +75,34 @@ export function railRise(id, z) {
   const u = clamp((-z - 36) / 19)
   return 0.56 * u * u * (3 - 2 * u)
 }
+// Crossings of the B-E tracks through the Jewel envelope in Roof view.
+export const jewelRailDoors = (() => {
+  const doors = []
+  for (const id of [6, 7]) {
+    const path = tracks[id],
+      n = Math.ceil(path.getLength() / 0.02)
+    let prev = null
+    for (let i = 0; i <= n; i++) {
+      const p = path.getPoint(i / n)
+      const q = Math.hypot((p.x + 4.6) / 10.35, (p.z + 60.6) / 7.84) - 1
+      if (prev && prev.q * q < 0) {
+        const t = prev.q / (prev.q - q),
+          x = prev.p.x + (p.x - prev.p.x) * t,
+          z = prev.p.z + (p.z - prev.p.z) * t,
+          a = Math.atan2((z + 60.6) / 7.84, (x + 4.6) / 10.35)
+        if (
+          !doors.some(
+            (d) =>
+              Math.abs(Math.atan2(Math.sin(a - d.a), Math.cos(a - d.a))) < 0.02,
+          )
+        )
+          doors.push({ a, y: roofRail + railRise(id, z) })
+      }
+      prev = { p, q }
+    }
+  }
+  return doors
+})()
 
 export function passengerTrain(p, q) {
   const shared = p.title.includes('public') ? 1 : 0

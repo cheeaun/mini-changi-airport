@@ -29,7 +29,13 @@ import { airspace } from './flights.js'
 import { cutaway } from './xray.js'
 import { renderQuality } from './quality.js'
 import { T, V, pi, cos, sin } from './kit.js'
-import { places, floorContext, landmark, bearing } from './airport.js'
+import {
+  places,
+  floorContext,
+  landmark,
+  bearing,
+  linkBands,
+} from './airport.js'
 import { guide } from './guide.js'
 import { prewarmFloorTextures } from './prewarm.js'
 import { buildCampus } from './build-campus.js'
@@ -62,6 +68,7 @@ const icons = {
   plane:
     'M10 9V4Q12 -1 14 4V9L22 14V16L14 14V19L17 21V22L12 21L7 22V21L10 19V14L2 16V14Z',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z M16.5 16.5 21 21',
+  info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11v6 M12 7.5h.01',
 }
 function icon(key) {
   return (
@@ -378,14 +385,16 @@ function collectInteriorLods() {
   const meshes = [],
     models = [],
     seen = new Set()
+  const roof = new Set(world.roofInterior)
   for (const model of [
     ...world.decks,
     ...world.lower.map(({ model }) => model),
+    ...world.roofInterior,
   ]) {
     if (!model || seen.has(model)) continue
     seen.add(model)
     if (model.detailMeshes) meshes.push(...model.detailMeshes)
-    if (model.crowd) models.push(model)
+    if (model.crowd && !roof.has(model)) models.push(model)
   }
   detailMeshes = meshes
   crowdModels = models
@@ -408,6 +417,52 @@ function updateInteriorLod(span, focus) {
     if (model.crowd.visible !== show) model.crowd.visible = show
   }
 }
+let roofInteriorShown = false,
+  roofInteriorCut = null,
+  roofInteriorTask = null
+function nearLink(x, z) {
+  for (const segments of linkBands)
+    for (const seg of segments) {
+      const dx = seg.bx - seg.ax,
+        dz = seg.bz - seg.az,
+        t = Math.min(
+          1,
+          Math.max(
+            0,
+            ((x - seg.ax) * dx + (z - seg.az) * dz) / (dx * dx + dz * dz || 1),
+          ),
+        )
+      if (Math.hypot(x - seg.ax - dx * t, z - seg.az - dz * t) < 16) return true
+    }
+  return false
+}
+function syncRoofInterior(span, focus) {
+  const close =
+    world.cut === 'Roof' &&
+    span <= 42 &&
+    (Math.hypot(focus.x + 4.6, focus.z + 60.6) < 24 ||
+      nearLink(focus.x, focus.z))
+  if (close && !world.roofInteriorReady && !roofInteriorTask) {
+    roofInteriorTask = preloadFloors()
+      .then(() => world.loadRoofInterior(nextFrame))
+      .then(() => {
+        collectInteriorLods()
+        renderer.shadowMap.needsUpdate = true
+      })
+      .catch(() => {})
+      .finally(() => {
+        roofInteriorTask = null
+      })
+  }
+  const show = close && world.roofInteriorReady
+  if (show !== roofInteriorShown || world.cut !== roofInteriorCut) {
+    world.setRoofInterior(show)
+    roofInteriorShown = show
+    roofInteriorCut = world.cut
+    collectInteriorLods()
+    renderer.shadowMap.needsUpdate = true
+  }
+}
 function refresh() {
   revision = world.revision
   collectInteriorLods()
@@ -417,6 +472,7 @@ function refresh() {
   renderer.shadowMap.needsUpdate = true
   lastView = ''
   for (const b of $('levels').children) {
+    if (b.tagName !== 'BUTTON' || b.id === 'levelHelp') continue
     const current = b.textContent === world.cut
     b.classList.toggle('active', current)
     b.setAttribute('aria-pressed', String(current))
@@ -627,6 +683,50 @@ function labelLevels() {
   }
 }
 labelLevels()
+// Keep the level help button after the level buttons in the DOM. The
+// vertical panel and the phone bar both show it at the end of the list.
+const levelPanel = $('levels'),
+  levelHelp = $('levelHelp'),
+  levelTip = $('levelTip')
+levelPanel.append(levelHelp)
+function closeLevelTip() {
+  if (levelTip.hidden) return
+  levelTip.hidden = true
+  levelHelp.setAttribute('aria-expanded', 'false')
+}
+function placeLevelTip() {
+  const r = levelHelp.getBoundingClientRect(),
+    w = levelTip.offsetWidth,
+    h = levelTip.offsetHeight
+  let x, y
+  if (matchMedia('(max-width: 720px)').matches) {
+    const panel = levelPanel.getBoundingClientRect()
+    x = panel.left + (panel.width - w) / 2
+    y = r.bottom + 9
+  } else {
+    x = Math.max(r.right + 12, levelPanel.getBoundingClientRect().right + 12)
+    y = r.top + (r.height - h) / 2
+  }
+  levelTip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + 'px'
+  levelTip.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + 'px'
+}
+levelHelp.addEventListener('click', (e) => {
+  e.stopPropagation()
+  if (levelTip.hidden) {
+    levelTip.hidden = false
+    levelHelp.setAttribute('aria-expanded', 'true')
+    placeLevelTip()
+  } else closeLevelTip()
+})
+document.addEventListener('pointerdown', (e) => {
+  if (levelTip.hidden) return
+  if (levelTip.contains(e.target) || levelHelp.contains(e.target)) return
+  closeLevelTip()
+})
+window.addEventListener('resize', closeLevelTip)
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeLevelTip()
+})
 const toast = feedback()
 reset()
 focus.copy(target)
@@ -1883,6 +1983,7 @@ function render(now) {
   let changed = lastView !== view
   lastView = view
   updateStaticCulling(culling, span, innerHeight)
+  syncRoofInterior(span, focus)
   updateInteriorLod(span, focus)
   updateExteriorDetail(
     exteriorDetail,

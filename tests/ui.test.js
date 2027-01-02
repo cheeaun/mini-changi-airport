@@ -601,6 +601,28 @@ window.panPins = (dx) => {
     }
     for (const width of [360, 1024]) {
       await page.setViewportSize({ width, height: 660 })
+      const levelHelp = page.locator('#levelHelp')
+      const levelTip = page.locator('#levelTip')
+      assert(await levelHelp.isVisible())
+      const helpBox = await levelHelp.boundingBox()
+      assert(helpBox.width <= 24 && helpBox.height <= 24)
+      await levelHelp.click()
+      await levelTip.waitFor()
+      assert(await levelTip.isVisible())
+      assert.equal(await levelHelp.getAttribute('aria-expanded'), 'true')
+      assert.match(await levelTip.innerText(), /T3 L2.*Jewel L3/)
+      if (width <= 720) {
+        const panelBox = await page.locator('#levels').boundingBox()
+        const tipBox = await levelTip.boundingBox()
+        assert(
+          Math.abs(
+            tipBox.x + tipBox.width / 2 - (panelBox.x + panelBox.width / 2),
+          ) < 2,
+        )
+      }
+      await page.keyboard.press('Escape')
+      assert(!(await levelTip.isVisible()))
+      assert.equal(await levelHelp.getAttribute('aria-expanded'), 'false')
       const level = page.locator('#levels button:enabled').first()
       await level.hover()
       const tip = page.locator('#controlTip')
@@ -621,6 +643,7 @@ window.panPins = (dx) => {
       await page.waitForFunction(() =>
         document.querySelector('#controlTip')?.textContent.includes('T1'),
       )
+      assert.equal(await page.locator('#help i[data-icon="info"]').count(), 1)
       await page.click('#help')
       await guide.waitFor()
       assert.equal(await guide.locator('summary').count(), 4)

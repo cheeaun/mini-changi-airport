@@ -19,7 +19,7 @@ import {
 } from './kit.js'
 import { escalator } from './escalator.js'
 import { ways } from './roads.js'
-import { airport } from './airport.js'
+import { airport, linkBands } from './airport.js'
 import {
   levels,
   directory,
@@ -31,9 +31,9 @@ import {
 } from './inside.js'
 import { traveller } from './hotel.js'
 
-import { heights } from './grade.js'
+import { heights, levelHeight } from './grade.js'
 export const cuts = ['Roof', ...Object.keys(heights).reverse()]
-export const height = (l) => heights[levelName(l)]
+export const height = (l) => levelHeight(l)
 const ease = (u) => u * u * (3 - 2 * u)
 const clamp = (u) => Math.min(1, Math.max(0, u))
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -197,6 +197,9 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
   group.add(field.group, avatar, bus)
   let cut,
     decks = [],
+    roofModels = [],
+    roofTask = null,
+    roofReady = false,
     active,
     ride,
     lift,
@@ -213,9 +216,9 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
       m.level = level
       m.extra = extraLinks(i, level)
       if (level === hotelDoor.level) {
-        m.group.position.set(m.extent.x, heights.L2, m.extent.z)
+        m.group.position.set(m.extent.x, height(level), m.extent.z)
       } else if (i === 5) {
-        m.group.position.set(-16.5, heights.L3, -37.5)
+        m.group.position.set(-16.5, height(level), -37.5)
         m.group.scale.setScalar(0.18)
         m.group.rotation.y = pi / 2
         m.local = ({ x, z }) => V((-37.5 - z) / 0.18, 0, (x + 16.5) / 0.18)
@@ -235,15 +238,23 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
   function setCacheLimit(keep) {
     cacheKeep = keep
   }
+  // Floors carry local level names, not one global elevation. Pick the named
+  // floor when it exists. Otherwise pick the highest floor below that label.
+  function floorFor(list, label) {
+    const rank = cuts.indexOf(label),
+      found = list
+        .map((level) => [level, cuts.indexOf(levelName(level))])
+        .filter(([, r]) => r >= rank)
+        .sort((a, b) => a[1] - b[1])
+    return found[0]?.[0] ?? null
+  }
   function deckPlan(label) {
     if (label === 'Roof') return []
-    const plan = levels.map((list) => {
-      const level = list.findLast((l) => height(l) <= heights[label])
-      return level || null
-    })
-    if (heights[label] >= heights.L2)
+    const plan = levels.map((list) => floorFor(list, label))
+    const rank = cuts.indexOf(label)
+    if (rank <= cuts.indexOf('L2'))
       plan.push(
-        heights[label] >= heights.L3 ? terraceLift.level : hotelDoor.level,
+        rank <= cuts.indexOf('L3') ? terraceLift.level : hotelDoor.level,
       )
     return plan
   }
@@ -255,9 +266,158 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
       o.castShadow = !buried && o.userData.shadow
     })
   }
+  // Reuse the real Jewel levels inside the exterior shell in Roof view, plus
+  // the real interior floors of the two walking links. Load them lazily when
+  // the view zooms close to Jewel or either link.
+  const roofLevels = [
+    'jewel.l1',
+    'jewel.l2',
+    'jewel.l3',
+    'jewel.l4',
+    'jewel.l5',
+  ]
+  const roofLinkLevels = [
+    { index: 1, level: 't2.l3', link: 0 },
+    { index: 2, level: 't3.l2', link: 1 },
+  ]
+  // Clipped material copies hide interior geometry outside the Jewel shell
+  // and outside the link corridors while Roof view is active. Floor cuts keep
+  // the original materials.
+  const roofSwaps = new Map()
+  let roofClipId = 0,
+    roofClipsActive = false
+  function clipRoofMaterial(source, clip) {
+    const clipped = source.clone(),
+      base = source.onBeforeCompile,
+      id = ++roofClipId
+    if (source.glowStrength !== undefined)
+      clipped.glowStrength = source.glowStrength
+    const ellipse =
+      'length((roofClipWorld.xz-vec2(-4.6,-60.6))/vec2(10.35,7.84))'
+    let test
+    if (clip === 'jewel') test = `if(${ellipse}>1.0)discard;`
+    else {
+      let corridor = 'bool inLink=false;\n'
+      for (const seg of linkBands[clip.link]) {
+        const s = (n) => n.toFixed(4)
+        corridor += `{vec2 a=vec2(${s(seg.ax)},${s(seg.az)});vec2 b=vec2(${s(seg.bx)},${s(seg.bz)});vec2 pa=roofClipWorld.xz-a;vec2 ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);if(length(pa-ba*h)<mix(${s(seg.ra)},${s(seg.rb)},h)+0.06)inLink=true;}\n`
+      }
+      test = `${corridor}if(!(${ellipse}>=1.0&&inLink))discard;`
+    }
+    clipped.onBeforeCompile = (shader) => {
+      if (base) base.call(clipped, shader)
+      if (
+        !shader.vertexShader.includes('#include <begin_vertex>') ||
+        !shader.fragmentShader.includes('#include <clipping_planes_fragment>')
+      )
+        return
+      shader.vertexShader =
+        'varying vec3 roofClipWorld;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            roofClipWorld=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;
+          #else
+            roofClipWorld=(modelMatrix*vec4(transformed,1.)).xyz;
+          #endif`,
+        )
+      shader.fragmentShader =
+        'varying vec3 roofClipWorld;\n' +
+        shader.fragmentShader.replace(
+          '#include <clipping_planes_fragment>',
+          `#include <clipping_planes_fragment>
+          ${test}`,
+        )
+    }
+    clipped.customProgramCacheKey = () => 'roofClip/' + id
+    return clipped
+  }
+  function prepareRoofClips(model, clip = 'jewel') {
+    const bySource = new Map(),
+      list = []
+    model.group.traverse((o) => {
+      if (!o.isMesh || Array.isArray(o.material)) return
+      const source = o.material
+      let clipped = bySource.get(source)
+      if (!clipped)
+        bySource.set(source, (clipped = clipRoofMaterial(source, clip)))
+      list.push([o, source, clipped])
+    })
+    roofSwaps.set(model, list)
+  }
+  const restoreRoofClips = () => {
+    if (!roofClipsActive) return
+    for (const list of roofSwaps.values())
+      for (const [mesh, source] of list) mesh.material = source
+    roofClipsActive = false
+  }
+  function loadRoofInterior(wait) {
+    if (roofReady) return Promise.resolve(true)
+    if (roofTask) return roofTask
+    roofTask = (async () => {
+      for (const level of roofLevels) {
+        const fresh = !cache.has(level)
+        const model = load(4, level)
+        if (!roofModels.includes(model)) {
+          roofModels.push(model)
+          if (model.recessed) shadeLower(model, false)
+          prepareRoofClips(model, 'jewel')
+        }
+        if (fresh && wait) await wait()
+      }
+      for (const { index, level, link } of roofLinkLevels) {
+        const fresh = !cache.has(level)
+        const model = load(index, level)
+        if (!roofModels.includes(model)) {
+          roofModels.push(model)
+          if (model.recessed) shadeLower(model, false)
+          prepareRoofClips(model, { link })
+        }
+        if (fresh && wait) await wait()
+      }
+      roofReady = true
+      return true
+    })().finally(() => {
+      roofTask = null
+    })
+    return roofTask
+  }
+  function setRoofInterior(shown) {
+    // On a floor cut, applyDecks owns every floor group. Restore the original
+    // materials if they are still clipped, but do not hide the shown deck.
+    if (cut !== 'Roof') {
+      restoreRoofClips()
+      return false
+    }
+    const on = !!shown && roofReady
+    if (!on) restoreRoofClips()
+    for (const model of roofModels) {
+      model.group.visible = on
+      if (on) {
+        stackPlan(model, [])
+        shadeLower(model, false)
+        if (model.overhead) model.overhead.visible = true
+      }
+      if (model.waterfall) model.waterfall.visible = false
+      if (model.crowd) model.crowd.visible = false
+      // Roof view has no active cut slab. Keep the floor from touching the
+      // stencil bit that the control tower uses for its occlusion dots.
+      if (model.mesh) model.mesh.material.stencilRef = on ? 0 : 2
+    }
+    if (on && !roofClipsActive) {
+      for (const list of roofSwaps.values())
+        for (const [mesh, , clipped] of list) mesh.material = clipped
+      roofClipsActive = true
+    }
+    if (on) revision++
+    return on
+  }
   function applyDecks(label, plan) {
+    restoreRoofClips()
     cut = label
     for (const m of decks) if (m) m.group.visible = false
+    for (const m of roofModels) m.group.visible = false
     decks = plan.map((level, i) => (level ? load(i, level) : null))
     for (const m of decks)
       if (m) {
@@ -268,9 +428,11 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
         if (m.waterfall) m.waterfall.visible = true
         if (m.overhead) m.overhead.visible = true
         if (m.garden) m.garden.visible = true
+        if (m.mesh) m.mesh.material.stencilRef = 2
       }
     if (cache.has(hotelDoor.level))
-      cache.get(hotelDoor.level).group.visible = heights[label] >= heights.L2
+      cache.get(hotelDoor.level).group.visible =
+        label !== 'Roof' && cuts.indexOf(label) <= cuts.indexOf('L2')
     lower.length = 0
     lowerJob = label === 'Roof' ? null : lowerSteps(label)
     lowerComplete = label === 'Roof'
@@ -833,6 +995,7 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     const active = new Set()
     for (const m of decks) if (m) active.add(m.level)
     for (const { model } of lower) active.add(model.level)
+    for (const model of roofModels) active.add(model.level)
     const spare = [...cache.keys()]
       .filter((level) => !active.has(level))
       .sort((a, b) => (lastUsed.get(a) ?? 0) - (lastUsed.get(b) ?? 0))
@@ -868,6 +1031,8 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     slice,
     sliceChunks,
     fillLower,
+    loadRoofInterior,
+    setRoofInterior,
     place,
     move,
     rides,
@@ -886,6 +1051,12 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
     },
     get decks() {
       return decks
+    },
+    get roofInterior() {
+      return roofModels
+    },
+    get roofInteriorReady() {
+      return roofReady
     },
     get revision() {
       return revision

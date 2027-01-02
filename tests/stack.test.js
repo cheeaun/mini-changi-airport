@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { cuts } from '../src/campus.js'
 import { sharedCampus } from './shared-world.js'
 import { T, V } from '../src/kit.js'
-import { bridgeRise } from '../src/inside.js'
 globalThis.document = {
   createElement: () => ({
     getContext: () => ({ fillText() {}, fillRect() {} }),
@@ -57,7 +56,7 @@ function index(m) {
     mesh = m.mesh
   const positions = mesh.geometry.attributes.position
   // Independently identify the rendered structural layer in the combined
-  // surface mesh, including the rise on the T3 bridge.
+  // surface mesh, including the raised T3 L2 floor.
   const point = (i) =>
     V().fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld)
   function add(b, item) {
@@ -70,14 +69,7 @@ function index(m) {
   eachPart(m, (o, b, i) => {
     if (o === mesh) {
       const p = [point(i), point(i + 1), point(i + 2)]
-      if (
-        p.every(
-          (v) =>
-            Math.abs(
-              v.y - y + 0.08 - (m.level === 't3.l2' ? bridgeRise(v.x, v.z) : 0),
-            ) < 0.00001,
-        )
-      ) {
+      if (p.every((v) => Math.abs(v.y - y + 0.08) < 0.00001)) {
         count++
         const triangle = new T.Triangle(
           ...p.map((v) => {

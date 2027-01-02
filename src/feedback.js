@@ -15,7 +15,7 @@ export function feedback() {
     owner = null
   }
   for (const b of document.querySelectorAll(
-    'aside button,footer button,#help,#levels button,#mini,#search',
+    'aside button,footer button,#help,#levels button:not(#levelHelp),#mini,#search',
   )) {
     const text = b.title || b.getAttribute('aria-label') || b.textContent
     if (

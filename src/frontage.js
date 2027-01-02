@@ -3,6 +3,15 @@ const { sin, cos, PI: pi } = Math
 // Frontage lengths follow the passenger map's first and last door.
 // Local +X points along the kerb, +Z out from the hall.
 export const jewelCrossings = [-9.55, -3.19, 1.15]
+// Interior lift bays beside the T2 and T3 links follow the bridge axes.
+export const linkLiftTurns = [
+  { x: 4.2, z: -56.13, angle: -0.5890508211930039 },
+  { x: -14.75, z: -57.1, angle: 0.5755590101191137 },
+]
+export function linkLiftAngle(x, z) {
+  const turn = linkLiftTurns.find((p) => Math.hypot(x - p.x, z - p.z) < 0.6)
+  return turn ? turn.angle : null
+}
 const fronts = [
   ['t1.l2', -4.87, -72.53, 0, 19.34, [-8.45, -4.82, 0, 4.8, 8.43]],
   ['t1.b1', -4.65, -65.98, 0, 14.9, [-4.43, -3.65, -2.02, 1.34, 3.05, 3.83]],

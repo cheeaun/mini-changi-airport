@@ -180,19 +180,59 @@ assert.equal(count(0xff1310), 24)
 assert.equal(count(0x64e1ff), 44)
 assert.equal(count(0x587989), 24)
 for (const name of ['T2 Link', 'T3 Link', 'Jewel gridshell']) {
-  const { position, backlight } = named(name).geometry.attributes
-  assert.equal(position.count, backlight.count)
+  const object = named(name)
+  const meshes = object.isGroup ? object.children : [object]
+  const glass = object.isGroup
+    ? object.children.find((mesh) => mesh.name.endsWith(' glass'))
+    : null
+  if (glass) assert(glass.material.transparent && glass.material.opacity < 0.6)
   let bright = 0,
     dark = 0
-  for (let i = 0; i < position.count; i++) {
-    const value = backlight.getZ(i)
-    assert(Number.isFinite(value))
-    if (value > 0.12) bright++
-    if (value < 0.01) dark++
-    if (name !== 'Jewel gridshell' && value > 0)
-      assert(position.getY(i) > 2.27 && position.getY(i) < 2.69)
+  for (const mesh of meshes) {
+    const { position, backlight } = mesh.geometry.attributes
+    assert.equal(position.count, backlight.count)
+    for (let i = 0; i < position.count; i++) {
+      const value = backlight.getZ(i)
+      assert(Number.isFinite(value))
+      if (value > 0.12) bright++
+      if (value < 0.01) dark++
+      if (name !== 'Jewel gridshell' && value > 0)
+        assert(
+          position.getY(i) > heights.L2 + 0.159 &&
+            position.getY(i) < heights.L3 + 0.561,
+        )
+    }
   }
   assert(bright > 20 && dark > 20, name)
+}
+// The night shell stays in a quiet steel-blue range. Bright glass facets keep
+// a cool hue and avoid the saturated multicolour light show.
+{
+  const { backlight } = named('Jewel gridshell').geometry.attributes
+  let max = 0
+  for (let i = 0; i < backlight.count; i++) {
+    const r = backlight.getX(i),
+      g = backlight.getY(i),
+      b = backlight.getZ(i)
+    if (b <= 0.12) continue
+    assert(b >= g && g >= r - 0.02, 'Jewel night hue')
+    assert(b <= 0.45, 'Jewel night brightness')
+    assert(b - r <= 0.29, 'Jewel night saturation')
+    max = Math.max(max, b)
+  }
+  assert(max > 0.3, 'Jewel night glow')
+}
+// Some window clusters stay warm, like lit rooms behind the glass.
+{
+  const { backlight } = named('Jewel windows').geometry.attributes
+  let warm = 0
+  for (let i = 0; i < backlight.count; i++)
+    if (
+      backlight.getX(i) > backlight.getZ(i) + 0.03 &&
+      backlight.getX(i) > 0.15
+    )
+      warm++
+  assert(warm > 20, 'Jewel night windows must stay warm')
 }
 const surfaces = [
   named('Surface pavement'),

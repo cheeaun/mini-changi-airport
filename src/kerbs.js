@@ -1,6 +1,6 @@
 import doorMarkers from '../data/doors.json' with { type: 'json' }
 import { palm } from './landscape.js'
-import { heights } from './grade.js'
+import { heights, levelHeight } from './grade.js'
 import {
   T,
   illuminateHall,
@@ -42,6 +42,7 @@ function populate(p, roof, anim) {
     labels = shopSigns(k, [])
   const departure = level.endsWith('l2')
   const color = departure ? 0x216fa3 : 0x008675
+  const lift = Math.max(0, levelHeight(level) - heights.L2)
   const lane = curb + width / 2
   const inset = roof ? Math.max(0.61, p.inset) : p.inset
   k.box(
@@ -53,6 +54,10 @@ function populate(p, roof, anim) {
     0.164,
     curb + inset,
   )
+  if (lift && !roof) {
+    // T3 L2 is a tall floor. Fill the gap below its raised kerb platform.
+    k.box(0x6b7c83, 0, -lift / 2, (curb - inset) / 2, w, lift, curb + inset)
+  }
   if (level.endsWith('l1')) k.box(0x9caeb2, 0, -0.153, curb / 2, w, 0.156, curb)
   k.box(white, 0, 0.025, curb, w, 0.071, 0.042)
   k.box(0xf4c458, 0, 0.027, curb + 0.04, w, 0.012, 0.037)
@@ -190,7 +195,7 @@ function populate(p, roof, anim) {
       const u = w * (j / 16 - 0.5)
       k.box(0x507989, u, h, 0.66, 0.061, 0.082, 4.04)
       if (j % 2 === 0) {
-        k.cyl(0x7c9ca8, u, h / 2, 0.32, 0.093, h)
+        k.cyl(0x7c9ca8, u, (h - lift) / 2, 0.32, 0.093, h + lift)
         k.line(0x9cbcc7, [u, h - 0.54, 0.32], [u, h, 1.72], 0.046)
       }
       if (j < 16) {
@@ -315,7 +320,7 @@ export function kerbs(root, anim) {
     parts.push({ g, p })
     if (p.level.endsWith('.l2')) {
       const ext = populate(p, true, anim)
-      ext.position.y = heights.L2
+      ext.position.y = levelHeight(p.level)
       root.add(ext)
       parts.push({ g: ext, p, roof: true })
     }
@@ -325,13 +330,11 @@ export function kerbs(root, anim) {
       const m = decks[Number(p.level[1]) - 1]
       const arrival = p.level.endsWith('.l1')
       g.visible = arrival
-        ? !decks.length || (m && m.group.position.y >= heights.L1)
+        ? !decks.length || (m && m.group.position.y >= levelHeight(p.level))
         : roof
           ? !decks.length
-          : !!m &&
-            m.group.position.y >= heights[p.level.split('.')[1].toUpperCase()]
-      if (!roof && g.visible)
-        g.position.y = heights[p.level.split('.')[1].toUpperCase()]
+          : !!m && m.group.position.y >= levelHeight(p.level)
+      if (!roof && g.visible) g.position.y = levelHeight(p.level)
     }
   }
 }

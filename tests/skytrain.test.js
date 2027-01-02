@@ -326,7 +326,9 @@ assert(ramps > 0)
 world.slice('Roof')
 const bridge = collisionIndex(roof, false)
 for (const label of ['T2 Link', 'T3 Link'])
-  bridge(field.group.getObjectByName(label))
+  field.group.getObjectByName(label).traverse((mesh) => {
+    if (mesh.isMesh) bridge(mesh)
+  })
 
 // Pair each platform with a different track end. Check both ends of
 // the face, so a rotated platform cannot pass by touching at one point.

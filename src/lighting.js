@@ -178,7 +178,8 @@ export function setSun(light) {
   night.value = light.night
   for (const material of lightMaterials) material.visible = night.value > 0
   for (const material of glossMaterials)
-    material.envMapIntensity = 0.08 + 0.9 * light.daylight
+    material.envMapIntensity =
+      (0.08 + 0.9 * light.daylight) * (material.userData.glossScale ?? 1)
   solar.direction.copy(light.direction)
   solar.direct = light.direct
 }
@@ -436,12 +437,18 @@ function fillLight(shader, rgb) {
 
 // Illuminate selected triangles of a continuous skin without adding a
 // duplicate surface or a light per facet. Values are linear RGB.
+const facetLit = new WeakSet()
 export function facetLighting(mesh, colours) {
   mesh.geometry.setAttribute(
     'backlight',
     new T.Float32BufferAttribute(colours, 3),
   )
-  mesh.material.onBeforeCompile = (s) => {
+  const material = mesh.material
+  if (facetLit.has(material)) return
+  facetLit.add(material)
+  const base = material.onBeforeCompile
+  material.onBeforeCompile = (s, renderer) => {
+    if (base) base.call(material, s, renderer)
     s.uniforms.night = night
     s.vertexShader =
       'attribute vec3 backlight; varying vec3 glowRGB;\n' +

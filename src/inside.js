@@ -55,7 +55,7 @@ import {
   onGuideway,
   trainOpening,
 } from './skytrain.js'
-import { sidewalk, jewelCrossings } from './frontage.js'
+import { sidewalk, jewelCrossings, linkLiftAngle } from './frontage.js'
 import layout from '../data/layout.json' with { type: 'json' }
 import bridgeData from '../data/bridges.json' with { type: 'json' }
 import { heights } from './grade.js'
@@ -120,33 +120,8 @@ export function loadFloorData() {
   }))
 }
 
-// The west link belongs to T3 L2 in the passenger map, including the
-// landing shared with Jewel L3. Raise the entire span only once.
-export function bridgeRise(x, z) {
-  if (x < -20.45 || z > -30.25 || z < -58 || x > -13.65) return 0
-  return (heights.L3 - heights.L2) * Math.min(1, (-z - 30.25) / 22.6)
-}
-function slopeLink(mesh, k, decals = []) {
-  for (const target of [mesh, ...decals]) {
-    const attr = target.geometry.attributes.position
-    for (let i = 0; i < attr.count; i++)
-      attr.setY(i, attr.getY(i) + bridgeRise(attr.getX(i), attr.getZ(i)))
-    target.geometry.computeVertexNormals()
-  }
-  slopeParts(k)
-}
-function slopeParts(k) {
-  for (const items of k.parts.values())
-    for (const [m] of items) {
-      const e = m.elements,
-        y = bridgeRise(e[12], e[14])
-      if (y <= 0) continue
-      e[13] += y
-      if (e[14] > -52.85)
-        for (const i of [0, 4, 8])
-          e[i + 1] -= (e[i + 2] * (heights.L3 - heights.L2)) / 22.6
-    }
-}
+// T3 L2 is a tall departure floor at the Jewel L3 link height. The west
+// bridge is level in the model, so its interior floor keeps the same height.
 const attractions = [
   'Kinetic Rain',
   'The Wonderfall',
@@ -1404,13 +1379,7 @@ function crowds(k, points, clear, anim, level, boundary, blocks, space) {
           u = 0.5 + 0.5 * sin(a)
         const px = x + dx * u,
           pz = z + dz * u
-        guest.position.set(
-          px,
-          0.018 +
-            0.01 * sin(11 * t) +
-            (level === 't3.l2' ? bridgeRise(px, pz) : 0),
-          pz,
-        )
+        guest.position.set(px, 0.018 + 0.01 * sin(11 * t), pz)
         guest.rotation.y = Math.atan2(dx, dz) + (cos(a) < 0 ? pi : 0)
         guest.updateMatrix()
       }
@@ -1723,11 +1692,7 @@ export function interior(
   const boards = new Kit(),
     lettering = shopSigns(boards, resources)
   boards.group.name = 'Overhead row and reclaim signs'
-  const offset =
-    level === 't3.l2'
-      ? bridgeRise
-      : (x, z) =>
-          extension(x, z) ? bridgeRise(x, z) - (heights.L3 - heights.L2) : 0
+  const offset = () => 0
   const belts = walkways(k, level, anim, offset)
   if (level === 'jewel.l3')
     for (const [x, z, u, v, width, length] of layout.belts['t3.l2']) {
@@ -2380,8 +2345,15 @@ export function interior(
           0.012,
         )
       }
+      const turn = linkLiftAngle(x, z)
       car.box(white, 0, 0.59, 0, width + 0.04, 0.05, depth + 0.04)
-      k.merge(car, x, 0, z, lobby ? (x < orchisAisle ? pi / 2 : -pi / 2) : 0)
+      k.merge(
+        car,
+        x,
+        0,
+        z,
+        lobby ? (x < orchisAisle ? pi / 2 : -pi / 2) : (turn ?? 0),
+      )
     }
   }
 
@@ -2762,7 +2734,6 @@ export function interior(
     }
   }
   signs.finish()
-  if (level === 't3.l2') slopeParts(s.glass)
   const candidates = remaining.filter((p) => {
     if (rooms.some((r) => r.pins.includes(p))) return false
     if (['food', 'retail', 'lounge'].includes(p.kind))
@@ -2882,7 +2853,6 @@ export function interior(
     blocks,
     space,
   )
-  if (level === 't3.l2') slopeParts(crowd)
   crowd.group.name = 'Travellers'
   crowd.group.userData.dynamic = true
   k.group.add(crowd.finish())
@@ -2922,7 +2892,6 @@ export function interior(
   const mesh = s.finish(level, index, extent, resources)
   const decals = mesh.userData.decals ?? []
   if (waterfall) waterfall.userData.dynamic = true
-  if (level === 't3.l2') slopeLink(mesh, k, decals)
   k.group.add(mesh, ...decals)
   const group = new T.Group(),
     player = new T.Object3D()

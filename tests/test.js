@@ -32,11 +32,13 @@ import { drives } from '../src/basement.js'
 import { feedClock, mapClock } from '../src/clock.js'
 import { gateCache, freshness } from '../src/gate-cache.js'
 import { vortexRim } from '../src/vortex.js'
+import { linkLiftAngle, linkLiftTurns } from '../src/frontage.js'
+import { jewelRailDoors } from '../src/skytrain.js'
 import { schemes, bodyArt } from '../src/paint.js'
 import { nearField, conflictsWithReport } from '../src/flights.js'
 import { matchGates } from '../src/gates.js'
 import { cycle } from '../src/turnaround.js'
-import { heights } from '../src/grade.js'
+import { heights, levelHeight } from '../src/grade.js'
 import { slidePoint } from '../src/t3.js'
 import {
   streets as alignments,
@@ -66,7 +68,13 @@ import {
   markerPosition,
 } from '../src/inside.js'
 import map from '../data/geography.json' with { type: 'json' }
-import { airport, places, landmark } from '../src/airport.js'
+import {
+  airport,
+  places,
+  landmark,
+  terminalFootprints,
+  linkDeckDrop,
+} from '../src/airport.js'
 
 // The build packs every data file that gets smaller. Check the same
 // round trip here so a future file cannot change shape between builds.
@@ -324,17 +332,77 @@ for (const [p, links] of stairPairs) {
   )
 }
 
-// Both bridge tubes must reach inside the curved facade. The gridshell
+// Both bridge shells must reach inside the curved facade. The gridshell
 // shares its innermost ring with the indoor waterfall, with no vertical drop.
-for (const label of ['T2 Link', 'T3 Link']) {
+// Their sides use translucent glass while the curved roof stays opaque.
+for (const [label, jewelZ] of [
+  ['T2 Link', -52],
+  ['T3 Link', -53.5],
+]) {
   const tube = firstField.group.getObjectByName(label)
-  const p = tube.geometry.attributes.position
+  assert(tube && tube.isGroup, label + ' shell group')
+  const roof = tube.getObjectByName(label + ' roof')
+  const glass = tube.getObjectByName(label + ' glass')
+  assert(roof && glass, label + ' shell parts')
+  assert(!roof.material.transparent, label + ' roof opacity')
+  assert(
+    glass.material.transparent &&
+      glass.material.opacity > 0.2 &&
+      glass.material.opacity < 0.6,
+    label + ' glass opacity',
+  )
+  assert(roof.material.envMap && glass.material.envMap)
   const inside = []
-  for (let i = 0; i < p.count; i++)
-    inside.push(
-      Math.hypot((p.getX(i) + 4.6) / 10.35, (p.getZ(i) + 60.6) / 7.84),
-    )
+  let deck = Infinity,
+    nearEnd = Infinity,
+    farEnd = Infinity
+  for (const mesh of [roof, glass]) {
+    mesh.updateWorldMatrix(true, false)
+    const p = mesh.geometry.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const v = V().fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld)
+      inside.push(Math.hypot((v.x + 4.6) / 10.35, (v.z + 60.6) / 7.84))
+      if (v.z < jewelZ) deck = Math.min(deck, v.y)
+      if (label === 'T3 Link') {
+        if (v.z > -31) nearEnd = Math.min(nearEnd, v.y)
+        if (v.z < -52) farEnd = Math.min(farEnd, v.y)
+      }
+    }
+  }
   assert(Math.min(...inside) < 1 && Math.max(...inside) > 1)
+  // The link floor sits just below the real Jewel L3 finish so Roof view can
+  // show both surfaces without z-fighting.
+  assert(
+    Math.abs(deck - (heights.L3 - linkDeckDrop)) < 0.002,
+    label + ' deck height',
+  )
+  if (label === 'T3 Link') {
+    assert(
+      Math.abs(nearEnd - farEnd) < 0.002,
+      'T3 link must be level at both ends',
+    )
+    assert(
+      Math.abs(nearEnd - (heights.L3 - linkDeckDrop)) < 0.002,
+      'T3 link must meet Jewel L3',
+    )
+  }
+  assert(linkDeckDrop >= 0.008 && linkDeckDrop < 0.02)
+}
+// The T3 terminal shell must not wrap the walking link. The link keeps its
+// own curved roof and clear glass sides like T2.
+{
+  const t3 = terminalFootprints[2]
+  let inside = false
+  for (let i = 0, j = t3.length - 1; i < t3.length; j = i++) {
+    const [x1, z1] = t3[i],
+      [x2, z2] = t3[j]
+    if (
+      z1 > -45 !== z2 > -45 &&
+      -19.7 < ((x2 - x1) * (-45 - z1)) / (z2 - z1) + x1
+    )
+      inside = !inside
+  }
+  assert(!inside, 'T3 terminal covers the link corridor')
 }
 const canopy = firstField.group.getObjectByName('Jewel gridshell')
 const vertices = canopy.geometry.attributes.position
@@ -358,6 +426,107 @@ for (let i = 0; i < vertices.count; i++) {
   }
 }
 assert.equal(rimPoints.size, vortexRim.segments)
+// The exterior is one continuous, tucked shell. A small oculus apron hides the
+// wider interior seam in roof view, while the silver and glass facets stay balanced.
+const oculus = firstField.group.getObjectByName('Jewel oculus')
+const portals = firstField.group.getObjectByName('Jewel portals')
+const windows = firstField.group.getObjectByName('Jewel windows')
+assert(oculus && portals && windows)
+assert(portals.material.transparent && portals.material.opacity > 0.2)
+assert(windows.material.transparent && windows.material.opacity > 0.2)
+assert(portals.geometry.attributes.position.count > 0)
+assert(windows.geometry.attributes.position.count > 0)
+assert(canopy.material.envMap && canopy.material.roughness <= 0.35)
+const linkRoof = firstField.group.getObjectByName('T2 Link roof')
+assert(linkRoof)
+assert.equal(canopy.material.roughness, linkRoof.material.roughness)
+assert.equal(canopy.material.metalness, linkRoof.material.metalness)
+assert.equal(
+  canopy.material.userData.glossScale,
+  linkRoof.material.userData.glossScale,
+)
+// The opaque shell panels use the cool blue-grey steel family of the link
+// roofs, not flat white paint.
+{
+  const attr = canopy.geometry.attributes.color,
+    color = new T.Color(),
+    hexes = new Set()
+  for (let i = 0; i < attr.count; i++)
+    hexes.add(color.fromBufferAttribute(attr, i).getHexString())
+  assert(hexes.size >= 4, 'Jewel shell needs faceted colour variation')
+  assert(hexes.has('88becf'), 'link roof tone')
+  for (const hex of hexes) {
+    const r = parseInt(hex.slice(0, 2), 16),
+      g = parseInt(hex.slice(2, 4), 16),
+      b = parseInt(hex.slice(4, 6), 16)
+    assert(b > g && g > r && b - r >= 8, 'Jewel shell is not blue-grey')
+  }
+}
+assert(oculus.material.envMap && oculus.material.metalness > 0.1)
+assert(portals.material.envMap && windows.material.envMap)
+assert(!firstField.group.getObjectByName('Jewel interior'))
+assert(!firstField.group.getObjectByName('Jewel Wing'))
+const linkLiftTowers = firstField.group.getObjectByName('Link lift towers')
+assert(linkLiftTowers && linkLiftTowers.children.length === 2)
+for (const [i, tower] of linkLiftTowers.children.entries()) {
+  assert(Math.abs(Math.sin(tower.rotation.y)) > 0.4, 'lift tower angle')
+  assert(Math.abs(tower.rotation.y - linkLiftTurns[i].angle) < 1e-4)
+}
+for (const turn of linkLiftTurns)
+  assert.equal(linkLiftAngle(turn.x, turn.z), turn.angle)
+assert.equal(linkLiftAngle(0, 0), null)
+const shellPoints = []
+for (let i = 0; i < vertices.count; i++)
+  shellPoints.push(
+    V().fromBufferAttribute(vertices, i).applyMatrix4(canopy.matrixWorld),
+  )
+assert(Math.min(...shellPoints.map((p) => p.y)) < 0.1)
+assert(Math.max(...shellPoints.map((p) => p.y)) > 5.5)
+const shellRadius = (p) => Math.hypot((p.x + 4.6) / 10.35, (p.z + 60.6) / 7.84)
+const baseShell = shellPoints.filter((p) => p.y < 0.4)
+const bulgeShell = shellPoints.filter((p) => p.y > 1.8 && p.y < 3.6)
+assert(baseShell.length > 20)
+assert(Math.max(...baseShell.map(shellRadius)) < 0.975)
+assert(Math.max(...bulgeShell.map(shellRadius)) > 0.995)
+const shellColors = canopy.geometry.attributes.color
+let neutralFacets = 0,
+  coolFacets = 0
+for (let i = 0; i < shellColors.count; i++) {
+  const r = shellColors.getX(i),
+    g = shellColors.getY(i),
+    b = shellColors.getZ(i)
+  if (Math.max(r, g, b) - Math.min(r, g, b) < 0.14) neutralFacets++
+  if (b - r > 0.12) coolFacets++
+}
+assert(neutralFacets < shellColors.count * 0.3)
+assert(coolFacets > shellColors.count * 0.2)
+const oculusPosition = oculus.geometry.attributes.position
+let innerRadius = Infinity
+for (let i = 0; i < oculusPosition.count; i++) {
+  const p = V()
+    .fromBufferAttribute(oculusPosition, i)
+    .applyMatrix4(oculus.matrixWorld)
+  innerRadius = Math.min(
+    innerRadius,
+    Math.hypot(p.x - vortexRim.x, p.z - vortexRim.z),
+  )
+}
+assert(innerRadius > 0.3 && innerRadius < 0.7)
+// Both B-E Skytrain crossings cut clean rectangles through the shell and
+// glazing shaders. Check the compiled shader source for the discard mask.
+assert.equal(jewelRailDoors.length, 2)
+for (const mesh of [canopy, portals, windows]) {
+  const shader = {
+    uniforms: {},
+    vertexShader: T.ShaderLib.standard.vertexShader,
+    fragmentShader: T.ShaderLib.standard.fragmentShader,
+  }
+  mesh.material.onBeforeCompile(shader)
+  assert.match(shader.vertexShader, /jewelWorld=\(modelMatrix/)
+  assert.match(shader.fragmentShader, /jewelWorld\.z-/)
+  assert.match(shader.fragmentShader, /jewelWorld\.y-/)
+  assert.match(shader.fragmentShader, /discard/)
+}
 const parkingDoor = firstField.ground.getObjectByName('T3 parking entrance')
 assert(parkingDoor.position.distanceTo(V(-10.85, heights.L1, -35.12)) < 0.001)
 assert(
@@ -506,6 +675,122 @@ for (let i = 0; i < 1520; i++) hotel.move(V(0, 0, 1), 1 / 60)
 assert(hotel.player.position.y < 0.15)
 hotel.dispose()
 const world = campus(aircraftFixtures)
+// Loading Roof interiors must not hide a floor that is active during loading.
+world.slice('L5')
+const activeL5 = world.decks[4]
+assert.equal(activeL5.level, 'jewel.l5')
+assert(
+  activeL5.group.visible &&
+    activeL5.crowd.visible &&
+    activeL5.waterfall.visible,
+)
+assert.equal(await world.loadRoofInterior(), true)
+assert(
+  activeL5.group.visible &&
+    activeL5.crowd.visible &&
+    activeL5.waterfall.visible,
+  'Roof loader hides active floor',
+)
+world.slice('Roof')
+// Roof view reuses the real Jewel levels instead of a separate interior.
+assert.equal(await world.loadRoofInterior(), true)
+assert.equal(world.roofInteriorReady, true)
+assert.deepEqual(
+  world.roofInterior.map((model) => model.level),
+  [
+    'jewel.l1',
+    'jewel.l2',
+    'jewel.l3',
+    'jewel.l4',
+    'jewel.l5',
+    't2.l3',
+    't3.l2',
+  ],
+)
+const roofSample = world.roofInterior[0].mesh,
+  roofOriginal = roofSample.material
+assert.equal(world.setRoofInterior(true), true)
+for (const model of world.roofInterior) {
+  assert(model.group.visible, model.level + ' hidden in Roof view')
+  assert(!model.waterfall?.visible, model.level + ' duplicate waterfall')
+  assert(!model.crowd?.visible, model.level + ' crowd in Roof view')
+}
+assert.notEqual(roofSample.material, roofOriginal)
+assert.match(roofSample.material.onBeforeCompile.toString(), /roofClipWorld/)
+assert(/roofClip/.test(roofSample.material.customProgramCacheKey()))
+for (const level of ['t2.l3', 't3.l2']) {
+  const linkDeck = world.roofInterior.find((model) => model.level === level)
+  assert(linkDeck && linkDeck.group.visible, level + ' missing in Roof view')
+  assert.match(
+    linkDeck.mesh.material.onBeforeCompile.toString(),
+    /roofClipWorld/,
+  )
+  assert(/roofClip/.test(linkDeck.mesh.material.customProgramCacheKey()))
+}
+// Roof view draws the shell floor and the real interior finish on the same
+// bridge. Keep the shell floor below the finish, or the deck z-fights.
+{
+  world.group.updateMatrixWorld(true)
+  const ray = new T.Raycaster(V(2.8, 5, -45), V(0, -1, 0)),
+    roof = world.field.group.getObjectByName('T2 Link roof'),
+    link = world.roofInterior.find((model) => model.level === 't2.l3'),
+    hits = ray.intersectObject(world.group, true)
+  const shell = hits.find(
+    (hit) => hit.object === roof && hit.point.y < heights.L3,
+  )
+  let inside
+  for (const hit of hits) {
+    let node = hit.object
+    for (; node; node = node.parent) if (node === link.group) break
+    if (node && Math.abs(hit.point.y - heights.L3) < 0.002) {
+      inside = hit.point.y
+      break
+    }
+  }
+  assert(shell && inside, 'bridge deck surfaces')
+  assert(inside - shell.point.y >= linkDeckDrop - 0.001, 'bridge deck depth')
+}
+assert.equal(world.setRoofInterior(false), false)
+assert.equal(roofSample.material, roofOriginal)
+assert(world.roofInterior.every((model) => !model.group.visible))
+// Levels are local to each terminal. T3 L2 is a tall departure floor at the
+// Jewel L3 bridge height. T3 L3 and L4 stack above it.
+assert.equal(levelHeight('t3.l2'), heights.L3)
+assert.equal(levelHeight('jewel.l3'), heights.L3)
+assert.equal(levelHeight('hotel.l2'), heights.L3)
+assert(levelHeight('t3.l3') > heights.L3)
+assert(levelHeight('t3.l3') < levelHeight('t3.l4'))
+assert.equal(levelHeight('t3.l4'), heights.L4)
+for (const [label, level, y] of [
+  ['L2', 't3.l2', heights.L3],
+  ['L3', 't3.l3', heights.L3M],
+  ['L4', 't3.l4', heights.L4],
+]) {
+  world.slice(label)
+  const deck = world.decks.find((model) => model?.level === level)
+  assert(deck, level + ' missing from ' + label)
+  assert(Math.abs(deck.group.position.y - y) < 1e-9, level + ' height')
+}
+world.slice('L2')
+assert(Math.abs(world.decks[5].group.position.y - heights.L3) < 1e-9)
+// Toggling to L5 after Roof must restore every L5 layer. A stale Roof hide
+// call used to clear the freshly shown deck.
+world.slice('L5')
+const l5 = world.roofInterior.find((model) => model.level === 'jewel.l5')
+assert(l5.group.visible && l5.crowd.visible && l5.waterfall.visible)
+assert.equal(world.setRoofInterior(true), false)
+assert(l5.group.visible && l5.crowd.visible && l5.waterfall.visible)
+assert(!/roofClipWorld/.test(l5.mesh.material.onBeforeCompile.toString()))
+for (const model of world.roofInterior)
+  if (model !== l5)
+    assert(!model.group.visible, model.level + ' leaked into L5')
+world.slice('Roof')
+// The Crown Plaza lobby only belongs to its floor cut, never to Roof view.
+world.slice('L2')
+const hotelL2 = world.decks[5]
+assert.equal(hotelL2.level, 'hotel.l2')
+world.slice('Roof')
+assert(!hotelL2.group.visible, 'hotel lobby leaked into Roof view')
 {
   const tiles = []
   world.field.group.traverse((o) => {
@@ -728,7 +1013,7 @@ world.slice('L3')
 assert(world.place({ x: -14.1, z: -56.9 }, 0.44, 4))
 world.move(V(-0.84, 0, 0.54), 1 / 60)
 assert(!world.ride && world.cut === 'L3')
-// Follow the full centre of the sloping link, including the bend.
+// Follow the full centre of the level link, including the bend.
 for (const [a, b] of [
   [
     [-14, -56.86],
@@ -747,7 +1032,7 @@ for (const [a, b] of [
     assert(
       Math.abs(
         y -
-          heights.L2 -
+          heights.L3 -
           world.lower
             .find(({ model }) => model.level === 't3.l2')
             .model.offset(x, z),
@@ -756,7 +1041,7 @@ for (const [a, b] of [
   }
 }
 assert(world.place({ x: -19.62, z: -30.88 }, 0, 4))
-assert(Math.abs(world.avatar.position.y - heights.L2) < 0.05)
+assert(Math.abs(world.avatar.position.y - heights.L3) < 0.05)
 const direction = V(0, 0, 1)
 for (let i = 0; i < 120; i++) world.move(direction, 1 / 60)
 assert.equal(world.active.level, 't3.l2')
@@ -765,7 +1050,7 @@ assert(!world.ride)
 assert(world.place({ x: -19.62, z: -29.76 }, 0, 2))
 for (let i = 0; i < 120; i++) world.move(V(0, 0, -1), 1 / 60)
 assert.equal(world.active.level, 'jewel.l3')
-assert(Math.abs(world.avatar.position.y - heights.L2) < 0.15)
+assert(Math.abs(world.avatar.position.y - heights.L3) < 0.15)
 world.stop()
 world.slice('L5')
 const gate = world.decks[3].points.find((p) => p.kind === 'stairs')

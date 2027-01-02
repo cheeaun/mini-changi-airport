@@ -556,6 +556,41 @@ a {
 #levels button {
   font-size: 13px;
 }
+#levels #levelHelp {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  margin: 4px auto 2px;
+  padding: 0;
+  border-radius: 50%;
+  color: #d93025;
+  font-size: 12px;
+  font-weight: 700;
+}
+#levelHelp:hover,
+#levelHelp[aria-expanded="true"] {
+  background: color-mix(in srgb, #d93025 14%, transparent);
+}
+#levelTip {
+  position: fixed;
+  z-index: 12;
+  max-width: min(250px, 85vw);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--panel-shadow);
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+#levelTip strong {
+  display: block;
+  margin-bottom: 3px;
+}
+#levelTip p {
+  margin: 0;
+}
 #find {
   top: 24px;
   right: 24px;
@@ -859,6 +894,15 @@ header {
     width: max-content;
     max-width: 98vw;
     gap: 0;
+  }
+  #levels #levelHelp {
+    flex-basis: 22px;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    margin: 0 2px;
+    font-size: 11px;
   }
   #levels button {
     min-width: 0;

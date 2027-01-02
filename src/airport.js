@@ -25,6 +25,7 @@ import {
   skytrain,
   trainOpening,
   onGuideway,
+  jewelRailDoors,
   roofRail,
   floorRail,
 } from './skytrain.js'
@@ -77,6 +78,7 @@ import {
   gold,
   random,
   pick,
+  skyReflection,
 } from './kit.js'
 import layout from '../data/layout.json' with { type: 'json' }
 import map from '../data/geography.json' with { type: 'json' }
@@ -213,8 +215,14 @@ function eachSegment(points, fn) {
 }
 const gateLane = 0.56,
   gateRoof = 0.65
+// The T3 map plate includes the link corridor to Jewel. The link has its own
+// tube, so cut the corridor out of the T3 terminal shell.
+const inT3LinkArm = ([x, z]) =>
+  x > -20.6 && x < -13.5 && z < -30.25 && z > -58.5
 // Roofs, facades and the L2 floor use the same Changi map floor plates.
-export const terminalFootprints = footprints.terminals
+export const terminalFootprints = footprints.terminals.map((points, i) =>
+  i === 2 ? points.filter((p) => !inT3LinkArm(p)) : points,
+)
 export function nearestTerminal(x, z) {
   let best = Infinity,
     index = 0
@@ -656,6 +664,33 @@ const linkDoors = linkSections.map(([[a, b]], i) =>
     a.map((x, j) => (x + b[j]) / 2),
   ]),
 )
+// The link floor stays just below the real interior finish. Roof view shows
+// both surfaces, so a shared plane would z-fight when the camera moves.
+export const linkDeckDrop = 0.012
+// Centreline spans and half-widths of the two walking links. Roof view uses
+// them to keep only the real interior link floors inside the glass shells.
+export const linkBands = linkSections.map((pairs, i) => {
+  const { inside } = linkDoors[i]
+  const stations = [
+    [inside.x, inside.z, 0.408],
+    ...pairs.map(([a, b]) => [
+      (a[0] + b[0]) / 2,
+      (a[1] + b[1]) / 2,
+      Math.hypot(a[0] - b[0], a[1] - b[1]) / 2,
+    ]),
+  ]
+  return stations.slice(1).map((b, j) => {
+    const a = stations[j]
+    return {
+      ax: a[0],
+      az: a[1],
+      ra: a[2],
+      bx: b[0],
+      bz: b[1],
+      rb: b[2],
+    }
+  })
+})
 function transport(k, anim, trains, crowns, prepareRoads) {
   const lots = [...map.buildings, ...map.parking].map((poly) => {
     let minX = Infinity,
@@ -724,73 +759,112 @@ function transport(k, anim, trains, crowns, prepareRoads) {
       const { a, b, start, run } = spans.findLast((s) => s.start <= d)
       return a.map((p, i) => p.clone().lerp(b[i], (d - start) / run))
     }
-    const pos = [],
-      glow = [],
-      colors = []
+    // Profile heights sit on the walking deck. Both links meet Jewel L3.
+    // T3 L2 is a tall departure floor at the same bridge height, so the T3
+    // link stays level.
     const profile = Array.from({ length: 9 }, (_, i) => [
       (1 - cos((i * pi) / 8)) / 2,
-      2.68 + 0.327 * sin((i * pi) / 8),
+      0.56 + 0.327 * sin((i * pi) / 8),
     ])
-    profile.push([1, 2.28], [1, 2.12], [0, 2.12], [0, 2.28])
+    profile.push([1, 0.16], [1, -linkDeckDrop], [0, -linkDeckDrop], [0, 0.16])
+    const deckBase = () => grade.L3
     function section(d) {
-      const [a, b] = edges(d)
-      return profile.map(([f, y]) => a.clone().lerp(b, f).setY(y))
+      const [a, b] = edges(d),
+        mid = a.clone().lerp(b, 0.5),
+        base = deckBase(mid.x, mid.z)
+      return profile.map(([f, y]) =>
+        a
+          .clone()
+          .lerp(b, f)
+          .setY(base + y),
+      )
     }
     function rib(d, w, color) {
       const edge = section(d)
       for (let i = 0; i < 9; i++) walks.line(color, edge[i], edge[i + 1], w)
       walks.line(color, edge[0], edge.at(-1), w)
     }
-    const tints = profile.map(
+    const roofTints = profile.map(
       (_, i) =>
         new T.Color(
-          i >= 9 && i <= 11
-            ? 0x527083
-            : i === 8 || i === 12
-              ? 0x619db8
-              : i < 2 || i > 5
-                ? 0x88becf
-                : 0xbed7dc,
+          i >= 9 && i <= 11 ? 0x527083 : i < 2 || i > 5 ? 0x88becf : 0xbed7dc,
         ),
     )
+    const glassTint = new T.Color(0x9fd6e2),
+      glassGlow = [0.78, 0.73, 0.57],
+      opaque = { pos: [], colors: [], glow: [] },
+      glazing = { pos: [], colors: [], glow: [] },
+      roofStrips = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11],
+      sideStrips = [8, 12]
+    function strip(target, prev, next, i) {
+      const n = (i + 1) % profile.length
+      const isGlass = sideStrips.includes(i)
+      const tint = isGlass ? glassTint : roofTints[i]
+      const glow = isGlass ? glassGlow : [0, 0, 0]
+      for (const p of [prev[i], next[i], next[n], prev[i], next[n], prev[n]]) {
+        target.pos.push(...p)
+        target.colors.push(tint.r, tint.g, tint.b)
+        target.glow.push(...glow)
+      }
+    }
     let prev = section(0)
     for (const { start, run } of spans) {
       const count = Math.ceil(run / 0.16)
       for (let j = 1; j <= count; j++) {
         const next = section(start + (run * j) / count)
-        for (let i = 0; i < profile.length; i++) {
-          const n = (i + 1) % profile.length
-          const tint = tints[i]
-          for (const p of [
-            prev[i],
-            next[i],
-            next[n],
-            prev[i],
-            next[n],
-            prev[n],
-          ]) {
-            pos.push(...p)
-            colors.push(tint.r, tint.g, tint.b)
-            // The enclosed links have a bright window band below a dark arch.
-            if (i === 8 || i === 12) glow.push(0.78, 0.73, 0.57)
-            else glow.push(0, 0, 0)
-          }
-        }
+        for (const i of roofStrips) strip(opaque, prev, next, i)
+        for (const i of sideStrips) strip(glazing, prev, next, i)
         prev = next
       }
     }
-    const geo = new T.BufferGeometry()
-    geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-    geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-    geo.computeVertexNormals()
-    const tube = new T.Mesh(
-      geo,
-      new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide }),
-    )
-    facetLighting(tube, glow)
-    tube.name = index ? 'T3 Link' : 'T2 Link'
-    tube.material.onBeforeCompile = castContrast
-    tube.castShadow = tube.receiveShadow = true
+    const reflection = skyReflection()
+    const roofMaterial = new Illuminated({
+      emissive: 0x0b121a,
+      side: T.DoubleSide,
+      vertexColors: true,
+      roughness: 0.3,
+      metalness: 0.16,
+      envMap: reflection,
+      envMapIntensity: 0.26,
+    })
+    roofMaterial.userData.glossScale = 0.26
+    roofMaterial.onBeforeCompile = castContrast
+    glossMaterials.add(roofMaterial)
+    const glassMaterial = new Illuminated({
+      emissive: 0x0a141d,
+      side: T.DoubleSide,
+      vertexColors: true,
+      roughness: 0.07,
+      metalness: 0.3,
+      envMap: reflection,
+      envMapIntensity: 0.55,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      forceSinglePass: true,
+    })
+    glassMaterial.userData.glossScale = 0.55
+    glassMaterial.onBeforeCompile = castContrast
+    glossMaterials.add(glassMaterial)
+    function linkMesh(data, name, material) {
+      const geo = new T.BufferGeometry()
+      geo.setAttribute('position', new T.Float32BufferAttribute(data.pos, 3))
+      geo.setAttribute('color', new T.Float32BufferAttribute(data.colors, 3))
+      geo.computeVertexNormals()
+      const mesh = new T.Mesh(geo, material)
+      facetLighting(mesh, data.glow)
+      mesh.name = name
+      return mesh
+    }
+    const label = index ? 'T3 Link' : 'T2 Link'
+    const tube = new T.Group()
+    tube.name = label
+    const roof = linkMesh(opaque, label + ' roof', roofMaterial)
+    roof.castShadow = roof.receiveShadow = true
+    const glassSide = linkMesh(glazing, label + ' glass', glassMaterial)
+    glassSide.castShadow = false
+    glassSide.receiveShadow = false
+    tube.add(roof, glassSide)
     walks.group.add(tube)
     const seal = inside.distanceTo(center)
     rib(seal + 0.08, 0.094, white)
@@ -803,16 +877,110 @@ function transport(k, anim, trains, crowns, prepareRoads) {
         p = a.clone().lerp(b, 0.5)
       if (onRoad(p.x, p.z, undefined, undefined, 0.26)) continue
       last = d
-      walks.cyl(white, p.x, 0.91, p.z, 0.24, 1.82)
+      const base = deckBase(p.x, p.z),
+        column = base - 0.3
+      walks.cyl(white, p.x, column / 2, p.z, 0.24, column)
       for (const side of [a, b])
         walks.line(
           white,
-          V(p.x, 1.69, p.z),
-          p.clone().lerp(side, 0.7).setY(2.14),
+          V(p.x, base - 0.43, p.z),
+          p
+            .clone()
+            .lerp(side, 0.7)
+            .setY(base + 0.02),
           0.15,
         )
     }
   }
+  // Slim grey lift towers beside the T2 and T3 links. Each tower turns to
+  // sit at the angle between the Jewel wall and its link bridge.
+  const liftTowers = new T.Group()
+  liftTowers.name = 'Link lift towers'
+  for (const [link, tx, tz] of [
+    [0, 4.32, -56.3],
+    [1, -14.62, -57.3],
+  ]) {
+    let angle = Math.atan2(-linkDoors[link].axis.z, linkDoors[link].axis.x)
+    if (angle < -Math.PI / 2) angle += Math.PI
+    if (angle > Math.PI / 2) angle -= Math.PI
+    const tower = new Kit(),
+      half = 0.54,
+      size = half * 2,
+      base = 0.04,
+      body = 3.08,
+      top = base + body
+    tower.box(0x77848d, 0, base + body / 2, 0, size, body, size)
+    for (let y = 0.34; y < top - 0.12; y += 0.36)
+      tower.box(0x5c6a73, 0, y, 0, size + 0.02, 0.024, size + 0.02)
+    for (const [dx, dz] of [
+      [-1, -1],
+      [-1, 1],
+      [1, -1],
+      [1, 1],
+    ])
+      tower.box(
+        0x67757e,
+        dx * (half - 0.025),
+        base + body / 2,
+        dz * (half - 0.025),
+        0.05,
+        body,
+        0.05,
+      )
+    tower.box(0xd8ddda, 0, top + 0.045, 0, size + 0.08, 0.09, size + 0.08)
+    tower.box(0xaab5b8, 0, top + 0.12, 0, size * 0.55, 0.06, size * 0.55)
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const px = dx * (half + 0.012),
+        pz = dz * (half + 0.012)
+      tower.box(
+        lit(0x527b8c, 0x6d95a6),
+        px,
+        0.38,
+        pz,
+        dx ? 0.025 : 0.6,
+        0.58,
+        dz ? 0.025 : 0.6,
+      )
+      tower.box(
+        0xd8ddda,
+        px + dx * 0.008,
+        0.71,
+        pz + dz * 0.008,
+        dx ? 0.04 : 0.7,
+        0.07,
+        dz ? 0.04 : 0.7,
+      )
+      tower.box(
+        0xc3cdcd,
+        px + dx * 0.012,
+        0.38,
+        pz + dz * 0.012,
+        dx ? 0.03 : 0.04,
+        0.58,
+        dz ? 0.03 : 0.04,
+      )
+      tower.box(
+        0xc3cdcd,
+        px + dx * 0.012,
+        0.38,
+        pz + dz * 0.012,
+        dx ? 0.03 : 0.6,
+        0.035,
+        dz ? 0.03 : 0.6,
+      )
+    }
+    const group = tower.finish()
+    group.position.set(tx, 0, tz)
+    group.rotation.y = angle
+    liftTowers.add(group)
+  }
+  walks.group.add(liftTowers)
+
   const rail = new Kit(),
     supports = new Kit(),
     shortSupports = new Kit()
@@ -948,7 +1116,205 @@ function t2Entrances(k) {
   labels.finish()
 }
 
+// The passenger map leaves four tiny T3 frontage loops beside the T3 link.
+// They are link-side pieces, not terminal walls, and would box in the lift tower.
+// Remove the link corridor from the main T3 frontage for the same reason.
+function terminalFaces(i) {
+  if (i !== 2) return frontages.terminals[i]
+  return frontages.terminals[i].flatMap(([face]) => {
+    let minX = Infinity,
+      maxX = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity,
+      area = 0
+    for (let j = 0; j < face.length; j++) {
+      const [x, z] = face[j],
+        [u, v] = face[(j + 1) % face.length]
+      minX = Math.min(minX, x)
+      maxX = Math.max(maxX, x)
+      minZ = Math.min(minZ, z)
+      maxZ = Math.max(maxZ, z)
+      area += x * v - u * z
+    }
+    if (
+      Math.abs(area / 2) < 5 &&
+      minX > -22 &&
+      maxX < -12 &&
+      minZ > -60 &&
+      maxZ < -48
+    )
+      return []
+    const points = face.filter((p) => !inT3LinkArm(p))
+    return points.length > 2 ? [[points]] : []
+  })
+}
+// T3 L2 is a tall departure floor at the Jewel L3 bridge height. Raise the
+// terminal end of each T3 boarding bridge and keep the aircraft end in place.
+function raiseT3BoardingBridges(group) {
+  const rise = grade.L3 - grade.L2,
+    runs = bridgeData['t3.l2'].map((item) => {
+      const [ax, az] = item.root,
+        [bx, bz] = item.tip,
+        dx = bx - ax,
+        dz = bz - az
+      return { ax, az, bx, bz, dx, dz, length2: dx * dx + dz * dz || 1 }
+    })
+  if (!rise || !runs.length) return
+  group.updateMatrixWorld(true)
+  const position = new T.Vector3(),
+    matrix = new T.Matrix4(),
+    world = new T.Matrix4(),
+    inverse = new T.Matrix4(),
+    point = new T.Vector3()
+  function nearestRun(x, z) {
+    let best = Infinity,
+      found = null
+    for (const run of runs) {
+      const raw = ((x - run.ax) * run.dx + (z - run.az) * run.dz) / run.length2,
+        u = Math.min(1, Math.max(0, raw)),
+        d = Math.hypot(x - (run.ax + run.dx * u), z - (run.az + run.dz * u))
+      if (d < best) {
+        best = d
+        found = { run, raw, u }
+      }
+    }
+    return best < 1.2 ? found : null
+  }
+  function liftAt(x, z) {
+    const found = nearestRun(x, z)
+    return found ? rise * (1 - found.u) : 0
+  }
+  const uses = new Map()
+  group.traverse((object) => {
+    if (object.isMesh)
+      uses.set(object.geometry, (uses.get(object.geometry) ?? 0) + 1)
+  })
+  const shear = new T.Matrix4(),
+    out = new T.Matrix4(),
+    inverseObject = new T.Matrix4()
+  for (const object of [...group.children]) {
+    if (!object.isMesh || object.userData.bridgeThroat) continue
+    const geometry = object.geometry,
+      attr = geometry.attributes.position
+    if (!attr) continue
+    if (!object.isInstancedMesh) {
+      inverse.copy(object.matrixWorld).invert()
+      let changed = false
+      for (let i = 0; i < attr.count; i++) {
+        point.fromBufferAttribute(attr, i).applyMatrix4(object.matrixWorld)
+        const lift = liftAt(point.x, point.z)
+        if (!lift) continue
+        point.y += lift
+        point.applyMatrix4(inverse)
+        attr.setXYZ(i, point.x, point.y, point.z)
+        changed = true
+      }
+      if (changed) {
+        attr.needsUpdate = true
+        geometry.computeVertexNormals()
+        geometry.computeBoundingBox()
+        geometry.computeBoundingSphere()
+        object.computeBoundingSphere()
+      }
+      continue
+    }
+    if (object.count === 1 && uses.get(geometry) === 1) {
+      object.getMatrixAt(0, matrix)
+      world.multiplyMatrices(object.matrixWorld, matrix)
+      inverse.copy(world).invert()
+      let changed = false
+      for (let i = 0; i < attr.count; i++) {
+        point.fromBufferAttribute(attr, i).applyMatrix4(world)
+        const lift = liftAt(point.x, point.z)
+        if (!lift) continue
+        point.y += lift
+        point.applyMatrix4(inverse)
+        attr.setXYZ(i, point.x, point.y, point.z)
+        changed = true
+      }
+      if (changed) {
+        attr.needsUpdate = true
+        geometry.computeVertexNormals()
+        geometry.computeBoundingBox()
+        geometry.computeBoundingSphere()
+        object.computeBoundingSphere()
+      }
+      continue
+    }
+    inverseObject.copy(object.matrixWorld).invert()
+    let changed = false
+    for (let i = 0; i < object.count; i++) {
+      object.getMatrixAt(i, matrix)
+      world.multiplyMatrices(object.matrixWorld, matrix)
+      let minLift = Infinity,
+        maxLift = -Infinity,
+        sample = null
+      for (let j = 0; j < attr.count; j++) {
+        point.fromBufferAttribute(attr, j).applyMatrix4(world)
+        const found = nearestRun(point.x, point.z),
+          lift = found ? rise * (1 - found.u) : 0
+        minLift = Math.min(minLift, lift)
+        maxLift = Math.max(maxLift, lift)
+        if (!sample && found && found.raw > 0 && found.raw < 1) sample = found
+      }
+      let ax = 0,
+        az = 0,
+        a0 = 0
+      if (maxLift - minLift <= 1e-4) a0 = maxLift
+      else {
+        const found =
+          sample ??
+          nearestRun(
+            point.setFromMatrixPosition(world).x,
+            point.setFromMatrixPosition(world).z,
+          )
+        if (found) {
+          const run = found.run,
+            cx = (-rise * run.dx) / run.length2,
+            cz = (-rise * run.dz) / run.length2,
+            c0 = rise - cx * run.ax - cz * run.az
+          let affine = true
+          for (let j = 0; j < attr.count; j++) {
+            point.fromBufferAttribute(attr, j).applyMatrix4(world)
+            const expected = c0 + cx * point.x + cz * point.z,
+              actual = liftAt(point.x, point.z)
+            if (Math.abs(expected - actual) > 0.01) {
+              affine = false
+              break
+            }
+          }
+          if (affine) {
+            ax = cx
+            az = cz
+            a0 = c0
+          } else {
+            position.setFromMatrixPosition(world)
+            a0 = liftAt(position.x, position.z)
+          }
+        } else {
+          position.setFromMatrixPosition(world)
+          a0 = liftAt(position.x, position.z)
+        }
+      }
+      shear.set(1, 0, 0, 0, ax, 1, az, a0, 0, 0, 1, 0, 0, 0, 0, 1)
+      out.copy(matrix)
+      out.premultiply(object.matrixWorld)
+      out.premultiply(shear)
+      out.premultiply(inverseObject)
+      object.setMatrixAt(i, out)
+      changed = true
+    }
+    if (changed) {
+      object.instanceMatrix.needsUpdate = true
+      object.computeBoundingSphere()
+    }
+  }
+}
+
 function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
+  // Mapped bridge throats stay in the connector groups. The terminal shells
+  // compress in floor cuts, but the bridge doorway must reach the wall.
+  const bridgeThroats = map.terminals.map(() => new Kit())
   for (const [i, p] of terminalFootprints.entries()) {
     const k = new Kit()
     const skin = new Kit()
@@ -989,7 +1355,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       }
       t2Entrances(k)
     } else
-      for (const [face] of frontages.terminals[i]) {
+      for (const [face] of terminalFaces(i)) {
         polygon(skin, face, glass, 0.06, 2.34)
         polygon(k, face, 0xd9e5df, 0.18, 0.08)
         polygon(k, face, white, 1.14, 0.15)
@@ -1043,10 +1409,11 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
             ),
             lane = Math.max(0.22, item.width),
             perp = lane * cross,
-            height = Math.max(0.36, perp * 1.07)
-          k.shear(
+            height = Math.max(0.36, perp * 1.07),
+            base = 0.9 + (i === 2 ? grade.L3 - grade.L2 : 0)
+          bridgeThroats[i].shear(
             bridgeGlass,
-            V(x, 0.9 + height / 2, z),
+            V(x, base + height / 2, z),
             ux,
             uz,
             lane,
@@ -1055,9 +1422,9 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
             nz,
             end - start,
           )
-          k.shear(
+          bridgeThroats[i].shear(
             white,
-            V(x, 0.9 + height + 0.065, z),
+            V(x, base + height + 0.065, z),
             ux,
             uz,
             lane + 0.06 / cross,
@@ -1222,6 +1589,13 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       roof: [],
       floor: [],
     }))
+  for (const [i, kit] of bridgeThroats.entries()) {
+    const throat = kit.finish()
+    for (const mesh of [...throat.children]) {
+      mesh.userData.bridgeThroat = true
+      connectors[i].group.add(mesh)
+    }
+  }
   const mapSets = [
     bridgeData['t1.l2'],
     bridgeData['t2.l2'],
@@ -1533,8 +1907,8 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       side,
       link,
       mapped = false,
-      oldTip = null,
-      mapItem = null
+      mapItem = null,
+      anchorTip = null
     if (/^[A-Z]/.test(ref)) {
       // The rotunda sits clear of the nose. Its sliding walkway
       // approaches the forward port door from the side of the aircraft.
@@ -1573,43 +1947,22 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         if (at(root, 0).sub(start).dot(direction) > 0)
           tip.addScaledVector(direction, -size * 2.1)
       }
+      anchorTip = tip.clone()
       if (mapped) {
-        oldTip = tip.clone()
-        const gap = Math.hypot(
-          mapItem.tip[0] - oldTip.x,
-          mapItem.tip[1] - oldTip.z,
-        )
-        if (gap > 0.04) {
-          const ex = mapItem.tip[0] - mapItem.root[0],
-            ez = mapItem.tip[1] - mapItem.root[1],
-            el = Math.hypot(ex, ez) || 1,
-            cross = Math.max(
-              0.35,
-              Math.abs(
-                mapItem.tangent[0] * (ez / el) - mapItem.tangent[1] * (ex / el),
-              ),
+        const ex = mapItem.tip[0] - mapItem.root[0],
+          ez = mapItem.tip[1] - mapItem.root[1],
+          el = Math.hypot(ex, ez) || 1,
+          cross = Math.max(
+            0.35,
+            Math.abs(
+              mapItem.tangent[0] * (ez / el) - mapItem.tangent[1] * (ex / el),
             ),
-            lane = Math.max(0.22, mapItem.width * cross),
-            height = Math.max(0.36, lane * 1.07),
-            from = V(mapItem.tip[0], 0.9 + height / 2, mapItem.tip[1]),
-            to = V(oldTip.x, 0.9 + height / 2, oldTip.z),
-            roofY = 0.9 + height + 0.065
-          link.line(bridgeClad, from, to, lane, height)
-          link.line(
-            bridgeTones.under,
-            V(from.x, from.y - height / 2 - 0.014, from.z),
-            V(to.x, to.y - height / 2 - 0.014, to.z),
-            lane + 0.02,
-            0.028,
-          )
-          link.line(
-            white,
-            V(from.x, roofY, from.z),
-            V(to.x, roofY, to.z),
-            lane + 0.06,
-            0.13,
-          )
-        }
+          ),
+          lane = Math.max(0.22, mapItem.width * cross),
+          height = Math.max(0.36, lane * 1.07)
+        // The arm may turn at the mapped rotunda. Its cab end stays on the
+        // aircraft door, so the arm runs straight between both points.
+        tip = V(mapItem.tip[0], 0.9 + height / 2, mapItem.tip[1])
       } else if (threshold) {
         const delta = tip.clone().sub(at(root, tip.y)).normalize()
         const portal = gatePortal(ref, root, delta)
@@ -1737,8 +2090,8 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       arm = slider.finish(false)
       arm.name = 'Boarding bridge ' + ref
       arm.userData.viewDynamic = true
-      arm.position.copy(tip)
-      for (const child of arm.children) child.position.sub(tip)
+      arm.position.copy(anchorTip)
+      for (const child of arm.children) child.position.sub(anchorTip)
       link.group.add(arm)
     }
     if (arm) {
@@ -1779,7 +2132,9 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
   ink.group.name = 'Stand paint'
   ink.group.userData.exteriorDetail = true
   base.group.add(ink.finish(false))
-  return connectors.map((k) => k.finish())
+  const finished = connectors.map((k) => k.finish())
+  raiseT3BoardingBridges(finished[2])
+  return finished
 }
 export function airport(fixtures, prepareRoads, prepareShaders) {
   let k = new Kit(),
@@ -1823,8 +2178,14 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
   shells[5] = detail(batik, -16.29, -37.5, 1, 1, 1, 0, 0)
   shells[4] = detail(
     (k, box, cyl) => {
-      // Jewel's toroidal glass canopy and triangular gridshell.
-      jewelWall(k, linkDoors)
+      // Jewel's continuous toroidal shell, portals and triangular gridshell.
+      jewelWall(
+        k,
+        linkDoors,
+        vortexRim,
+        grade.L1 + vortexRim.height,
+        jewelRailDoors,
+      )
       for (let i = 0; i < 112; i++) {
         const a = (i * pi) / 56
         if (i < 7 || i > 105) {
@@ -1841,123 +2202,6 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
           cyl(white, 16.55 * sin(a), 1.26, -14 + 15.64 * cos(a), 0.137, 2.51)
         }
       }
-      // From the open lip to the eave, radii grow monotonically. Work in
-      // world metres / 10 before undoing the facade's non-uniform scale.
-      const { x, z, radius, height, segments } = vortexRim
-      const rows = [
-        [radius, radius, grade.L1 + height],
-        [2.72, 2.64, 5.04],
-        [3.22, 3.02, 5.17],
-        [3.69, 3.38, 5.29],
-        [4.16, 3.75, 5.39],
-        [4.64, 4.12, 5.48],
-        [5.12, 4.49, 5.55],
-        [5.6, 4.87, 5.6],
-        [6.08, 5.24, 5.63],
-        [6.57, 5.6, 5.64],
-        [7.06, 5.96, 5.62],
-        [7.55, 6.31, 5.56],
-        [8.04, 6.64, 5.45],
-        [8.53, 6.96, 5.3],
-        [9.01, 7.23, 5.08],
-        [9.46, 7.46, 4.79],
-        [9.84, 7.64, 4.44],
-        [10.13, 7.77, 4.04],
-        [10.3, 7.82, 3.65],
-        [10.35, 7.84, 5.72 * 0.57],
-      ]
-      const rings = rows.map(([rx, rz, y], j) => {
-        const n = segments * (j < 2 ? 1 : j < 10 ? 2 : 4)
-        const shift = (10.35 - rx) / (10.35 - radius)
-        return Array.from({ length: n }, (_, i) => {
-          const a = (2 * pi * (i + (j % 2) * 0.5)) / n
-          return V(
-            ((x + 4.6) * shift + rx * cos(a)) / 0.69,
-            y / 0.57,
-            -14 + ((z + 60.6) * shift + rz * sin(a)) / 0.56,
-          )
-        })
-      })
-      const verts = [],
-        colors = [],
-        paneTints = [0x4587aa, 0x5e9fbc, 0x6094b7, 0x77afc3].map(
-          (tint) => new T.Color(tint),
-        )
-      const glow = []
-      function triangle(a, b, c, color) {
-        for (const v of [a, b, c]) {
-          verts.push(...v)
-          colors.push(color.r, color.g, color.b)
-          // A dark crown, patches of violet and teal around the oculus,
-          // and a brighter band of reflected light at the lower eave.
-          const angle = Math.atan2(v.z + 14, v.x)
-          const edge = Math.max(0, 1 - (v.y * 0.57 - 3.26) / 1.42)
-          const inner = Math.max(0, 1 - Math.hypot(v.x, v.z + 14) / 8)
-          const mix = 0.5 + 0.5 * Math.sin(angle * 3)
-          const shade = 0.68 + 0.32 * Math.cos(8 * angle)
-          glow.push(
-            0.09 * edge * shade + 0.15 * inner * mix,
-            0.1 * edge * shade + 0.21 * inner * (1 - mix),
-            0.28 * edge * shade + 0.32 * inner,
-          )
-        }
-      }
-      // Double the number of panes as the perimeter grows. At transitions
-      // three triangles share each old bay, so there are no T-junctions.
-      for (let j = 1; j < rings.length; j++) {
-        const inner = rings[j - 1],
-          outer = rings[j],
-          ratio = outer.length / inner.length
-        for (let i = 0; i < inner.length; i++) {
-          const a = inner[i],
-            b = inner[(i + 1) % inner.length]
-          const first = i * ratio + ratio - 1
-          const c = outer[first],
-            d = outer[(first + 1) % outer.length]
-          const tint = paneTints[(i * 7 + j * 3) % 4]
-          const rib = (p, q) => k.line(lit(0xd6eef4, 0x456078), p, q, 0.033)
-          rib(c, d)
-          rib(a, c)
-          if (ratio === 2) {
-            const e = outer[(first + 2) % outer.length]
-            triangle(a, c, d, tint)
-            triangle(a, d, b, tint)
-            triangle(b, d, e, tint)
-            rib(a, d)
-            rib(b, d)
-            rib(d, e)
-          } else if (j % 2) {
-            triangle(a, c, b, tint)
-            triangle(b, c, d, tint)
-            rib(b, c)
-          } else {
-            triangle(a, c, d, tint)
-            triangle(a, d, b, tint)
-            rib(a, d)
-          }
-        }
-      }
-      let geo = new T.BufferGeometry()
-      geo.setAttribute('position', new T.Float32BufferAttribute(verts, 3))
-      geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-      geo.computeVertexNormals()
-      let shell = new T.Mesh(
-        geo,
-        new Illuminated({
-          emissive: 0x0a1223,
-          side: T.DoubleSide,
-          vertexColors: true,
-          roughness: 0.24,
-          transparent: true,
-          opacity: 0.89,
-          depthWrite: false,
-          forceSinglePass: true,
-        }),
-      )
-      facetLighting(shell, glow)
-      shell.name = 'Jewel gridshell'
-      shell.renderOrder = 5
-      k.group.add(shell)
     },
     -4.6,
     -60.6,
@@ -2200,8 +2444,8 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
       if (o.isMesh) o.userData.shadow ??= o.castShadow
     })
   // World-space samples stay outside the compressed walls of a cutaway.
-  const halos = frontages.terminals.map((faces) =>
-    facadeGlow(faces.map(([face]) => face)),
+  const halos = frontages.terminals.map((_, i) =>
+    facadeGlow(terminalFaces(i).map(([face]) => face)),
   )
   halos.push(
     facadeGlow([
@@ -2322,7 +2566,6 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
           o.getObjectByName('Hotel rooms').visible = !deck
           const ratio = deck ? (grade.L2 - 0.12) / 2.83 : 1
           o.scale.y = ratio
-          o.getObjectByName('Jewel Wing').scale.y = 1 / ratio
           continue
         }
         o.scale.y =
