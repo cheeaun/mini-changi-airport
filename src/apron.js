@@ -37,7 +37,7 @@ export const bridgeClad = lit(
 )
 // Build the tunnel shell in two parts. The terminal side stays translucent.
 // The aircraft end uses opaque cladding. Pass the lateral axis for a sheared
-// deck. Omit it for a straight line.
+// deck. Omit it for a straight deck.
 export function bridgeShell(
   k,
   a,
@@ -48,13 +48,17 @@ export function bridgeShell(
   share = bridgeCladShare,
 ) {
   const clad = Math.min(0.5, Math.max(0.25, share)),
-    mid = a.clone().lerp(b, 1 - clad)
+    mid = a.clone().lerp(b, 1 - clad),
+    dx = b.x - a.x,
+    dz = b.z - a.z,
+    len = Math.hypot(dx, dz) || 1,
+    latX = axis ? axis[0] : dz / len,
+    latZ = axis ? axis[1] : -dx / len
   for (const [from, to, color] of [
     [a, mid, bridgeGlass],
     [mid, b, bridgeClad],
   ])
-    if (axis) k.deck(color, from, to, axis[0], axis[1], width, height)
-    else k.line(color, from, to, width, height)
+    k.deck(color, from, to, latX, latZ, width, height)
 }
 export const bridgeWarm = lit(
   0xffecce,
@@ -132,14 +136,14 @@ export function bridgeFrame(
   depth = 0.046,
 ) {
   const post = Math.min(0.038, Math.max(0.02, width * 0.15)),
-    beam = Math.min(0.046, Math.max(0.024, height * 0.075)),
+    beam = Math.min(0.04, Math.max(0.024, height * 0.075)),
     seam = 0.012
   for (const s of [-1, 1])
     k.shear(
       0xe0e9e9,
       V(
         p.x + ux * s * (width / 2 - post / 2),
-        p.y,
+        p.y + 0.004,
         p.z + uz * s * (width / 2 - post / 2),
       ),
       ux,
@@ -152,7 +156,7 @@ export function bridgeFrame(
     )
   k.shear(
     0xe0e9e9,
-    V(p.x, p.y + height / 2 - beam / 2, p.z),
+    V(p.x, p.y + height / 2 - beam / 2 + 0.004, p.z),
     ux,
     uz,
     width,
@@ -163,7 +167,7 @@ export function bridgeFrame(
   )
   k.shear(
     0xe0e9e9,
-    V(p.x, p.y - height / 2 + seam / 2, p.z),
+    V(p.x, p.y - height / 2 + seam / 2 + 0.004, p.z),
     ux,
     uz,
     width,
@@ -277,7 +281,10 @@ export function bridge(k, root, tip, near = 0.56, ux, uz) {
     length = v.length(),
     n = Math.ceil(length / 0.49),
     dx = v.x / length,
-    dz = v.z / length
+    dz = v.z / length,
+    flat = Math.hypot(v.x, v.z) || 1,
+    sheared = ux !== undefined,
+    across = sheared ? Math.abs(ux * (v.z / flat) - uz * (v.x / flat)) : 1
   if (ux === undefined) {
     ux = dz
     uz = -dx
@@ -289,17 +296,17 @@ export function bridge(k, root, tip, near = 0.56, ux, uz) {
       along = t * length
     bridgeFrame(k, p, ux, uz, width, 0.6, dx, dz)
     if (j % 4 === 2 && along > 0.285 && along < length - 0.285)
-      k.shear(0xa6b9c1, V(p.x, 1.647, p.z), ux, uz, 0.45, 0.112, dx, dz, 0.57)
+      k.shear(0xa6b9c1, V(p.x, 1.662, p.z), ux, uz, 0.45, 0.112, dx, dz, 0.57)
   }
   const r = Math.max(0.22, near * 0.58)
   k.line(
     bridgeTones.under,
-    V(a.x, 0.888, a.z),
-    V(tip.x, tip.y - 0.312, tip.z),
+    V(a.x, 0.886, a.z),
+    V(tip.x, tip.y - 0.314, tip.z),
     near + 0.02,
     0.028,
   )
-  bridgeLights(k, a, tip, near, 0.6)
+  bridgeLights(k, a, tip, near * across, 0.6)
   k.cyl(
     lit(0x365772, bridgeTones.rotundaEmission, bridgeTones.rotundaGlow),
     tip.x,

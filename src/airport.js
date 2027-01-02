@@ -1099,7 +1099,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       )
       k.shear(
         white,
-        V(throat.x, 1.55, throat.z),
+        V(throat.x, 1.565, throat.z),
         throat.ux,
         throat.uz,
         throat.w,
@@ -1322,8 +1322,8 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       )
       link.deck(
         bridgeTones.under,
-        V(jointX, bodyY - height / 2 - 0.012, jointZ),
-        V(hx, bodyY - height / 2 - 0.012, hz),
+        V(jointX, bodyY - height / 2 - 0.014, jointZ),
+        V(hx, bodyY - height / 2 - 0.014, hz),
         px,
         pz,
         perp + 0.02,
@@ -1574,12 +1574,11 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
           link.line(bridgeClad, from, to, lane, height)
           link.line(
             bridgeTones.under,
-            V(from.x, from.y - height / 2 - 0.012, from.z),
-            V(to.x, to.y - height / 2 - 0.012, to.z),
+            V(from.x, from.y - height / 2 - 0.014, from.z),
+            V(to.x, to.y - height / 2 - 0.014, to.z),
             lane + 0.02,
             0.028,
           )
-          bridgeLights(link, from, to, lane, height)
           link.line(
             white,
             V(from.x, roofY, from.z),
@@ -1642,8 +1641,8 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         bridgeShell(link, at(root, 1.2), tip, gateLane, 0.6, [ux, uz])
         link.deck(
           white,
-          at(root, 1.55),
-          tip.clone().add(V(0, 0.35, 0)),
+          at(root, 1.565),
+          tip.clone().add(V(0, 0.365, 0)),
           ux,
           uz,
           gateRoof,
@@ -1654,8 +1653,8 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         bridgeShell(link, at(root, 1.2), tip, 0.56, 0.6)
         link.line(
           white,
-          at(root, 1.55),
-          tip.clone().add(V(0, 0.35, 0)),
+          at(root, 1.565),
+          tip.clone().add(V(0, 0.365, 0)),
           0.65,
           0.13,
         )
@@ -1685,8 +1684,10 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       )
     let arm
     if (/^[A-Z]/.test(ref)) {
+      // Keep the cab end inside the door bellows to avoid a coplanar cap.
       const slider = new Kit(),
-        elbow = door.clone().addScaledVector(side, 0.61)
+        elbow = door.clone().addScaledVector(side, 0.61),
+        cabEnd = door.clone().addScaledVector(side, 0.02)
       slider.line(bridgeClad, tip, elbow, 0.34, 0.32)
       slider.line(
         white,
@@ -1698,7 +1699,7 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
       slider.line(
         lit(0xdce7ed, bridgeTones.cabEmission, bridgeTones.cabGlow),
         elbow,
-        door,
+        cabEnd,
         size * 0.68,
         size * 0.69,
       )
