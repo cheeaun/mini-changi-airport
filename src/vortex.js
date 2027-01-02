@@ -306,16 +306,16 @@ export function rainVortex(kit, anim, resources, level, exterior = false) {
     vertexColors: true,
     side: T.DoubleSide,
     transparent: true,
-    opacity: exterior ? 0.42 : 0.48,
+    opacity: exterior ? 0.89 : 0.48,
     depthWrite: false,
   }
   const funnel = add(
     glass,
     exterior
       ? new Illuminated({
-          emissive: 0x2f5f7a,
+          emissive: 0x462960,
           ...paneMaterial,
-          roughness: 0.2,
+          roughness: 0.24,
           forceSinglePass: true,
         })
       : new T.MeshBasicMaterial(paneMaterial),

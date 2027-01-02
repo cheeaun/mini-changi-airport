@@ -1855,41 +1855,54 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
       })
       const verts = [],
         colors = [],
-        paneTints = [0x8bbccd, 0x96c6d5, 0x7eb2c7, 0xa1cedb].map(
+        paneTints = [0x4587aa, 0x5e9fbc, 0x6094b7, 0x77afc3].map(
           (tint) => new T.Color(tint),
         )
       const glow = []
-      // Local coordinates of the oculus centre. Measure the radial distance
-      // in world units after the non-uniform shell scale.
-      const ox = (x + 4.6) / 0.69,
-        oz = (z + 60.6) / 0.56 - 14
-      // The clear glass shows one coherent interior light. The glow is
-      // strongest at the oculus and the inner rings. It fades toward the
-      // outer rings and follows 24 interior bays and soft floor bands.
-      function shellGlow(v) {
-        const dx = (v.x - ox) * 0.69,
-          dz = (v.z - oz) * 0.56,
-          rho = Math.hypot(dx, dz),
-          angle = Math.atan2(dz, dx)
-        const inner = Math.max(0, 1 - (rho - radius) / 5.5),
-          core = Math.pow(inner, 1.7),
-          bay = 0.72 + 0.28 * Math.cos(angle * 24 + 0.4),
-          bands = 0.82 + 0.18 * Math.cos((rho - radius) * 3.1),
-          halo = Math.exp(-Math.pow((rho - radius - 0.37) / 0.55, 2)),
-          warm = Math.exp(-Math.pow((rho - 4.6) / 1.5, 2)) * (1 - core * 0.6),
-          eave = Math.max(0, 1 - (v.y * 0.57 - 3.26) / 1.3)
-        const cool = core * bay * bands
-        glow.push(
-          0.58 * cool + 0.22 * warm * bay + 0.62 * halo + 0.06 * eave,
-          0.86 * cool + 0.16 * warm * bay + 0.8 * halo + 0.1 * eave,
-          1.16 * cool + 0.1 * warm * bay + 1 * halo + 0.24 * eave,
-        )
+      let paneIndex = 0
+      const hash = (n) => {
+        const value = Math.sin(n * 91.3458) * 47453.5453
+        return value - Math.floor(value)
       }
       function triangle(a, b, c, color) {
+        const index = paneIndex++
+        const pick = hash(index + 7),
+          tone = hash(index + 19)
+        const high = ((a.y + b.y + c.y) * 0.57) / 3
+        let pointR = 0,
+          pointG = 0,
+          pointB = 0
+        if (pick < 0.085) {
+          // Scatter warm retail points, cool panes and blue accents at the base.
+          if (tone < 0.8) {
+            pointR = 1.55
+            pointG = 0.98
+            pointB = 0.44
+          } else if (tone < 0.9 || high > 4.4) {
+            pointR = 0.8
+            pointG = 1
+            pointB = 1.28
+          } else {
+            pointR = 0.12
+            pointG = 0.38
+            pointB = 1.55
+          }
+        }
         for (const v of [a, b, c]) {
           verts.push(...v)
           colors.push(color.r, color.g, color.b)
-          shellGlow(v)
+          // A dark crown, patches of violet and teal around the oculus,
+          // and a brighter band of reflected light at the lower eave.
+          const angle = Math.atan2(v.z + 14, v.x)
+          const edge = Math.max(0, 1 - (v.y * 0.57 - 3.26) / 1.42)
+          const inner = Math.max(0, 1 - Math.hypot(v.x, v.z + 14) / 8)
+          const mix = 0.5 + 0.5 * Math.sin(angle * 3)
+          const shade = 0.68 + 0.32 * Math.cos(8 * angle)
+          glow.push(
+            0.12 * edge * shade + 0.2 * inner * mix + pointR,
+            0.14 * edge * shade + 0.28 * inner * (1 - mix) + pointG,
+            0.38 * edge * shade + 0.44 * inner + pointB,
+          )
         }
       }
       // Double the number of panes as the perimeter grows. At transitions
@@ -1904,8 +1917,8 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
           const first = i * ratio + ratio - 1
           const c = outer[first],
             d = outer[(first + 1) % outer.length]
-          const tint = paneTints[j % paneTints.length]
-          const rib = (p, q) => k.line(lit(0xe6f3f6, 0x9cc8e6), p, q, 0.028)
+          const tint = paneTints[(i * 7 + j * 3) % 4]
+          const rib = (p, q) => k.line(lit(0xd6eef4, 0x6f9fc4), p, q, 0.033)
           rib(c, d)
           rib(a, c)
           if (ratio === 2) {
@@ -1927,30 +1940,6 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
           }
         }
       }
-      // 24 white fins sweep from the base over the roof toward the crown.
-      const fin = lit(0xf3f8f8, 0xb4dcf5)
-      for (let f = 0; f < 24; f++) {
-        const a = (2 * pi * f) / 24
-        const path = []
-        for (let s = 0; s <= 4; s++) {
-          const t = s / 4,
-            r = 0.3 * (1 - t) ** 2
-          path.push(V((15 + r) * cos(a), 5.72 * t, -14 + (14 + r) * sin(a)))
-        }
-        for (let j = rings.length - 2; j >= 2; j--) {
-          const [rx, rz, y] = rows[j]
-          const shift = (10.35 - rx) / (10.35 - radius)
-          path.push(
-            V(
-              ((x + 4.6) * shift + rx * cos(a)) / 0.69,
-              y / 0.57 + 0.04,
-              -14 + ((z + 60.6) * shift + rz * sin(a)) / 0.56,
-            ),
-          )
-        }
-        for (let i = 1; i < path.length; i++)
-          k.line(fin, path[i - 1], path[i], 0.13, 0.15)
-      }
       let geo = new T.BufferGeometry()
       geo.setAttribute('position', new T.Float32BufferAttribute(verts, 3))
       geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
@@ -1958,12 +1947,12 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
       let shell = new T.Mesh(
         geo,
         new Illuminated({
-          emissive: 0x0b1b2b,
+          emissive: 0x0f2238,
           side: T.DoubleSide,
           vertexColors: true,
-          roughness: 0.18,
+          roughness: 0.24,
           transparent: true,
-          opacity: 0.42,
+          opacity: 0.89,
           depthWrite: false,
           forceSinglePass: true,
         }),
