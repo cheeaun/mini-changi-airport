@@ -166,9 +166,10 @@ function mapDoor(k, root, tangent, width) {
 function quadPrism(quad, y0, y1) {
   const cx = quad.reduce((sum, q) => sum + q[0], 0) / 4,
     cz = quad.reduce((sum, q) => sum + q[1], 0) / 4,
-    cy = (y0 + y1) / 2
-  const bottom = quad.map(([x, z]) => [x, y0, z]),
-    top = quad.map(([x, z]) => [x, y1, z]),
+    height = (y, i) => (Array.isArray(y) ? y[i] : y),
+    bottom = quad.map(([x, z], i) => [x, height(y0, i), z]),
+    top = quad.map(([x, z], i) => [x, height(y1, i), z]),
+    cy = [...bottom, ...top].reduce((sum, q) => sum + q[1], 0) / 8,
     faces = [
       bottom,
       top,
@@ -1216,7 +1217,11 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
   const k = base
   // Jet bridges stay attached to departures when cutting the roof away.
   const connectors = map.terminals.map(() => new Kit()),
-    doorShells = map.terminals.map(() => ({ glass: [], roof: [] }))
+    doorShells = map.terminals.map(() => ({
+      glass: [],
+      roof: [],
+      floor: [],
+    }))
   const mapSets = [
     bridgeData['t1.l2'],
     bridgeData['t2.l2'],
@@ -1266,16 +1271,26 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
         farGlass = perp / 2,
         nearRoof = roofWidth / 2,
         farRoof = (perp + 0.06) / 2
+      const doorQuad = [
+        [item.root[0] + tx * nearGlass, item.root[1] + tz * nearGlass],
+        [jointX + px * farGlass, jointZ + pz * farGlass],
+        [jointX - px * farGlass, jointZ - pz * farGlass],
+        [item.root[0] - tx * nearGlass, item.root[1] - tz * nearGlass],
+      ]
       doorShells[hall].glass.push(
+        quadPrism(doorQuad, bodyY - height / 2, bodyY + height / 2),
+      )
+      // Connect the door threshold floor to the bridge deck floor.
+      const thresholdTop = grade.L2 + 0.021,
+        floorTop = bodyY - height / 2,
+        floorThickness = 0.028
+      doorShells[hall].floor.push(
         quadPrism(
-          [
-            [item.root[0] + tx * nearGlass, item.root[1] + tz * nearGlass],
-            [jointX + px * farGlass, jointZ + pz * farGlass],
-            [jointX - px * farGlass, jointZ - pz * farGlass],
-            [item.root[0] - tx * nearGlass, item.root[1] - tz * nearGlass],
-          ],
-          bodyY - height / 2,
-          bodyY + height / 2,
+          doorQuad,
+          [thresholdTop, floorTop, floorTop, thresholdTop].map(
+            (y) => y - floorThickness,
+          ),
+          [thresholdTop, floorTop, floorTop, thresholdTop],
         ),
       )
       doorShells[hall].roof.push(
@@ -1398,6 +1413,8 @@ function terminals(base, shells, anim, fleet, stands, fixtures, crowns) {
     if (glassMesh) link.matrix(glassMesh, bridgeGlass, new T.Matrix4())
     const roofMesh = mergeGeometry(shells.roof)
     if (roofMesh) link.matrix(roofMesh, white, new T.Matrix4())
+    const floorMesh = mergeGeometry(shells.floor)
+    if (floorMesh) link.matrix(floorMesh, bridgeTones.under, new T.Matrix4())
   }
   const ink = new Kit()
   // L/R positions occupy the same pavement as their parent stand. The

@@ -2523,6 +2523,42 @@ console.log(
   )
 }
 
+// Mapped bridge doors have an opaque floor from the threshold to the tunnel.
+{
+  const ids = ['t1.l2', 't2.l2', 't3.l2'],
+    ray = new T.Raycaster(),
+    down = V(0, -1, 0)
+  let checked = 0
+  for (const [hall, connector] of world.field.connectors.entries()) {
+    const list = bridgeData[ids[hall]] || []
+    if (!list.length) continue
+    connector.updateMatrixWorld(true)
+    for (const item of list) {
+      const [rx, rz] = item.root,
+        ax = item.tip[0] - rx,
+        az = item.tip[1] - rz,
+        length = Math.hypot(ax, az) || 1,
+        neck = Math.min(0.36, length * 0.22),
+        x = rx + (ax / length) * neck * 0.8,
+        z = rz + (az / length) * neck * 0.8
+      ray.set(V(x, 0.94, z), down)
+      ray.far = 0.3
+      const floor = ray
+        .intersectObjects(connector.children, true)
+        .find(
+          (hit) =>
+            !hit.object.material?.transparent &&
+            hit.point.y > heights.L2 + 0.03 &&
+            hit.point.y <= 0.901,
+        )
+      assert(floor, 'mapped bridge threshold floor reaches the tunnel')
+      checked++
+    }
+  }
+  assert.equal(checked, bridgeCount, 'mapped bridge threshold floors checked')
+  console.log(checked, 'bridge threshold floors connect to the tunnels')
+}
+
 // Translucent bridge walls must not reveal opaque panels across the walkway.
 {
   const matrix = new T.Matrix4()
