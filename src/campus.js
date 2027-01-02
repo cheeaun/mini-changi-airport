@@ -401,14 +401,16 @@ export function campus(fixtures, prepareRoads, prepareShaders) {
       }
       if (model.waterfall) model.waterfall.visible = false
       if (model.crowd) model.crowd.visible = false
-      // Roof view has no active cut slab. Keep the floor from touching the
-      // stencil bit that the control tower uses for its occlusion dots.
-      if (model.mesh) model.mesh.material.stencilRef = on ? 0 : 2
     }
     if (on && !roofClipsActive) {
       for (const list of roofSwaps.values())
         for (const [mesh, , clipped] of list) mesh.material = clipped
       roofClipsActive = true
+    }
+    for (const model of roofModels) {
+      // Roof view has no active cut slab. Keep the floor from touching the
+      // stencil bit that the control tower uses for its occlusion dots.
+      if (model.mesh) model.mesh.material.stencilRef = on ? 0 : 2
     }
     if (on) revision++
     return on

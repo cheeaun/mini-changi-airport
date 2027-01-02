@@ -714,6 +714,11 @@ for (const model of world.roofInterior) {
   assert(model.group.visible, model.level + ' hidden in Roof view')
   assert(!model.waterfall?.visible, model.level + ' duplicate waterfall')
   assert(!model.crowd?.visible, model.level + ' crowd in Roof view')
+  assert.equal(
+    model.mesh.material.stencilRef,
+    0,
+    model.level + ' stamps stencil in Roof view',
+  )
 }
 assert.notEqual(roofSample.material, roofOriginal)
 assert.match(roofSample.material.onBeforeCompile.toString(), /roofClipWorld/)
@@ -752,6 +757,12 @@ for (const level of ['t2.l3', 't3.l2']) {
 }
 assert.equal(world.setRoofInterior(false), false)
 assert.equal(roofSample.material, roofOriginal)
+for (const model of world.roofInterior)
+  assert.equal(
+    model.mesh.material.stencilRef,
+    2,
+    model.level + ' keeps Roof stencil ref after hide',
+  )
 assert(world.roofInterior.every((model) => !model.group.visible))
 // Levels are local to each terminal. T3 L2 is a tall departure floor at the
 // Jewel L3 bridge height. T3 L3 and L4 stack above it.
