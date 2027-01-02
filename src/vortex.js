@@ -2,23 +2,11 @@ import { gardenHeadroom } from './skytrain.js'
 import {
   night,
   Illuminated,
-  glassMaterials,
   lightField,
   hallLight,
   gardenLight,
 } from './lighting.js'
-import {
-  illuminateHall,
-  lit,
-  T,
-  V,
-  Kit,
-  pi,
-  cos,
-  sin,
-  white,
-  skyReflection,
-} from './kit.js'
+import { illuminateHall, lit, T, V, Kit, pi, cos, sin, white } from './kit.js'
 import { levelName } from './directory.js'
 import { heights } from './grade.js'
 
@@ -318,28 +306,22 @@ export function rainVortex(kit, anim, resources, level, exterior = false) {
     vertexColors: true,
     side: T.DoubleSide,
     transparent: true,
-    opacity: exterior ? 0.66 : 0.48,
+    opacity: exterior ? 0.42 : 0.48,
     depthWrite: false,
   }
   const funnel = add(
     glass,
     exterior
       ? new Illuminated({
-          name: 'Jewel vortex glass',
           emissive: 0x2f5f7a,
           ...paneMaterial,
-          envMap: skyReflection(),
-          metalness: 0.38,
-          roughness: 0.14,
+          roughness: 0.2,
           forceSinglePass: true,
         })
       : new T.MeshBasicMaterial(paneMaterial),
   )
   // Draw the exterior glass over the water. Keep the lip open.
-  if (exterior) {
-    glassMaterials.add(funnel.material)
-    funnel.renderOrder = 4
-  }
+  if (exterior) funnel.renderOrder = 4
   ring(0.565, h, 0.035, 0xf2ffff)
   const profile = []
   for (let i = 0; i <= 84; i++) {

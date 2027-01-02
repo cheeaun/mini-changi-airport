@@ -11,7 +11,6 @@ import {
   facadeGlow,
   facetLighting,
   glossMaterials,
-  glassMaterials,
   solar,
 } from './lighting.js'
 import frontages from '../data/frontages.json' with { type: 'json' }
@@ -78,7 +77,6 @@ import {
   gold,
   random,
   pick,
-  skyReflection,
 } from './kit.js'
 import layout from '../data/layout.json' with { type: 'json' }
 import map from '../data/geography.json' with { type: 'json' }
@@ -1905,7 +1903,7 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
           const first = i * ratio + ratio - 1
           const c = outer[first],
             d = outer[(first + 1) % outer.length]
-          const tint = paneTints[(i * 3 + j) % paneTints.length]
+          const tint = paneTints[j % paneTints.length]
           const rib = (p, q) => k.line(lit(0xe6f3f6, 0x9cc8e6), p, q, 0.028)
           rib(c, d)
           rib(a, c)
@@ -1960,13 +1958,11 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
         geo,
         new Illuminated({
           emissive: 0x0b1b2b,
-          envMap: skyReflection(),
-          metalness: 0.4,
           side: T.DoubleSide,
           vertexColors: true,
-          roughness: 0.13,
+          roughness: 0.18,
           transparent: true,
-          opacity: 0.66,
+          opacity: 0.42,
           depthWrite: false,
           forceSinglePass: true,
         }),
@@ -1974,7 +1970,6 @@ export function airport(fixtures, prepareRoads, prepareShaders) {
       facetLighting(shell, glow)
       shell.name = 'Jewel gridshell'
       shell.renderOrder = 5
-      glassMaterials.add(shell.material)
       k.group.add(shell)
     },
     -4.6,

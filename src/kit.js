@@ -90,9 +90,7 @@ function trafficShading(shader) {
 }
 const trafficMat = mat.clone()
 trafficMat.onBeforeCompile = trafficShading
-let skyEnv
-export function skyReflection() {
-  if (skyEnv) return skyEnv
+function skyReflection() {
   const width = 64,
     height = 32,
     data = new Uint8Array(width * height * 4),
@@ -119,7 +117,6 @@ export function skyReflection() {
   texture.magFilter = T.LinearFilter
   texture.minFilter = T.LinearFilter
   texture.needsUpdate = true
-  skyEnv = texture
   return texture
 }
 const polished = new WeakMap()

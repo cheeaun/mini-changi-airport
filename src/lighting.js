@@ -51,8 +51,6 @@ const tints = new Map()
 export const lightMaterials = new Set()
 // Glossy surfaces sample a small sky reflection. Scale it with daylight.
 export const glossMaterials = new Set()
-// Jewel glass keeps a visible sky sheen in dim light and at night.
-export const glassMaterials = new Set()
 function tint(value) {
   if (typeof value !== 'number' && typeof value !== 'string')
     return new T.Color(value)
@@ -181,8 +179,6 @@ export function setSun(light) {
   for (const material of lightMaterials) material.visible = night.value > 0
   for (const material of glossMaterials)
     material.envMapIntensity = 0.08 + 0.9 * light.daylight
-  for (const material of glassMaterials)
-    material.envMapIntensity = 0.32 + 0.68 * light.daylight
   solar.direction.copy(light.direction)
   solar.direct = light.direct
 }
