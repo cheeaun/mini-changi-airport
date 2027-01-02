@@ -608,6 +608,11 @@ for (const tree of trees) {
     'tree over asphalt' + where,
   )
   assert(!nearTaxiway(x, z, 3.3 + radius), 'tree in wing clearance' + where)
+  assert(
+    Math.hypot((x + 4.6) / 10.35, (z + 60.6) / 7.84) >=
+      1 + tree.radius / 7.84 - 1e-9,
+    'tree inside Jewel shell' + where,
+  )
   const trunk = V(x, 0, z),
     closest = V()
   assert(

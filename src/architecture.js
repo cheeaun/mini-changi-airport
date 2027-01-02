@@ -202,8 +202,9 @@ export function departureCanopy() {
   }
   for (let j = 0; j <= 6; j++)
     k.box(white, -4.8, 2.99, -73.4 + j * 0.8, 12.9, 0.062, 0.046)
-  for (let x of [-13.2, 3.9]) {
-    k.box(0x74b576, x, 0.28, -67.52, 3.65, 0.54, 2.17)
+  // Keep the planters clear of the Jewel facade.
+  for (let x of [-13.35, 4.05]) {
+    k.box(0x74b576, x, 0.28, -67.52, 3.35, 0.54, 2.17)
     for (let j = 0; j < 7; j++)
       k.tree(x + 1.51 * cos(j * 2.3), 0.53, -67.46 + 0.73 * sin(j * 2.3), 0.39)
   }
@@ -413,7 +414,8 @@ export function jewelWall(k, links, rim, seamY = 4.9, railDoors = []) {
   const { x: ox, z: oz, radius: R0 } = rim
   const toLocal = (x, y, z) =>
     V((x + 4.6) / 0.69, y / 0.57, (z + 60.6) / 0.56 - 14)
-  // [radial blend, height]. The base tucks under the widest part of the shell.
+  // [radial blend, height]. The lower shell walls meet the widest floor
+  // footprint, then the roof turns inward to the oculus.
   const profile = [
     [0, seamY],
     [0.08, 5.06],
@@ -431,10 +433,10 @@ export function jewelWall(k, links, rim, seamY = 4.9, railDoors = []) {
     [1, 3.5],
     [1, 2.9],
     [1, 2.3],
-    [0.995, 1.75],
-    [0.982, 1.2],
-    [0.962, 0.68],
-    [0.94, 0.02],
+    [1, 1.75],
+    [1, 1.2],
+    [1, 0.68],
+    [1, 0.02],
   ]
   // Three 2-to-3 bias transitions spread the hoops as the perimeter grows.
   const countAt = (j) => (j < 3 ? 32 : j < 7 ? 48 : j < 12 ? 72 : 108)

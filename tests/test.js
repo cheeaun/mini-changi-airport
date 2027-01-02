@@ -426,8 +426,9 @@ for (let i = 0; i < vertices.count; i++) {
   }
 }
 assert.equal(rimPoints.size, vortexRim.segments)
-// The exterior is one continuous, tucked shell. A small oculus apron hides the
-// wider interior seam in roof view, while the silver and glass facets stay balanced.
+// The exterior is one continuous shell. The lower walls meet the widest floor
+// footprint. A small oculus apron hides the interior seam in roof view, while
+// the silver and glass facets stay balanced.
 const oculus = firstField.group.getObjectByName('Jewel oculus')
 const portals = firstField.group.getObjectByName('Jewel portals')
 const windows = firstField.group.getObjectByName('Jewel windows')
@@ -486,7 +487,18 @@ const shellRadius = (p) => Math.hypot((p.x + 4.6) / 10.35, (p.z + 60.6) / 7.84)
 const baseShell = shellPoints.filter((p) => p.y < 0.4)
 const bulgeShell = shellPoints.filter((p) => p.y > 1.8 && p.y < 3.6)
 assert(baseShell.length > 20)
-assert(Math.max(...baseShell.map(shellRadius)) < 0.975)
+// Keep the lower shell at the widest footprint so the Jewel floor levels
+// stay inside Roof view instead of peeking through the facade.
+const floorShell = shellPoints.filter((p) => p.y >= 0.02 && p.y <= 2.3)
+assert(floorShell.length > 20)
+assert(
+  Math.max(...baseShell.map(shellRadius)) > 0.999,
+  'Jewel base reaches the widest footprint',
+)
+assert(
+  floorShell.every((p) => shellRadius(p) > 0.999),
+  'Jewel shell covers the floor footprint',
+)
 assert(Math.max(...bulgeShell.map(shellRadius)) > 0.995)
 const shellColors = canopy.geometry.attributes.color
 let neutralFacets = 0,

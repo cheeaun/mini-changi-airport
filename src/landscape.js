@@ -101,6 +101,8 @@ export function clearForTree(x, z, s) {
     nearConnector(x, z, s) ||
     nearKerb(x, z, s) ||
     onRoad(x, z, undefined, undefined, s) ||
+    // Keep the crown outside the Jewel facade.
+    Math.hypot((x + 4.6) / 10.35, (z + 60.6) / 7.84) < 1 + s / 7.84 ||
     approaches.some(
       ({ p, r }) => (x - p.x) ** 2 + (z - p.z) ** 2 < (r + s) ** 2,
     )
